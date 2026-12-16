@@ -10,7 +10,7 @@ import { handle, hide, report, showLogs, startLog } from './log';
 import { initMcp } from './mcp';
 import { FFMPEG, ffError, softFFmpeg, probe, playable, poster, thumbs, image, cleanCache, Frames, Pipe, pcm, stereo, tempo, track, sound, readAt, hdrLut } from './media';
 import { needsFx, upGain } from '../engine/audio';
-import { flat, marked, rate, span, srcAt } from '../engine/model';
+import { alignAll, flat, marked, rate, span, srcAt } from '../engine/model';
 import { isGraded } from '../engine/grade';
 
 // O decodificador do macOS clareia os meios-tons dos vídeos (gama 1.96 da Apple) e o arquivo exportado
@@ -280,7 +280,7 @@ let exportN = 0;
  */
 export async function renderVideo(json: string, out: string, opts: ExportOpts, progress: (f: number, n: number) => void) {
   let J: any; try { J = JSON.parse(json); if (!Array.isArray((J?.proj || J)?.clips)) throw new Error('no clips list') } catch (e) { throw AvantikError.from(e, 'PRJ-002') }
-  const src = J.proj ? { ...J.proj, media: { ...(J.media || {}), ...(J.proj.media || {}) } } : { ...J, media: J.media || {} }, P: any = flat(src); // a página recebe o original e abre os aninhados do mesmo jeito
+  const src = J.proj ? { ...J.proj, media: { ...(J.media || {}), ...(J.proj.media || {}) } } : { ...J, media: J.media || {} }; alignAll(src as any); const P: any = flat(src as any); // a página recebe o original e abre os aninhados do mesmo jeito
   hide(privateWords(src)); hide([out]); if (!opts.still) try { fs.accessSync(path.dirname(out), fs.constants.W_OK) } catch (e) { throw AvantikError.from(e, 'EXP-005', path.dirname(out)) } // melhor saber agora do que depois de desenhar tudo
   const exists = (m: any) => !!m?.path && fs.existsSync(m.path);
   const missing = [...new Set(P.clips.filter((c: any) => c.media && !exists(P.media[c.media]) && P.media[c.media]?.path).map((c: any) => P.media[c.media].path))];

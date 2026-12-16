@@ -1,7 +1,7 @@
 // Velocidade de um clipe de vídeo ou áudio. Ele encurta ou estica; se for a base da timeline, o resto acompanha, para legendas e artes
 // continuarem em cima da mesma fala. Usado pelo painel (app.ts) e pela conexão com o Claude (mcp.ts).
-import { Clip, isA, Key, Project, rate, SPEED } from '../engine/model';
-import { hasSource, isCover, onFrame, source } from './cut';
+import { Clip, isA, Key, onFrame, Project, rate, SPEED } from '../engine/model';
+import { hasSource, isCover, source } from './cut';
 
 const E = 1e-4, r6 = (v: number) => +v.toFixed(6);
 export const canSpeed = (c: Clip) => c.type === 'video' || c.type === 'audio';

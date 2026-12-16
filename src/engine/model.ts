@@ -123,6 +123,18 @@ export const rate = (c: Clip) => c.speed || 1;
 /** instante da mídia que aparece lt segundos depois do começo do clipe */
 export const srcAt = (c: Clip, lt: number) => (c.srcIn || 0) + lt * rate(c);
 
+/** tempo que já está num quadro inteiro: arredonda para baixo, para o fim de um clipe e o começo do seguinte darem o mesmo número e nenhum quadro ficar vazio */
+export const onFrame = (v: number, fps: number) => { const k = Math.round(v * fps) / fps; return Math.abs(v - k) < 1e-3 ? Math.floor(k * 1e6 + 1e-3) / 1e6 : +v.toFixed(6) };
+/**
+ * Põe começo e fim de cada clipe no quadro, com o mesmo número dos dois lados de um corte. Um começo arredondado para cima cairia depois
+ * do fim do clipe anterior, e aquele quadro sairia preto. O que está fora do quadro de propósito (som) não muda. Devolve se algo mudou
+ */
+export function align(L: Clip[], fps: number) {
+  let n = false; for (const c of L) { const a = onFrame(c.start, fps), d = +(onFrame(c.start + c.dur, fps) - a).toFixed(6); if (d > 0 && (a !== c.start || d !== c.dur)) { c.start = a; c.dur = d; n = true } } return n;
+}
+/** o projeto inteiro, com os aninhados */
+export const alignAll = (P: { fps: number; clips: Clip[]; nests?: Record<string, { clips: Clip[] }> }) => [P, ...Object.values(P.nests || {})].forEach(q => align(q.clips, P.fps || 30));
+
 const normClips = (L: any[]): Clip[] => (L || []).map((c: any) => ({
   ...c, p: { ...BASE, ...c.p }, kf: c.kf || {}, inA: c.inA || { k: 'none', d: .5 }, outA: c.outA || { k: 'none', d: .4 },
   srcIn: c.srcIn || 0, media: c.media ?? null, parent: c.parent ?? null, ...(c.speed !== undefined ? { speed: c.speed > 0 ? Math.max(SPEED[0], Math.min(SPEED[1], +c.speed)) : 1 } : {}),
@@ -147,7 +159,7 @@ export function normProject(raw: any): Project {
   }
   P.tracks = Math.max(P.tracks, ...P.clips.filter(c => !isA(c)).map(c => c.track + 1), 1);
   P.atracks = Math.max(P.atracks, ...P.clips.filter(isA).map(c => c.track + 1), 1);
-  return P;
+  alignAll(P); return P; // conserta projetos salvos com quadros vazios entre cortes
 }
 
 const hex = (c: string) => { const m = /^#?([0-9a-f]{6})$/i.exec(c || ''); const n = m ? parseInt(m[1], 16) : 0; return [n >> 16 & 255, n >> 8 & 255, n & 255] };
