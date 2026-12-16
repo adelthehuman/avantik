@@ -1,0 +1,126 @@
+// Prévia de vídeo em tempo real: decodifica o arquivo original na placa (WebCodecs), aplica a cor no shader
+// e entrega cada quadro no canvas do clipe. O tempo quem manda é a timeline.
+import type { Clip } from '../engine/model';
+import { clamp } from '../engine/model';
+import { Painter, Cube, isGraded, gradeAt } from '../engine/grade';
+
+export interface Vid { path: string; codec: string; desc: Uint8Array; off: Float64Array; size: Uint32Array; pts: Float64Array; key: Uint8Array; sw: number; sh: number; w: number; h: number; rot: number; hdr: '' | 'hlg' | 'pq'; deep: boolean; space: VideoColorSpaceInit }
+export const config = (v: Vid): VideoDecoderConfig => ({ codec: v.codec, description: v.desc as any, codedWidth: v.sw, codedHeight: v.sh, colorSpace: v.space });
+type Read = (path: string, off: number, len: number) => Promise<Uint8Array>;
+
+/** um ponto de leitura dentro de um vídeo */
+class Source {
+  cur: VideoFrame | null = null; curP = -1; drops = 0; dead = false;
+  private N: number; private pres: Uint32Array; private order: Uint32Array; private pp: Float64Array; private dec: VideoDecoder | null = null;
+  private frames: VideoFrame[] = []; private flying = new Set<number>(); private next = 0; private alive = false; private flushing = false; private epoch = 0;
+  private goal = -1; private met = true; private pend = -1; private playing = false;
+  private ranges: { a: number; b: number; off: number; d: Uint8Array }[] = []; private loading = new Set<number>();
+  constructor(public v: Vid, private read: Read, private shown: () => void, private fail: (e: string) => void) {
+    const N = this.N = v.size.length, o = Array.from({ length: N }, (_, i) => i).sort((a, b) => v.pts[a] - v.pts[b] || a - b);
+    this.order = Uint32Array.from(o); this.pres = new Uint32Array(N); o.forEach((s, p) => this.pres[s] = p); this.pp = Float64Array.from(o, s => v.pts[s]);
+  }
+  /** quadro que está na tela no tempo t: o último que já começou */
+  at(t: number) { let lo = 0, hi = this.N - 1; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (this.pp[m] <= t + .0015) lo = m; else hi = m - 1 } return lo }
+  private keyOf(w: number) { let k = this.order[w]; while (k > 0 && !(this.v.key[k] && this.pres[k] <= w)) k--; return k }
+  private restarts(w: number) { const s = this.order[w]; return !this.alive || this.flushing && !this.flying.has(w) || (s < this.next && !this.flying.has(w)) || this.keyOf(w) > this.next }
+  want(t: number, playing: boolean) {
+    if (this.dead) return; const w = this.at(t); this.playing = playing;
+    if (w === this.curP) { this.goal = w; this.met = true; this.pend = -1; this.pump(); return }
+    let hit: VideoFrame | null = null;
+    if (w > this.curP || this.frames.some(f => f.timestamp === w)) while (this.frames.length && this.frames[0].timestamp <= w) { if (hit) { hit.close(); this.drops++ } hit = this.frames.shift()! }
+    if (hit) { const p = hit.timestamp; this.show(hit); if (p === w) { this.goal = w; this.met = true; this.pend = -1; this.pump(); return } }
+    if (w === this.goal && !this.met) { this.pend = -1; this.pump(); return }
+    if (this.restarts(w)) {
+      if (!this.met && this.alive) { this.pend = w; this.pump(); return } // termina o salto em andamento antes de começar outro: arrastar mostra quadros no caminho
+      this.restart(w);
+    }
+    this.goal = w; this.met = false; this.pend = -1; this.pump();
+  }
+  private restart(w: number) {
+    for (const f of this.frames) f.close(); this.frames = []; this.flying.clear(); this.flushing = false; this.next = this.keyOf(w); this.epoch++;
+    try {
+      if (!this.dec || this.dec.state === 'closed') { this.dec = new VideoDecoder({ output: f => this.out(f), error: e => this.die(String(e?.message || e)) }); this.dec.addEventListener('dequeue', () => this.pump()) } else this.dec.reset();
+      this.dec.configure(config(this.v)); this.alive = true;
+    } catch (e: any) { this.die(String(e?.message || e)) }
+  }
+  private show(f: VideoFrame) { this.cur?.close(); this.cur = f; this.curP = f.timestamp; this.shown() }
+  private out(f: VideoFrame) {
+    const p = f.timestamp; for (const q of this.flying) if (q <= p) this.flying.delete(q);
+    if (!this.met) {
+      if (p < this.goal) f.close(); // quadros entre o anterior completo e o alvo do salto
+      else { this.met = true; this.show(f); if (this.pend >= 0) { const w = this.pend; this.pend = -1; if (w !== p) { if (this.restarts(w)) this.restart(w); this.goal = w; this.met = false } } }
+    } else this.frames.push(f);
+    this.pump();
+  }
+  private bytes(i: number) {
+    const o = this.v.off[i], n = this.v.size[i], r = this.ranges.find(r => o >= r.off && o + n <= r.off + r.d.length);
+    if (r) { const last = r.b; if (last + 1 < this.N && i > r.a + (r.b - r.a) * .5) this.load(last + 1); return r.d.subarray(o - r.off, o - r.off + n) }
+    this.load(i); return null;
+  }
+  private load(i: number) {
+    const { off, size } = this.v, o = off[i]; if (this.ranges.some(r => o >= r.off && o + size[i] <= r.off + r.d.length) || this.loading.has(i)) return;
+    let b = i; while (b + 1 < this.N && off[b + 1] >= off[b] && off[b + 1] + size[b + 1] - o < 3e6) b++;
+    this.loading.add(i); this.read(this.v.path, o, off[b] + size[b] - o).then(d => { this.loading.delete(i); if (this.dead) return; this.ranges.push({ a: i, b, off: o, d }); if (this.ranges.length > 6) this.ranges.shift(); this.pump() }, e => this.die(String(e?.message || e)));
+  }
+  private pump() {
+    const d = this.dec; if (!this.alive || !d || d.state !== 'configured' || this.flushing) return;
+    while (this.next < this.N && d.decodeQueueSize < 6 && (!this.met || (this.playing && this.frames.length + this.flying.size < 10))) {
+      const b = this.bytes(this.next); if (!b) return; const p = this.pres[this.next];
+      try { d.decode(new EncodedVideoChunk({ type: this.v.key[this.next] ? 'key' : 'delta', timestamp: p, data: b as any })) } catch (e: any) { return this.die(String(e?.message || e)) }
+      this.flying.add(p); this.next++;
+    }
+    if (this.next >= this.N && this.flying.size) { // fim do arquivo: solta os últimos quadros
+      this.flushing = true; const ep = this.epoch; d.flush().then(() => { if (ep !== this.epoch) return; this.alive = false; this.flushing = false; this.flying.clear(); if (!this.met) { this.met = true; if (this.pend >= 0) { const w = this.pend; this.pend = -1; this.restart(w); this.goal = w; this.met = false; this.pump() } } }, () => { });
+    }
+  }
+  private die(e: string) { if (this.dead) return; this.close(); this.fail(e) }
+  close() { this.dead = true; for (const f of this.frames) f.close(); this.frames = []; this.cur?.close(); this.cur = null; try { this.dec?.close() } catch { } this.ranges = [] }
+}
+
+export interface VItem { c: Clip; cv: HTMLCanvasElement; media?: HTMLMediaElement; img?: HTMLImageElement; t: number; lt: number; show: boolean; w: number; h: number; after?: () => void }
+interface Host { vid(mediaId: string): Vid | null; lut(id: string): Cube | null; hdrLut(k: 'hlg' | 'pq'): Cube | null; read: Read; fail(mediaId: string, e: string): void }
+interface St { it: VItem; src?: Source; vid?: Vid; sig: string; used: number; off: number; hook?: HTMLMediaElement }
+const STEPS = [.1, .15, .2, .25, .33, .42, .5, .6, .75, 1];
+
+export class VideoHost {
+  view = 1; painter = new Painter(); private st = new Map<string, St>();
+  constructor(private H: Host) { setInterval(() => { const n = performance.now(); for (const [id, s] of this.st) if (n - s.used > 2500 && !s.it.cv.isConnected) { s.src?.close(); this.st.delete(id) } else if (n - s.used > 2500 && s.src && !s.it.show) { s.src.close(); s.src = undefined } }, 1000) }
+  rt(id: string | null) { return !!id && !!this.H.vid(id) }
+  sync(items: VItem[], playing: boolean) {
+    const now = performance.now(), on = new Set(items.map(i => i.c.id));
+    for (const [id, s] of this.st) if (!on.has(id)) s.it.show = false;
+    for (const it of items) {
+      let s = this.st.get(it.c.id); if (!s) this.st.set(it.c.id, s = { it, sig: '', used: now, off: 0 });
+      if (s.it.cv !== it.cv) s.sig = ''; s.it = it; s.used = now;
+      if (it.img) { this.paint(s); continue }
+      const v = this.H.vid(it.c.media || '');
+      if (!v) { // formatos que só o elemento de vídeo toca (WebM com transparência): usa o quadro atual dele
+        const m = it.media as HTMLVideoElement; if (m && s.hook !== m) { s.hook = m; const S = s; for (const ev of ['seeked', 'loadeddata']) m.addEventListener(ev, () => { S.sig = ''; this.paint(S) }) }
+        this.paint(s); continue;
+      }
+      if (s.vid !== v || !s.src || s.src.dead) { if (s.src?.dead && s.vid === v) continue; s.src?.close(); s.vid = v; s.sig = ''; const S = s, id = it.c.media!; s.src = new Source(v, this.H.read, () => this.paint(S), e => this.H.fail(id, e)) }
+      // o som tem relógio próprio: a imagem acompanha o som do clipe para a fala não descolar
+      let t = it.t; const m = it.media;
+      if (playing && it.show && m && !m.paused && m.readyState > 2) { const d = m.currentTime - it.t; if (Math.abs(d) < .25) s.off += (d - s.off) * .08; t += s.off } else s.off = 0;
+      s.src.want(Math.max(0, t), playing); this.paint(s);
+    }
+  }
+  /** redesenha tudo (LUT carregado, tamanho da janela) */
+  repaint() { for (const s of this.st.values()) { s.sig = ''; this.paint(s) } }
+  private paint(s: St) {
+    const { it } = s, c = it.c; if (!it.show) return;
+    let src: any, sw = 0, sh = 0, W = 0, H = 0, rot = 0, hdr: Vid['hdr'] = '', deep = false, id: any;
+    if (it.img) { src = it.img; if (!it.img.complete || !it.img.naturalWidth) return; sw = W = it.img.naturalWidth; sh = H = it.img.naturalHeight; id = it.img.src }
+    else if (s.vid && s.src?.cur) { const v = s.vid; src = s.src.cur; sw = v.sw; sh = v.sh; W = v.w; H = v.h; rot = v.rot; hdr = v.hdr; deep = v.deep; id = s.src.curP }
+    else if (!s.vid && it.media?.tagName === 'VIDEO') { const m = it.media as HTMLVideoElement; if (m.readyState < 2 || !m.videoWidth || m.seeking) return; src = m; sw = W = m.videoWidth; sh = H = m.videoHeight; id = m.currentTime }
+    else return;
+    const need = Math.max(it.w / W, it.h / H) * this.view * 1.1, k = STEPS.find(q => q >= need) || 1, w = clamp(Math.round(W * k), 2, 8192), h = clamp(Math.round(H * k), 2, 8192);
+    const g = isGraded(c) ? gradeAt(c, it.lt) : null, lut = g && c.p.lut ? this.H.lut(c.p.lut) : null, hl = hdr ? this.H.hdrLut(hdr) : null; if (hdr && !hl) return;
+    const sig = `${id}|${w}x${h}|${g ? Object.values(g).join() : ''}|${c.p.lut}${!!lut}`; if (sig === s.sig) return;
+    const b = this.painter.paint(src, { w, h, sw, sh, rot, hdr, hdrLut: hl, grade: g, lut, deep }); if (!b) return; s.sig = sig;
+    if (it.cv.width !== w || it.cv.height !== h) { it.cv.width = w; it.cv.height = h }
+    it.cv.getContext('bitmaprenderer')!.transferFromImageBitmap(b); it.cv.dataset.on = '1'; if (it.cv.style.backgroundImage) it.cv.style.backgroundImage = ''; it.after?.();
+  }
+  drops() { let n = 0; for (const s of this.st.values()) n += s.src?.drops || 0; return n }
+  frameOf(id: string) { return this.st.get(id)?.src?.curP ?? -1 }
+}

@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <title>Avantik</title>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#10162E"/>
+      <stop offset="1" stop-color="#18213F"/>
+    </linearGradient>
+    <linearGradient id="legL" x1="0.9" y1="0" x2="0.1" y2="1">
+      <stop offset="0" stop-color="#FFFFFF"/>
+      <stop offset="1" stop-color="#DAD9E7"/>
+    </linearGradient>
+    <linearGradient id="legR" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#A3A5C4"/>
+      <stop offset="0.45" stop-color="#D2D3E3"/>
+      <stop offset="1" stop-color="#A4A6C5"/>
+    </linearGradient>
+    <linearGradient id="play" x1="0" y1="0.3" x2="1" y2="0.7">
+      <stop offset="0" stop-color="#3F5EF5"/>
+      <stop offset="1" stop-color="#6B5CF8"/>
+    </linearGradient>
+  </defs>
+
+  <!-- macOS-style rounded square, 824px on a 1024 canvas -->
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#bg)"/>
+
+  <!-- A drawn in the 1414px reference space, scaled into the tile -->
+  <g transform="translate(100 100) scale(0.6536) translate(-75 -75)" stroke-linejoin="round">
+    <!-- right leg (behind) -->
+    <path d="M759 409 L1078 955 L975 955 L706 500 Z" fill="url(#legR)" stroke="url(#legR)" stroke-width="10"/>
+    <!-- left leg (front) -->
+    <path d="M335 955 L706 318 L759 409 L437 955 Z" fill="url(#legL)" stroke="url(#legL)" stroke-width="10"/>
+    <!-- play triangle -->
+    <path d="M642 725 L642 932 L818 828 Z" fill="url(#play)" stroke="url(#play)" stroke-width="30"/>
+  </g>
+</svg>

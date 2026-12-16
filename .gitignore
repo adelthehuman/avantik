@@ -1,0 +1,33 @@
+# dependências e gerados
+node_modules/
+dist/
+out/
+*.app/
+.DS_Store
+
+# projetos e mídias pessoais: só o exemplo do menu File vai junto
+/projects/*
+!/projects/relogio-laptop-controle/
+# vídeos, sons e exportações
+renders/
+exports/
+*.mp4
+*.m4v
+*.mov
+*.MOV
+*.mkv
+*.webm
+*.avi
+*.mxf
+*.wav
+*.mp3
+*.m4a
+*.aif
+*.aiff
+
+# segredos
+.env
+.env.*
+
+# editor antigo, de um arquivo só
+/index.html

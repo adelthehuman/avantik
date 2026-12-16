@@ -1,0 +1,50 @@
+// Ponte segura entre a interface (renderer) e o sistema (main).
+import { contextBridge, ipcRenderer, webUtils } from 'electron';
+import { pathToFileURL } from 'node:url';
+
+const api = {
+  openProject: () => ipcRenderer.invoke('openProject'),
+  /** últimos projetos abertos ou salvos */
+  recents: () => ipcRenderer.invoke('recents') as Promise<{ path: string; name: string; dir: string; at: number; ok: boolean }[]>,
+  addRecent: (p: string) => ipcRenderer.invoke('addRecent', p),
+  saveText: (name: string, text: string) => ipcRenderer.invoke('saveText', name, text) as Promise<string | null>,
+  readProject: (p: string) => ipcRenderer.invoke('readProject', p),
+  relink: (file: string | null, paths: string[]) => ipcRenderer.invoke('relink', file, paths),
+  findProject: (p: string) => ipcRenderer.invoke('findProject', p),
+  saveProject: (file: string | null, text: string) => ipcRenderer.invoke('saveProject', file, text),
+  importMedia: () => ipcRenderer.invoke('importMedia'),
+  classify: (paths: string[]) => ipcRenderer.invoke('classify', paths),
+  openCSV: () => ipcRenderer.invoke('openCSV'),
+  readText: (p: string) => ipcRenderer.invoke('readText', p),
+  importFont: () => ipcRenderer.invoke('importFont'),
+  example: (name: string) => ipcRenderer.invoke('example', name),
+  reveal: (p: string) => ipcRenderer.invoke('reveal', p),
+  peaks: (p: string) => ipcRenderer.invoke('peaks', p),
+  prepare: (p: string, o: any = {}) => ipcRenderer.invoke('prepare', p, o),
+  track: (p: string) => ipcRenderer.invoke('track', p),
+  sound: (p: string) => ipcRenderer.invoke('sound', p),
+  readAt: (p: string, off: number, len: number) => ipcRenderer.invoke('readAt', p, off, len),
+  hdrLut: (k: string) => ipcRenderer.invoke('hdrLut', k),
+  openLUT: () => ipcRenderer.invoke('openLUT'),
+  info: (p: string) => ipcRenderer.invoke('info', p),
+  poster: (p: string) => ipcRenderer.invoke('poster', p),
+  image: (p: string) => ipcRenderer.invoke('image', p),
+  frame: (id: string, i: number) => ipcRenderer.invoke('frame', id, i),
+  onPrepare: (cb: (name: string, pct: number) => void) => ipcRenderer.on('prepareProgress', (_e, n, p) => cb(n, p)),
+  thumbs: (p: string) => ipcRenderer.invoke('thumbs', p),
+  openSVG: () => ipcRenderer.invoke('openSVG'),
+  chooseOut: (ext: string, perRow: boolean) => ipcRenderer.invoke('chooseOut', ext, perRow),
+  exportVideo: (json: string, out: string, opts: any) => ipcRenderer.invoke('exportVideo', json, out, opts),
+  cancelExport: () => ipcRenderer.invoke('cancelExport'),
+  onProgress: (cb: (f: number, n: number) => void) => { ipcRenderer.removeAllListeners('exportProgress'); ipcRenderer.on('exportProgress', (_e, f, n) => cb(f, n)) },
+  pcm: async (p: string, at: number, dur: number) => { const b = await ipcRenderer.invoke('pcm', p, at, dur) as Uint8Array; return new Float32Array(b.buffer.slice(b.byteOffset, b.byteOffset + (b.byteLength & ~7))) },
+  baked: (f: Float32Array) => ipcRenderer.invoke('baked', new Uint8Array(f.buffer, f.byteOffset, f.byteLength)),
+  pending: () => ipcRenderer.invoke('pending'),
+  backup: (text: string) => ipcRenderer.invoke('backup', text),
+  onOpenPending: (cb: () => void) => ipcRenderer.on('openPending', () => cb()),
+  onMenu: (cb: (cmd: string) => void) => ipcRenderer.on('menu', (_e, cmd) => cb(cmd)),
+  fileUrl: (p: string) => pathToFileURL(p).href,
+  pathOf: (f: File) => webUtils.getPathForFile(f),
+};
+contextBridge.exposeInMainWorld('api', api);
+export type Api = typeof api;
