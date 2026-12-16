@@ -18,6 +18,10 @@ cpSync('projects/relogio-laptop-controle', path.join(R, 'app/examples'), { recur
 const { name, productName, version, main } = pkg;
 writeFileSync(path.join(R, 'app/package.json'), JSON.stringify({ name, productName, version, main }));
 
+// ffmpeg e ffprobe próprios (ffmpeg/build.sh), com as licenças
+if (existsSync('ffmpeg/bin/ffmpeg')) cpSync('ffmpeg/bin', path.join(R, 'ffmpeg'), { recursive: true });
+else console.warn('aviso: sem ffmpeg/bin, o app vai depender do ffmpeg do sistema. Rode ffmpeg/build.sh para embutir.');
+
 // ícone
 const tmp = mkdtempSync(path.join(tmpdir(), 'icone-')), set = path.join(tmp, 'icon.iconset');
 mkdirSync(set);

@@ -2,6 +2,7 @@
 node_modules/
 dist/
 out/
+ffmpeg/bin/
 *.app/
 .DS_Store
 

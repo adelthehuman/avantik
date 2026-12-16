@@ -24,6 +24,7 @@ Não há testes automáticos no repositório. `EDITOR_TEST=1` abre a janela sem 
 - Prévia e exportação têm de sair idênticas: não crie um caminho de desenho só para uma delas.
 - O valor de uma animação depende só do instante. A exportação desenha trechos em paralelo, em janelas separadas.
 - As cópias do motion blur usam `matrix()` plana. `matrix3d` cria camadas enormes, esgota a memória de vídeo e apaga a interface.
+- FFmpeg: o app leva o seu (`ffmpeg/build.sh`, LGPL). Nada que dependa de parte GPL pode ser obrigatório; x264 e x265 só pelo ffmpeg do sistema (`softFFmpeg`). `AVANTIK_FFMPEG=sistema` ou `=embutido` força um dos dois nos testes.
 - Curvas: uma tabela só (`EF`, em `model.ts`), para imagem, som e cor.
 - Não volte a usar o GSAP: a licença dele restringe editores visuais de animação. Confira a licença antes de adicionar qualquer dependência.
 - `projects/` tem trabalho pessoal e fica fora do Git, menos `relogio-laptop-controle`, que o `pack.mjs` embute como exemplo. Nunca sobrescreva os projetos de lá; teste com cópias.

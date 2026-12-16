@@ -1134,10 +1134,10 @@ const QUAL: Record<string, string> = { baixa: 'Low (small file)', media: 'Medium
 const mb = (b: number) => b > 1e9 ? (b / 1e9).toFixed(2) + ' GB' : b > 1e6 ? (b / 1e6).toFixed(1) + ' MB' : Math.ceil(b / 1e3) + ' KB';
 const secs = (s: number) => s >= 60 ? Math.floor(s / 60) + ' min ' + Math.round(s % 60) + ' s' : Math.ceil(s) + ' s';
 async function exportVideo() {
-  if (playing) pause(); shapes.stop();
+  if (playing) pause(); shapes.stop(); const soft = await api.softEncode(); // sem x264 e x265 no Mac, só o chip codifica
   const D = P.data, short = Math.min(P.W, P.H);
   let o: any = { size: 0, fps: 0, quality: 'alta', codec: 'h264', hw: true }; try { o = { ...o, ...JSON.parse(localStorage.getItem('export2') || '{}') } } catch { }
-  if (!CODECS[o.codec]) o.codec = 'h264'; if (!QUAL[o.quality]) o.quality = 'alta';
+  if (!CODECS[o.codec]) o.codec = 'h264'; if (!QUAL[o.quality]) o.quality = 'alta'; if (!soft) o.hw = true;
   const res: [number, string][] = [[0, `Same as project (${P.W}×${P.H})`], ...RES.filter(x => x[0] !== short)];
   const fld = (id: string, l: string, inner: string) => `<div class="f w"><label for="${id}">${l}</label>${inner}</div>`;
   const body = `${fld('x_res', 'Resolution', `<select id="x_res">${res.map(([n, l]) => `<option value="${n}"${n === o.size ? ' selected' : ''}>${l}</option>`).join('')}</select>`)}
@@ -1150,7 +1150,7 @@ async function exportVideo() {
   const upd = () => {
     o = { size: +V('x_res'), fps: +V('x_fps'), quality: V('x_q'), codec: V('x_codec'), hw: ($('#x_hw') as HTMLInputElement).checked };
     const pro = o.codec.startsWith('prores'), k = o.size ? o.size / short : 1, ev = (v: number) => Math.round(v * k / 2) * 2, vids = P.clips.some(isMedia);
-    $('#x_hwl').hidden = pro; ($('#x_q') as HTMLSelectElement).disabled = o.codec === 'prores4444';
+    $('#x_hwl').hidden = pro || !soft; ($('#x_q') as HTMLSelectElement).disabled = o.codec === 'prores4444';
     $('#x_info').textContent = `${ev(P.W)}×${ev(P.H)}, ${o.fps || P.fps} frames/s, ${secs(total(P))}.` + (k > 1 ? ' Shapes and text are redrawn at this resolution and stay sharp.' + (vids ? ' Videos and images are scaled up.' : '') : '');
   };
   dialog('Export video', [body], [['Cancel', closeDlg], ['Export', async () => {

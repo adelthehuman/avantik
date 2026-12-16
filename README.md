@@ -5,10 +5,14 @@ O mesmo motor desenha a prévia e renderiza o vídeo, então o que aparece no ed
 
 ## Instalação
 
-Precisa de um Mac com [Node.js](https://nodejs.org) e ffmpeg (`brew install ffmpeg`).
+Precisa de um Mac com Apple Silicon, [Node.js](https://nodejs.org) e as ferramentas de linha de comando do Xcode.
 
     npm install
+    brew install libvpx opus dav1d
+    ffmpeg/build.sh            # compila o ffmpeg que vai dentro do app (cerca de 1 minuto)
     npm run app                # gera "Avantik.app" nesta pasta
+
+**FFmpeg:** o app usa o ffmpeg e o ffprobe que leva dentro dele e só recorre aos do sistema se eles faltarem ou não abrirem. O `ffmpeg/build.sh` baixa o código oficial, confere o SHA-256 e compila uma versão LGPL, para macOS 27 ou mais novo; as licenças vão em `Contents/Resources/ffmpeg/LICENSES.txt`. x264 e x265 são GPL e ficam de fora: a opção de exportar sem o chip do Mac só aparece se houver um ffmpeg do sistema com eles (`brew install ffmpeg`).
 
 ## Comandos
 

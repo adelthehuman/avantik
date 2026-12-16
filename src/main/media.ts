@@ -1,18 +1,30 @@
 // Leitura de mídia com o FFmpeg: informações, LUT de HDR para SDR, proxies para a prévia
 // e quadros lidos direto do arquivo original na exportação.
 import { app } from 'electron';
-import { spawn, execFile, ChildProcess } from 'node:child_process';
+import { execFileSync, spawn, execFile, ChildProcess } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { Worker } from 'node:worker_threads';
 import { readTrack } from './mp4';
 
-function findBin(name: string) {
-  for (const d of ['/opt/homebrew/bin', '/usr/local/bin', '/usr/bin']) { const p = path.join(d, name); if (fs.existsSync(p)) return p }
-  return name;
+// O app traz o próprio ffmpeg (LGPL, feito por ffmpeg/build.sh); o do sistema fica de reserva.
+// AVANTIK_FFMPEG=sistema ou =embutido usa só um dos dois, para testes.
+const ONLY = process.env.AVANTIK_FFMPEG || '';
+const OURS = ONLY === 'sistema' ? [] : [path.join(process.resourcesPath || '', 'ffmpeg'), path.join(__dirname, '../ffmpeg/bin')], SYSTEM = ONLY === 'embutido' ? [] : ['/opt/homebrew/bin', '/usr/local/bin', '/usr/bin'];
+const works = (p: string) => { try { execFileSync(p, ['-version'], { stdio: 'ignore', timeout: 20000 }); return true } catch { return false } };
+function findBins(): [string, string] {
+  for (const d of [...OURS, ...SYSTEM]) { const a = path.join(d, 'ffmpeg'), b = path.join(d, 'ffprobe'); if (fs.existsSync(a) && fs.existsSync(b) && works(a)) return [a, b] }
+  return ['ffmpeg', 'ffprobe'];
 }
-export const FFMPEG = findBin('ffmpeg'), FFPROBE = findBin('ffprobe');
+export const [FFMPEG, FFPROBE] = findBins();
+/** x264 e x265 são GPL e não vêm no app: só há exportação sem o chip se um ffmpeg do sistema os tiver */
+let soft: string | null | undefined;
+export function softFFmpeg() {
+  if (soft !== undefined) return soft; soft = null;
+  for (const d of SYSTEM) { const p = path.join(d, 'ffmpeg'); if (!fs.existsSync(p)) continue; try { const L = execFileSync(p, ['-v', 'error', '-encoders'], { encoding: 'utf8', timeout: 20000 }); if (/ libx264 /.test(L) && / libx265 /.test(L)) { soft = p; break } } catch { } }
+  return soft;
+}
 
 const run = (bin: string, args: string[], opt: any = {}) => new Promise<Buffer>((res, rej) =>
   execFile(bin, args, { maxBuffer: 1 << 28, encoding: 'buffer', ...opt }, (e: any, so: any, se: any) => e ? rej(new Error(String(se).trim().slice(-300) || e.message)) : res(so)));
@@ -192,8 +204,9 @@ export async function image(file: string): Promise<string> {
 export const stereo = (i: Info) => (i.ach === 1 ? 'pan=stereo|c0=c0|c1=c0,' : '') + 'aformat=sample_rates=48000:channel_layouts=stereo';
 /** som decodificado (float, estéreo intercalado) para o equalizador e o compressor */
 export async function pcm(file: string, at: number, dur: number): Promise<Buffer> {
-  const i = await probe(file);
-  return run(FFMPEG, ['-v', 'error', '-ss', at.toFixed(6), '-i', file, '-map', '0:a:0', '-af', stereo(i) + ':sample_fmts=flt', '-t', dur.toFixed(6), '-f', 'f32le', '-'], { maxBuffer: 2 ** 31 - 1 });
+  // começa meio segundo antes e corta no ponto: o primeiro instante depois de um salto sai sujo (AAC). Em MP3 o salto não é exato, então lê do começo
+  const i = await probe(file), ss = i.acodec === 'mp3' ? 0 : Math.max(0, at - .5);
+  return run(FFMPEG, ['-v', 'error', ...(ss ? ['-ss', ss.toFixed(6)] : []), '-i', file, '-map', '0:a:0', '-af', `atrim=start=${(at - ss).toFixed(6)}:duration=${dur.toFixed(6)},asetpts=PTS-STARTPTS,${stereo(i)}:sample_fmts=flt`, '-f', 'f32le', '-'], { maxBuffer: 2 ** 31 - 1 });
 }
 
 /* ---------- quadros do original, para a exportação ---------- */
@@ -201,10 +214,10 @@ export async function pcm(file: string, at: number, dur: number): Promise<Buffer
 export class Pipe {
   private w: Worker; private pid = 0; private killed = false; err = ''; code: number | null = null; closed: Promise<number>; private fin!: (c: number) => void;
   onframe: (b: Uint8Array) => void = () => { }; private wrote: (() => void)[] = [];
-  constructor(args: string[], o: { size?: number; ahead?: number; cwd?: string } = {}) {
+  constructor(args: string[], o: { size?: number; ahead?: number; cwd?: string; bin?: string } = {}) {
     this.closed = new Promise(r => { this.fin = r });
     const end = (c: number) => { if (this.code !== null) return; this.code = c; pipes.delete(this); this.fin(c); for (const f of this.wrote.splice(0)) f() };
-    this.w = new Worker(path.join(__dirname, 'pipe.js'), { workerData: { bin: FFMPEG, args, cwd: o.cwd, size: o.size || 0, ahead: o.ahead || 3 } }); pipes.add(this);
+    this.w = new Worker(path.join(__dirname, 'pipe.js'), { workerData: { bin: o.bin || FFMPEG, args, cwd: o.cwd, size: o.size || 0, ahead: o.ahead || 3 } }); pipes.add(this);
     this.w.on('message', m => { if (m.frame) this.onframe(m.frame); else if (m.wrote) this.wrote.shift()?.(); else if (m.pid) { this.pid = m.pid; if (this.killed) this.kill() } else if (m.end) { this.err += m.err; end(m.code) } });
     this.w.on('error', (e: any) => { this.err += e.message; end(1) }); this.w.on('exit', () => end(1));
   }

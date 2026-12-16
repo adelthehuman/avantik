@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { crc32 } from 'node:zlib';
-import { FFMPEG, probe, playable, poster, thumbs, image, cleanCache, Frames, Pipe, pcm, stereo, track, sound, readAt, hdrLut } from './media';
+import { FFMPEG, softFFmpeg, probe, playable, poster, thumbs, image, cleanCache, Frames, Pipe, pcm, stereo, track, sound, readAt, hdrLut } from './media';
 import { needsFx } from '../engine/audio';
 import { isGraded } from '../engine/grade';
 
@@ -188,6 +188,8 @@ ipcMain.handle('thumbs', (_e, file: string) => thumbs(file));
 ipcMain.handle('image', (_e, file: string) => tryIt(async () => ({ path: await image(file) })));
 /** caminho que a prévia consegue tocar; avisa o andamento quando precisa criar um proxy */
 ipcMain.handle('prepare', (e, file: string, o: any = {}) => tryIt(async () => ({ path: await playable(file, p => { if (!e.sender.isDestroyed()) e.sender.send('prepareProgress', file, p) }, o) })));
+/** dá para codificar sem o chip? */
+ipcMain.handle('softEncode', () => !!softFFmpeg());
 ipcMain.handle('track', (_e, file: string) => track(file).catch(() => null));
 ipcMain.handle('sound', (_e, file: string) => tryIt(async () => ({ path: await sound(file) })));
 ipcMain.handle('readAt', (_e, file: string, off: number, len: number) => readAt(file, off, len));
@@ -278,6 +280,7 @@ export async function renderVideo(json: string, out: string, opts: ExportOpts, p
   const procs = new Set<{ kill: (s?: any) => any }>(), wins: BrowserWindow[] = [];
   let stop = false, done = 0, sent = 0;
   const halted = () => stop || cancelExport;
+  const chip = !!opts.hw || !softFFmpeg(); // sem x264 e x265 por perto, o chip faz o trabalho
   const ffmpeg = (args: string[]) => {
     const proc = spawn(FFMPEG, ['-y', '-v', 'error', ...args]), st = { proc, err: '', dead: false, closed: null as unknown as Promise<void> }; procs.add(proc);
     proc.stderr!.on('data', d => st.err += d); proc.stdin!.on('error', () => { }); // o erro de verdade chega pelo stderr
@@ -285,7 +288,7 @@ export async function renderVideo(json: string, out: string, opts: ExportOpts, p
     st.closed.catch(() => { }); return st;
   };
   const venc: string[] = pro ? ['-c:v', 'prores_ks', '-profile:v', codec === 'prores4444' ? '4444' : q === 'baixa' ? 'lt' : q === 'media' ? 'standard' : 'hq', '-vendor', 'apl0']
-    : opts.hw ? ['-c:v', codec + '_videotoolbox', '-q:v', String(VTQ[q])]
+    : chip ? ['-c:v', codec + '_videotoolbox', '-q:v', String(VTQ[q])]
       : ['-c:v', codec === 'hevc' ? 'libx265' : 'libx264', '-crf', String(CRF[codec][q]), '-preset', q === 'maxima' ? 'slow' : 'medium', ...(codec === 'hevc' ? ['-x265-params', 'log-level=error'] : [])];
   if (codec === 'hevc') venc.push('-tag:v', 'hvc1');
   const tags = ['-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-color_range', 'tv'], pix = codec === 'prores4444' ? 'yuva444p10le' : codec === 'prores' ? 'yuv422p10le' : 'yuv420p';
@@ -319,7 +322,7 @@ export async function renderVideo(json: string, out: string, opts: ExportOpts, p
     sessions.set(wcId, async (id, i) => { const c = byId.get(id), R = await open(c), I = await probe(P.media[c.media].path); return { w: R.w, h: R.h, yuv: R.yuv && { matrix: I.matrix, full: I.full, rot: I.rot, deep: I.pix.includes('10') }, hdr: I.hdr, data: await R.get(i - firstOf(c)) } });
     const ff = new Pipe(['-y', '-v', 'error', '-f', 'rawvideo', '-pix_fmt', 'bgra', '-s', `${W}x${H}`, '-r', String(fps), '-i', '-',
       // converte com a matriz BT.709 e etiqueta o arquivo, para as cores não mudarem de um player para outro
-      '-vf', `scale=out_color_matrix=bt709:out_range=tv,format=${pix},setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709`, ...venc, ...tags, '-video_track_timescale', String(Math.round(fps * 1000)), partFile(idx)]); procs.add(ff);
+      '-vf', `scale=out_color_matrix=bt709:out_range=tv,format=${pix},setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709`, ...venc, ...tags, '-video_track_timescale', String(Math.round(fps * 1000)), partFile(idx)], { bin: pro || chip ? FFMPEG : softFFmpeg()! }); procs.add(ff);
     let busy: Promise<void> = Promise.resolve();
     try {
       for (let i = w0; i < b; i++) {

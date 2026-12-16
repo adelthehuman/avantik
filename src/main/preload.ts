@@ -45,6 +45,7 @@ const api = {
   autosave: (file: string | null, text: string) => ipcRenderer.invoke('autosave', file, text) as Promise<boolean>,
   dropAutosave: (file: string | null) => ipcRenderer.invoke('dropAutosave', file),
   readAutosave: (file: string | null) => ipcRenderer.invoke('readAutosave', file) as Promise<{ text: string; at: number; saved: number } | null>,
+  softEncode: () => ipcRenderer.invoke('softEncode') as Promise<boolean>,
   backup: (text: string) => ipcRenderer.invoke('backup', text),
   onOpenPending: (cb: () => void) => ipcRenderer.on('openPending', () => cb()),
   onMenu: (cb: (cmd: string) => void) => ipcRenderer.on('menu', (_e, cmd) => cb(cmd)),
