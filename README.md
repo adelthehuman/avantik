@@ -93,3 +93,9 @@ A codificação usa o chip do Mac por padrão; na janela de exportação dá par
 - Com um texto, uma forma ou uma música selecionada, Q e W só aparam esse clipe, sem mover o resto.
 - Um texto ou imagem de até 0,2 s no início conta como capa: Q não o apaga, e ele fica fora das legendas exportadas.
 - **Export captions** salva os textos de uma pista em `.txt` (uma legenda por linha) ou `.srt` (com os tempos).
+
+## Salvamento automático e recuperação
+
+- A cada 60 segundos, se algo mudou, o Avantik grava `nome.autosave.json` ao lado do projeto. O arquivo do projeto só muda quando você salva. Projetos ainda sem nome ficam em `~/Library/Application Support/Avantik/untitled.autosave.json`.
+- Se o app fechar de forma inesperada, a próxima abertura oferece recuperar as mudanças, usando o estado mais novo entre essa cópia e a sessão guardada pelo app. A versão descartada vai para a pasta `Copias`, nos dados do app.
+- Salvar normalmente, ou escolher não salvar, apaga a cópia automática.

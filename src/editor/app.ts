@@ -67,7 +67,7 @@ function updBtns() { ($('#undo') as HTMLButtonElement).disabled = !hist.length; 
 /** botão de motion blur: age na seleção ou, sem seleção, em tudo o que aparece na tela */
 const mbAble = (c: Clip) => isVisual(c) && c.type !== 'fx', mbSet = () => { const S = picks().filter(mbAble); return S.length ? S : P.clips.filter(mbAble) };
 function updMB() { const b = $('#bmb'), L = mbSet(), S = picks().filter(mbAble).length, on = !!L.length && L.every(usesBlur); b.setAttribute('aria-pressed', String(on)); (b as HTMLButtonElement).disabled = !L.length; b.title = `Motion blur ${on ? 'on' : 'off'} for ${S ? (S > 1 ? `the ${S} selected clips` : 'the selected clip') : 'the whole project'}: click to turn it ${on ? 'off' : 'on'}` }
-function autosave() { try { localStorage.setItem(KEY, JSON.stringify({ file, dirty, proj: JSON.parse(last) })) } catch { } }
+function autosave() { try { localStorage.setItem(KEY, JSON.stringify({ file, dirty, at: Date.now(), proj: JSON.parse(last) })) } catch { } }
 
 /* ---------- palco ---------- */
 function fit() {
@@ -1047,9 +1047,38 @@ function toast(s: string) { const T = $('#toast'); T.textContent = s; T.classLis
 
 /* ---------- arquivos ---------- */
 async function save(as = false) {
-  const f = await api.saveProject(as ? null : file, JSON.stringify(P, null, 1));
-  if (f) { file = f; dirty = false; updBtns(); autosave(); api.addRecent(f); toast('Project saved') }
+  const was = file, f = await api.saveProject(as ? null : file, JSON.stringify(P, null, 1));
+  if (f) { api.dropAutosave(was); if (f !== was) api.dropAutosave(f); api.current(f); diskSnap = ''; file = f; dirty = false; updBtns(); autosave(); api.addRecent(f); toast('Project saved') }
   return !!f;
+}
+/** cópia em disco a cada minuto, se algo mudou. O arquivo do projeto nunca é tocado */
+let diskSnap = '', diskWarn = false;
+async function autosaveDisk() {
+  if (!dirty || !P?.clips.length || last === diskSnap) return; const f = file, s = last;
+  const ok = await api.autosave(f, JSON.stringify(JSON.parse(s), null, 1));
+  if (!dirty || file !== f) { api.dropAutosave(f); return } // salvou ou trocou de projeto enquanto gravava
+  if (ok) { diskSnap = s; diskWarn = false } else if (!diskWarn) { diskWarn = true; toast('Autosave could not write next to the project. Save it somewhere else to stay safe') }
+}
+setInterval(autosaveDisk, 60_000);
+/** põe na tela um estado não salvo do projeto atual */
+async function loadUnsaved(text: string) {
+  const J = JSON.parse(text); await relink(J, file); P = normProject(J); fresh(); dirty = true; autosave(); updBtns(); for (const id of Object.keys(P.media)) loadMedia(id);
+}
+/** há um estado mais novo que o arquivo salvo? Oferece de volta. mem: a sessão guardada pelo app, com mudanças não salvas */
+async function offerRecovery(crashed: boolean, mem: { text: string; at: number } | null = null) {
+  const A = await api.readAutosave(file); let best = mem;
+  if (A && A.at > A.saved && (!mem || A.at > mem.at)) { try { if (JSON.stringify(normProject(JSON.parse(A.text))) !== last || dirty) best = A; else api.dropAutosave(file) } catch { } }
+  if (!best) return; const b = best, name = file ? file.split('/').pop()! : 'your untitled project', when = new Date(b.at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+  await new Promise<void>(res => {
+    const end = async (keep: boolean) => {
+      onCloseDlg = null; closeDlg();
+      if (keep) { await loadUnsaved(b.text); toast('Changes recovered. Save the project to keep them') }
+      else { await api.backup(b.text); await api.dropAutosave(file); const r = file ? await api.readProject(file) : null; if (r) await openText(r.text, r.path); else newProject() }
+      res();
+    };
+    onCloseDlg = () => end(true); // fechar sem escolher não perde nada
+    dialog('Recover unsaved changes?', [`<p>${crashed ? 'Avantik closed unexpectedly. ' : ''}There are changes to ${esc(name)} from ${esc(when)} that were not saved.</p>`], [[file ? 'Open last saved version' : 'Start empty', () => end(false)], ['Recover', () => end(true), true]]);
+  });
 }
 /** antes de fechar o projeto atual: pergunta se há mudanças não salvas. false = o usuário desistiu */
 function canClose() {
@@ -1057,7 +1086,7 @@ function canClose() {
   return new Promise<boolean>(res => {
     const end = (v: boolean) => { onCloseDlg = null; closeDlg(); res(v) }; onCloseDlg = () => { onCloseDlg = null; res(false) };
     dialog('Save changes first?', [`<p>${esc(file ? file.split('/').pop()! : 'This project')} has changes that were not saved.</p>`], [
-      ['Cancel', () => end(false)], ["Don't save", async () => { await api.backup(JSON.stringify(P)); end(true) }], ['Save', async () => { if (await save()) end(true) }, true]]);
+      ['Cancel', () => end(false)], ["Don't save", async () => { await api.backup(JSON.stringify(P)); await api.dropAutosave(file); end(true) }], ['Save', async () => { if (await save()) end(true) }, true]]);
   });
 }
 async function open() { const r = await api.openProject(); if (r && await canClose()) await openText(r.text, r.path) }
@@ -1070,12 +1099,14 @@ async function relink(J: any, path: string | null) {
   const Q = J.proj || J, L = [...Object.values<any>(Q.media || {}), ...Object.values<any>(Q.luts || {}), ...(Q.fonts || [])].filter(m => m?.path), N = await api.relink(path, L.map(m => m.path));
   for (const m of L) if (N[m.path]) { m.path = N[m.path]; if (m.url) m.url = api.fileUrl(m.path) }
 }
-async function openText(text: string, path: string | null) {
+async function openText(text: string, path: string | null, crashed = false) {
   try { const J = JSON.parse(text); await relink(J, path); P = normProject(J) } catch { toast('Invalid project file'); return }
+  if (path?.endsWith('.autosave.json')) path = null; // aberto à mão: ao salvar, pede um nome
   file = path; fresh(); if (path) api.addRecent(path);
   for (const id of Object.keys(P.media)) loadMedia(id);
+  if (path) await offerRecovery(crashed);
 }
-function fresh() { sel = null; t = 0; hist = []; fut = []; last = snap(); dirty = false; eng.build(P); updBtns(); autosave(); fit(); renderAll(); setTime(0) }
+function fresh() { api.current(file); diskSnap = ''; sel = null; t = 0; hist = []; fut = []; last = snap(); dirty = false; eng.build(P); updBtns(); autosave(); fit(); renderAll(); setTime(0) }
 function newProject() { P = normProject({ W: P?.W || 1920, H: P?.H || 1080, fps: 30, bg: '#101014', tracks: 3, clips: [] }); file = null; fresh() }
 
 /* ---------- exportar ---------- */
@@ -1250,11 +1281,14 @@ new ResizeObserver(() => { if (P) renderTL() }).observe($('#tl'));
 showPool(poolOn);
 // início: último projeto aberto (autosave) ou o exemplo
 (async () => {
-  let s: any = null; try { s = JSON.parse(localStorage.getItem(KEY) || 'null') } catch { }
-  if (s?.proj) { file = s.file ? await api.findProject(s.file) : null; await relink(s.proj, file); P = normProject(s.proj); fresh(); if (s.dirty) { dirty = true; autosave(); updBtns() } for (const id of Object.keys(P.media)) loadMedia(id); }
+  let s: any = null; try { s = JSON.parse(localStorage.getItem(KEY) || 'null') } catch { } const down = await api.crashed();
+  // numa queda, a sessão guardada pode estar atrasada: se o arquivo salvo é mais novo, vale o arquivo
+  const disk = down && (s?.file || down.file) ? await api.readProject(down.file || s.file) : null;
+  if (disk && (!s?.proj || s.file !== disk.path || disk.at >= (s.at || 0))) await openText(disk.text, disk.path, true);
+  else if (s?.proj) { file = s.file ? await api.findProject(s.file) : null; await relink(s.proj, file); P = normProject(s.proj); fresh(); if (s.dirty) { dirty = true; autosave(); updBtns() } for (const id of Object.keys(P.media)) loadMedia(id); if (down || !s.dirty) await offerRecovery(!!down, down && s.dirty ? { text: last, at: s.at || 0 } : null); }
   else await openText(await api.example('relogio-laptop-controle.json'), null);
   await openPending();
   $('#play').innerHTML = ICON.play;
   document.fonts.ready.then(() => draw());
 })();
-(window as any).__player = vhost; // para os testes automáticos
+(window as any).__player = vhost; (window as any).__autosave = autosaveDisk; // para os testes automáticos

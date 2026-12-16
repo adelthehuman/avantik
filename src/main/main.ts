@@ -1,6 +1,6 @@
 // Processo principal do Electron: janela, menus, diálogos de arquivo e exportação de vídeo.
 import { app, BrowserWindow, Menu, dialog, ipcMain, shell, NativeImage } from 'electron';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -79,13 +79,34 @@ ipcMain.handle('pending', () => { const f = pending; pending = null; return f &&
 /** cópia do projeto que estava aberto com mudanças não salvas */
 ipcMain.handle('backup', (_e, text: string) => { const d = path.join(app.getPath('userData'), 'Copias'); fs.mkdirSync(d, { recursive: true }); fs.writeFileSync(path.join(d, new Date().toISOString().replace(/[:.]/g, '-') + '.json'), text) });
 
+// ---------- salvamento automático em disco e recuperação ----------
+/** nome.autosave.json, ao lado do projeto; projetos sem nome ficam na pasta de dados do app */
+const autoFile = (f: string | null) => f ? f.replace(/\.json$/i, '') + '.autosave.json' : path.join(app.getPath('userData'), 'untitled.autosave.json');
+/** marca de "app aberto": some ao sair normalmente, então encontrá-la na abertura quer dizer que o app caiu */
+const runFile = () => path.join(app.getPath('userData'), 'running.json');
+let crash: { file: string | null } | null = null, mine = false;
+const markRun = (file: string | null) => { if (mine) try { fs.writeFileSync(runFile(), JSON.stringify({ pid: process.pid, file })) } catch { } };
+function startRun() {
+  let r: any = null; try { r = JSON.parse(fs.readFileSync(runFile(), 'utf8')) } catch { }
+  if (r) { let who = ''; try { who = execFileSync('/bin/ps', ['-p', String(+r.pid), '-o', 'comm='], { encoding: 'utf8' }).trim() } catch { } if (path.basename(who) === path.basename(process.execPath) && +r.pid !== process.pid) return; crash = { file: r.file || null } } // outra janela do app aberta não é queda
+  mine = true; markRun(crash?.file || null);
+}
+app.on('will-quit', () => { if (mine) fs.rmSync(runFile(), { force: true }) });
+ipcMain.handle('crashed', () => { const c = crash; crash = null; return c });
+ipcMain.handle('current', (_e, file: string | null) => markRun(file));
+ipcMain.handle('autosave', (_e, file: string | null, text: string) => {
+  const f = autoFile(file), tmp = f + '.tmp'; try { fs.writeFileSync(tmp, text); fs.renameSync(tmp, f); return true } catch { fs.rmSync(tmp, { force: true }); return false } // troca de uma vez: uma queda no meio não deixa arquivo pela metade
+});
+ipcMain.handle('dropAutosave', (_e, file: string | null) => fs.rmSync(autoFile(file), { force: true }));
+ipcMain.handle('readAutosave', (_e, file: string | null) => { const f = autoFile(file); try { return { text: fs.readFileSync(f, 'utf8'), at: fs.statSync(f).mtimeMs, saved: file && fs.existsSync(file) ? fs.statSync(file).mtimeMs : 0 } } catch { return null } });
+
 // ---------- pasta de projetos e recentes ----------
 /** a pasta "projects" ao lado do app (ou do código); sem ela, Documentos */
 function projectsDir() {
   for (const d of [path.resolve(process.execPath, '../../../../projects'), path.join(ROOT, 'projects')]) if (fs.existsSync(d)) return d;
   return app.getPath('documents');
 }
-const projectFiles = () => { try { return fs.readdirSync(projectsDir(), { withFileTypes: true }).flatMap(d => { const p = path.join(projectsDir(), d.name); return d.isDirectory() ? fs.readdirSync(p).map(f => path.join(p, f)) : [p] }).filter(f => f.endsWith('.json')) } catch { return [] } };
+const projectFiles = () => { try { return fs.readdirSync(projectsDir(), { withFileTypes: true }).flatMap(d => { const p = path.join(projectsDir(), d.name); return d.isDirectory() ? fs.readdirSync(p).map(f => path.join(p, f)) : [p] }).filter(f => f.endsWith('.json') && !f.endsWith('.autosave.json')) } catch { return [] } };
 const recFile = () => path.join(app.getPath('userData'), 'recentes.json');
 type Recent = { path: string; at: number };
 function recList(): Recent[] {
@@ -96,7 +117,7 @@ const recents = () => recList().map(r => ({ ...r, name: path.basename(r.path).re
 function addRecent(p: string) { fs.writeFileSync(recFile(), JSON.stringify([{ path: p, at: Date.now() }, ...recList().filter(r => r.path !== p)].slice(0, 10))); buildMenu() }
 ipcMain.handle('recents', recents);
 ipcMain.handle('addRecent', (_e, p: string) => addRecent(p));
-ipcMain.handle('readProject', (_e, p: string) => fs.existsSync(p) ? { path: p, text: fs.readFileSync(p, 'utf8') } : null);
+ipcMain.handle('readProject', (_e, p: string) => fs.existsSync(p) ? { path: p, text: fs.readFileSync(p, 'utf8'), at: fs.statSync(p).mtimeMs } : null);
 /** o projeto mudou de pasta? procura o mesmo arquivo na pasta de projetos */
 ipcMain.handle('findProject', (_e, p: string) => fs.existsSync(p) ? p : projectFiles().find(f => path.basename(f) === path.basename(p)) || null);
 /** mídias que sumiram do lugar, mas estão ao lado do projeto: devolve o caminho novo de cada uma */
@@ -388,7 +409,7 @@ if (ri >= 0) {
   }).catch(err => { console.error(err); app.exit(1) });
   app.on('window-all-closed', () => { });
 } else {
-  app.whenReady().then(() => { cleanCache(); buildMenu(); createWindow() });
+  app.whenReady().then(() => { startRun(); cleanCache(); buildMenu(); createWindow() });
   app.on('window-all-closed', () => app.quit());
   app.on('activate', () => { if (!win) createWindow() });
 }

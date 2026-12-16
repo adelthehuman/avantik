@@ -25,6 +25,10 @@ exports/
 *.aif
 *.aiff
 
+# cópias do salvamento automático
+*.autosave.json
+*.autosave.json.tmp
+
 # segredos
 .env
 .env.*
