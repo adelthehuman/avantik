@@ -10,7 +10,7 @@ Cut a reel in minutes. Then go deeper: keyframes, parenting, nulls, 3D, masks, m
 
 ## Two editors, one timeline
 
-Claude can work inside your open project, through Avantik's built-in MCP server. Select a title, say "make it spin in faster", and watch it change live. It can cut, animate, caption, import, save and export, and look at real frames to check its own work. Every AI edit shares your undo history: ⌘Z takes it back.
+Claude can work inside your open project, through Avantik's built-in MCP server. Select a title, say "make it spin in faster", and watch it change live. It can cut across every track at once, change speed, animate, caption, import, save and export, and look at real frames to check its own work. Every AI edit shares your undo history: ⌘Z takes it back.
 
 Don't like AI? Cool. The connection is off until you turn it on, and Avantik is a complete editor on its own. The AI is the co-editor; you're the director.
 
@@ -18,6 +18,7 @@ Don't like AI? Cool. The connection is off until you turn it on, and Avantik is 
 
 - Multi-track timeline with ripple trims, split, snapping and 200-step undo
 - Clip speed from 0.25x to 4x that keeps the voice's pitch and moves captions and graphics along
+- Keyboard shortcuts that feel familiar if you come from CapCut, plus copy and paste for clips and for their look
 - Keyframes, animation presets, parenting, nulls and 3D with camera
 - Nested timelines, up to 3 levels deep
 - Shapes, a pen tool, SVG import and any font installed on your Mac

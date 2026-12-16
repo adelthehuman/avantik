@@ -10,7 +10,7 @@ Corte um reel em minutos. Depois vá mais fundo: keyframes, vínculos (parenting
 
 ## Dois editores, uma timeline
 
-O Claude pode trabalhar dentro do seu projeto aberto, pelo servidor MCP que já vem no Avantik. Selecione um título, diga "faça girar mais rápido na entrada" e veja mudar na hora. Ele corta, anima, legenda, importa, salva e exporta, e olha quadros de verdade para conferir o próprio trabalho. Toda edição da IA entra no mesmo histórico que as suas: ⌘Z desfaz.
+O Claude pode trabalhar dentro do seu projeto aberto, pelo servidor MCP que já vem no Avantik. Selecione um título, diga "faça girar mais rápido na entrada" e veja mudar na hora. Ele corta em todas as pistas de uma vez, muda a velocidade, anima, legenda, importa, salva e exporta, e olha quadros de verdade para conferir o próprio trabalho. Toda edição da IA entra no mesmo histórico que as suas: ⌘Z desfaz.
 
 Não gosta de IA? Sem problema. A conexão fica desligada até você ligar, e o Avantik é um editor completo sozinho. A IA é a coeditora; quem dirige é você.
 
@@ -18,6 +18,7 @@ Não gosta de IA? Sem problema. A conexão fica desligada até você ligar, e o 
 
 - Timeline com várias pistas, cortes que fecham o espaço, divisão, ímã e 200 passos de desfazer
 - Velocidade do clipe de 0,25x a 4x, que mantém o tom da voz e leva junto legendas e artes
+- Atalhos de teclado familiares para quem vem do CapCut, e copiar e colar de clipes e da aparência deles
 - Keyframes, animações prontas, vínculos, nulos e 3D com câmera
 - Timelines aninhadas, com até 3 níveis
 - Formas, caneta, importação de SVG e qualquer fonte instalada no Mac
