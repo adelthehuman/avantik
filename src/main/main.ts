@@ -1,12 +1,16 @@
 // Processo principal do Electron: janela, menus, diálogos de arquivo e exportação de vídeo.
-import { app, BrowserWindow, Menu, dialog, ipcMain, shell, NativeImage } from 'electron';
+import { app, BrowserWindow, Menu, clipboard, dialog, shell, NativeImage } from 'electron';
 import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { crc32 } from 'node:zlib';
-import { FFMPEG, softFFmpeg, probe, playable, poster, thumbs, image, cleanCache, Frames, Pipe, pcm, stereo, track, sound, readAt, hdrLut } from './media';
-import { needsFx } from '../engine/audio';
+import { AvantikError, note, open as unwrap, privateWords } from '../errors';
+import { handle, hide, report, showLogs, startLog } from './log';
+import { initMcp } from './mcp';
+import { FFMPEG, ffError, softFFmpeg, probe, playable, poster, thumbs, image, cleanCache, Frames, Pipe, pcm, stereo, track, sound, readAt, hdrLut } from './media';
+import { needsFx, upGain } from '../engine/audio';
+import { flat, marked, span } from '../engine/model';
 import { isGraded } from '../engine/grade';
 
 // O decodificador do macOS clareia os meios-tons dos vídeos (gama 1.96 da Apple) e o arquivo exportado
@@ -29,7 +33,13 @@ function createWindow() {
   });
   win.loadFile(path.join(DIST, 'editor.html'));
   // a lista de fontes do sistema só é liberada com um gesto do usuário; daqui ela conta como gesto
-  win.webContents.on('did-finish-load', () => { win?.webContents.executeJavaScript('window.__fonts && window.__fonts()', true).catch(() => { }) });
+  win.webContents.on('did-finish-load', () => { win?.webContents.executeJavaScript('window.__fonts && window.__fonts()', true).catch(e => note(e, 'APP-006')) });
+  // a página caiu: sem isto sobra uma janela em branco. A sessão guardada volta ao recarregar
+  win.webContents.on('render-process-gone', (_e, d) => {
+    if (d.reason === 'clean-exit' || !win) return; const E = note(new AvantikError('APP-002', `${d.reason}, exit code ${d.exitCode}`), 'APP-002', 'error'), w = win; if (process.env.EDITOR_TEST) return w.reload();
+    const ask = async () => { const r = await dialog.showMessageBox(w, { type: 'error', message: E.title, detail: `${E.text} ${E.hint}\n\n${E.code}`, buttons: ['Reload', 'Copy Details', 'Quit'], defaultId: 0, cancelId: 0 }); if (r.response === 1) { clipboard.writeText(report([E.toFault()], false)); return ask() } if (r.response === 2) app.quit(); else if (!w.isDestroyed()) w.reload() }; ask();
+  });
+  win.webContents.on('unresponsive', () => note('the editor window stopped responding', 'APP-002'));
   win.on('closed', () => { win = null });
 }
 
@@ -53,6 +63,8 @@ function buildMenu() {
       { label: 'Export Video…', accelerator: 'CmdOrCtrl+E', click: () => send('exportVideo') },
       { label: 'Export Captions (.txt, .srt)…', click: () => send('exportCaptions') },
       { type: 'separator' },
+      { label: 'Claude Connection…', click: () => send('mcp') },
+      { type: 'separator' },
       { label: 'Example: Watch, Laptop and Controller', click: () => send('demo') },
     ] },
     { label: 'Edit', submenu: [
@@ -61,9 +73,12 @@ function buildMenu() {
       { type: 'separator' }, { role: 'cut', label: 'Cut' }, { role: 'copy', label: 'Copy' }, { role: 'paste', label: 'Paste' }, { label: 'Select All', accelerator: 'CmdOrCtrl+A', click: () => send('selectAll') },
       { type: 'separator' },
       { label: 'Duplicate Clip', accelerator: 'CmdOrCtrl+D', click: () => send('dup') },
+      { label: 'Nest Clips', accelerator: 'Alt+G', click: () => send('nest') },
+      { label: 'Unnest', accelerator: 'Alt+Shift+G', click: () => send('unnest') },
     ] },
     { label: 'View', submenu: [{ role: 'reload' }, { role: 'toggleDevTools' }, { type: 'separator' }, { role: 'togglefullscreen' }] },
     { role: 'windowMenu' },
+    { role: 'help', label: 'Help', submenu: [{ label: 'Report a Bug…', click: () => send('report') }, { label: 'Show Log Files', click: () => showLogs().catch(e => note(e, 'APP-007')) }] },
   ];
   Menu.setApplicationMenu(Menu.buildFromTemplate(T));
 }
@@ -75,9 +90,9 @@ const openFile = (file: string) => {
   if (win && !win.webContents.isLoading()) { win.webContents.send('openPending'); win.focus() } else if (!win && app.isReady()) createWindow();
 };
 app.on('open-file', (e, file) => { e.preventDefault(); openFile(file) });
-ipcMain.handle('pending', () => { const f = pending; pending = null; return f && fs.existsSync(f) ? { path: f, text: fs.readFileSync(f, 'utf8') } : null });
+handle('pending', 'PRJ-003', () => { const f = pending; pending = null; return f && fs.existsSync(f) ? { path: f, text: fs.readFileSync(f, 'utf8') } : null });
 /** cópia do projeto que estava aberto com mudanças não salvas */
-ipcMain.handle('backup', (_e, text: string) => { const d = path.join(app.getPath('userData'), 'Copias'); fs.mkdirSync(d, { recursive: true }); fs.writeFileSync(path.join(d, new Date().toISOString().replace(/[:.]/g, '-') + '.json'), text) });
+handle('backup', 'PRJ-005', (_e, text: string) => { const d = path.join(app.getPath('userData'), 'Copias'); fs.mkdirSync(d, { recursive: true }); fs.writeFileSync(path.join(d, new Date().toISOString().replace(/[:.]/g, '-') + '.json'), text) });
 
 // ---------- salvamento automático em disco e recuperação ----------
 /** nome.autosave.json, ao lado do projeto; projetos sem nome ficam na pasta de dados do app */
@@ -85,20 +100,20 @@ const autoFile = (f: string | null) => f ? f.replace(/\.json$/i, '') + '.autosav
 /** marca de "app aberto": some ao sair normalmente, então encontrá-la na abertura quer dizer que o app caiu */
 const runFile = () => path.join(app.getPath('userData'), 'running.json');
 let crash: { file: string | null } | null = null, mine = false;
-const markRun = (file: string | null) => { if (mine) try { fs.writeFileSync(runFile(), JSON.stringify({ pid: process.pid, file })) } catch { } };
+const markRun = (file: string | null) => { if (mine) try { fs.writeFileSync(runFile(), JSON.stringify({ pid: process.pid, file })) } catch (e) { note(e, 'APP-004') } };
 function startRun() {
-  let r: any = null; try { r = JSON.parse(fs.readFileSync(runFile(), 'utf8')) } catch { }
-  if (r) { let who = ''; try { who = execFileSync('/bin/ps', ['-p', String(+r.pid), '-o', 'comm='], { encoding: 'utf8' }).trim() } catch { } if (path.basename(who) === path.basename(process.execPath) && +r.pid !== process.pid) return; crash = { file: r.file || null } } // outra janela do app aberta não é queda
+  let r: any = null; try { r = JSON.parse(fs.readFileSync(runFile(), 'utf8')) } catch (e: any) { if (e.code !== 'ENOENT') note(e, 'APP-004') } // não existir é o normal
+  if (r) { let who = ''; try { who = execFileSync('/bin/ps', ['-p', String(+r.pid), '-o', 'comm='], { encoding: 'utf8' }).trim() } catch { /* o ps falha quando o processo não existe mais: foi queda */ } if (path.basename(who) === path.basename(process.execPath) && +r.pid !== process.pid) return; crash = { file: r.file || null } } // outra janela do app aberta não é queda
   mine = true; markRun(crash?.file || null);
 }
 app.on('will-quit', () => { if (mine) fs.rmSync(runFile(), { force: true }) });
-ipcMain.handle('crashed', () => { const c = crash; crash = null; return c });
-ipcMain.handle('current', (_e, file: string | null) => markRun(file));
-ipcMain.handle('autosave', (_e, file: string | null, text: string) => {
-  const f = autoFile(file), tmp = f + '.tmp'; try { fs.writeFileSync(tmp, text); fs.renameSync(tmp, f); return true } catch { fs.rmSync(tmp, { force: true }); return false } // troca de uma vez: uma queda no meio não deixa arquivo pela metade
+handle('crashed', 'APP-004', () => { const c = crash; crash = null; return c });
+handle('current', 'APP-004', (_e, file: string | null) => markRun(file));
+handle('autosave', 'PRJ-005', (_e, file: string | null, text: string) => {
+  const f = autoFile(file), tmp = f + '.tmp'; try { fs.writeFileSync(tmp, text); fs.renameSync(tmp, f) } catch (e) { fs.rmSync(tmp, { force: true }); throw e } // troca de uma vez: uma queda no meio não deixa arquivo pela metade
 });
-ipcMain.handle('dropAutosave', (_e, file: string | null) => fs.rmSync(autoFile(file), { force: true }));
-ipcMain.handle('readAutosave', (_e, file: string | null) => { const f = autoFile(file); try { return { text: fs.readFileSync(f, 'utf8'), at: fs.statSync(f).mtimeMs, saved: file && fs.existsSync(file) ? fs.statSync(file).mtimeMs : 0 } } catch { return null } });
+handle('dropAutosave', 'PRJ-005', (_e, file: string | null) => fs.rmSync(autoFile(file), { force: true }));
+handle('readAutosave', 'PRJ-006', (_e, file: string | null) => { const f = autoFile(file); try { return { text: fs.readFileSync(f, 'utf8'), at: fs.statSync(f).mtimeMs, saved: file && fs.existsSync(file) ? fs.statSync(file).mtimeMs : 0 } } catch (e: any) { if (e.code === 'ENOENT') return null; throw e } });
 
 // ---------- pasta de projetos e recentes ----------
 /** a pasta "projects" ao lado do app (ou do código); sem ela, Documentos */
@@ -106,103 +121,111 @@ function projectsDir() {
   for (const d of [path.resolve(process.execPath, '../../../../projects'), path.join(ROOT, 'projects')]) if (fs.existsSync(d)) return d;
   return app.getPath('documents');
 }
-const projectFiles = () => { try { return fs.readdirSync(projectsDir(), { withFileTypes: true }).flatMap(d => { const p = path.join(projectsDir(), d.name); return d.isDirectory() ? fs.readdirSync(p).map(f => path.join(p, f)) : [p] }).filter(f => f.endsWith('.json') && !f.endsWith('.autosave.json')) } catch { return [] } };
+const projectFiles = () => { try { return fs.readdirSync(projectsDir(), { withFileTypes: true }).flatMap(d => { const p = path.join(projectsDir(), d.name); return d.isDirectory() ? fs.readdirSync(p).map(f => path.join(p, f)) : [p] }).filter(f => f.endsWith('.json') && !f.endsWith('.autosave.json')) } catch (e) { note(e, 'PRJ-003'); return [] } };
 const recFile = () => path.join(app.getPath('userData'), 'recentes.json');
 type Recent = { path: string; at: number };
 function recList(): Recent[] {
-  try { return JSON.parse(fs.readFileSync(recFile(), 'utf8')) } catch { }
+  try { return JSON.parse(fs.readFileSync(recFile(), 'utf8')) } catch (e: any) { if (e.code !== 'ENOENT') note(e, 'APP-004') }
   return projectFiles().map(p => ({ path: p, at: fs.statSync(p).mtimeMs })).sort((a, b) => b.at - a.at).slice(0, 10); // primeira vez: os que já existem na pasta
 }
 const recents = () => recList().map(r => ({ ...r, name: path.basename(r.path).replace(/(\.anim)?\.json$/, ''), dir: path.dirname(r.path).replace(os.homedir(), '~'), ok: fs.existsSync(r.path) }));
 function addRecent(p: string) { fs.writeFileSync(recFile(), JSON.stringify([{ path: p, at: Date.now() }, ...recList().filter(r => r.path !== p)].slice(0, 10))); buildMenu() }
-ipcMain.handle('recents', recents);
-ipcMain.handle('addRecent', (_e, p: string) => addRecent(p));
-ipcMain.handle('readProject', (_e, p: string) => fs.existsSync(p) ? { path: p, text: fs.readFileSync(p, 'utf8'), at: fs.statSync(p).mtimeMs } : null);
+handle('recents', 'APP-004', recents);
+handle('addRecent', 'APP-004', (_e, p: string) => addRecent(p));
+handle('readProject', 'PRJ-003', (_e, p: string) => fs.existsSync(p) ? { path: p, text: fs.readFileSync(p, 'utf8'), at: fs.statSync(p).mtimeMs } : null);
 /** o projeto mudou de pasta? procura o mesmo arquivo na pasta de projetos */
-ipcMain.handle('findProject', (_e, p: string) => fs.existsSync(p) ? p : projectFiles().find(f => path.basename(f) === path.basename(p)) || null);
+handle('findProject', 'PRJ-003', (_e, p: string) => fs.existsSync(p) ? p : projectFiles().find(f => path.basename(f) === path.basename(p)) || null);
 /** mídias que sumiram do lugar, mas estão ao lado do projeto: devolve o caminho novo de cada uma */
-ipcMain.handle('relink', (_e, file: string | null, paths: string[]) => { const o: Record<string, string> = {}; if (file) for (const p of paths) if (!fs.existsSync(p)) { const n = path.join(path.dirname(file), path.basename(p)); if (fs.existsSync(n)) o[p] = n } return o });
+handle('relink', 'PRJ-003', (_e, file: string | null, paths: string[]) => { const o: Record<string, string> = {}; if (file) for (const p of paths) if (!fs.existsSync(p)) { const n = path.join(path.dirname(file), path.basename(p)); if (fs.existsSync(n)) o[p] = n } return o });
 
 // ---------- arquivos ----------
-ipcMain.handle('openProject', async () => {
+handle('openProject', 'PRJ-003', async () => {
   const r = await dialog.showOpenDialog(win!, { defaultPath: projectsDir(), filters: [{ name: 'Project', extensions: ['json'] }], properties: ['openFile'] });
   if (r.canceled || !r.filePaths[0]) return null;
   return { path: r.filePaths[0], text: fs.readFileSync(r.filePaths[0], 'utf8') };
 });
-ipcMain.handle('saveText', async (_e, name: string, text: string) => {
+handle('saveText', 'EXP-009', async (_e, name: string, text: string) => {
   const ext = path.extname(name).slice(1), r = await dialog.showSaveDialog(win!, { defaultPath: path.isAbsolute(name) ? name : path.join(projectsDir(), name), filters: [{ name: ext.toUpperCase(), extensions: [ext] }] });
   if (r.canceled || !r.filePath) return null; fs.writeFileSync(r.filePath, text); return r.filePath;
 });
-ipcMain.handle('saveProject', async (_e, file: string | null, text: string) => {
+handle('saveProject', 'PRJ-004', async (_e, file: string | null, text: string) => {
   if (!file) {
     const r = await dialog.showSaveDialog(win!, { defaultPath: path.join(projectsDir(), 'project.json'), filters: [{ name: 'Project', extensions: ['json'] }] });
     if (r.canceled || !r.filePath) return null; file = r.filePath;
   }
-  fs.writeFileSync(file, text); return file;
+  hide([file]);
+  // grava ao lado e troca de uma vez: com o disco cheio, o projeto anterior continua inteiro
+  const to = fs.existsSync(file) ? fs.realpathSync(file) : file, tmp = to + '.tmp'; if (fs.existsSync(to)) fs.accessSync(to, fs.constants.W_OK);
+  try { fs.writeFileSync(tmp, text); fs.renameSync(tmp, to) } catch (e) { fs.rmSync(tmp, { force: true }); throw e }
+  return file;
 });
 const VIDEO = ['mp4', 'mov', 'm4v', 'webm', 'mkv', 'avi', 'mts', 'm2ts', 'ts', 'wmv', 'flv', 'f4v', 'mpg', 'mpeg', 'vob', 'mxf', '3gp', '3g2', 'ogv', 'hevc', 'h264', '264', '265', 'dv', 'asf', 'rm', 'rmvb', 'y4m', 'divx'];
 const AUDIO = ['mp3', 'wav', 'm4a', 'aac', 'ogg', 'oga', 'opus', 'flac', 'aif', 'aiff', 'aifc', 'caf', 'wma', 'ac3', 'eac3', 'amr', 'm4b', 'mka', 'ape', 'dts'];
 const IMAGE = ['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'avif', 'bmp', 'heic', 'heif', 'tif', 'tiff', 'psd', 'dng', 'cr2', 'cr3', 'nef', 'arw', 'raf', 'orf', 'rw2', 'jp2', 'tga', 'exr'];
-ipcMain.handle('importMedia', async () => {
+handle('importMedia', 'MED-003', async () => {
   const r = await dialog.showOpenDialog(win!, { properties: ['openFile', 'multiSelections'], filters: [{ name: 'Media', extensions: [...VIDEO, ...AUDIO, ...IMAGE] }, { name: 'All Files', extensions: ['*'] }] });
   return r.canceled ? [] : Promise.all(r.filePaths.map(kindOf));
 });
-ipcMain.handle('classify', (_e, paths: string[]) => Promise.all(paths.map(kindOf)));
+handle('classify', 'MED-003', (_e, paths: string[]) => Promise.all(paths.map(kindOf)));
 async function kindOf(p: string) {
   const ext = path.extname(p).slice(1).toLowerCase();
   let kind: string | null = IMAGE.includes(ext) ? 'image' : ext === 'json' ? 'project' : ext === 'csv' ? 'csv' : ext === 'cube' ? 'lut' : ['ttf', 'otf', 'woff', 'woff2'].includes(ext) ? 'font' : null;
   // para o resto quem decide é o conteúdo, não a extensão (um .mp4 pode ser só som)
-  if (!kind) try { const i = await probe(p); kind = i.video ? 'video' : i.audio ? 'audio' : null } catch { }
+  if (!kind) try { const i = await probe(p); kind = i.video ? 'video' : i.audio ? 'audio' : null } catch (x) {
+    hide([p]); const e = AvantikError.from(x, 'MED-003', path.basename(p)); if (e.code !== 'MED-003') { note(e, 'MED-003', 'error'); return { path: p, name: path.basename(p), kind, fault_: e.toFault() } } // sumiu ou sem permissão; o resto é formato desconhecido
+  }
   return { path: p, name: path.basename(p), kind };
 }
-ipcMain.handle('openCSV', async () => {
+handle('openCSV', 'IMP-007', async () => {
   const r = await dialog.showOpenDialog(win!, { properties: ['openFile'], filters: [{ name: 'CSV Spreadsheet', extensions: ['csv', 'txt'] }] });
   if (r.canceled || !r.filePaths[0]) return null;
   return { path: r.filePaths[0], name: path.basename(r.filePaths[0]), text: fs.readFileSync(r.filePaths[0], 'utf8') };
 });
-ipcMain.handle('readText', (_e, p: string) => fs.readFileSync(p, 'utf8'));
-ipcMain.handle('importFont', async () => {
+/** LUT: quem falta ou não abre tem código próprio */
+handle('readLUT', 'IMP-001', (_e, p: string) => fs.readFileSync(p, 'utf8'));
+handle('readText', 'IMP-007', (_e, p: string) => fs.readFileSync(p, 'utf8'));
+handle('importFont', 'IMP-006', async () => {
   const r = await dialog.showOpenDialog(win!, { properties: ['openFile', 'multiSelections'], filters: [{ name: 'Fonts', extensions: ['ttf', 'otf', 'woff', 'woff2'] }] });
   return r.canceled ? [] : r.filePaths.map(p => ({ path: p, family: path.basename(p).replace(/\.(ttf|otf|woff2?)$/i, '').replace(/[-_]+/g, ' ') }));
 });
-ipcMain.handle('example', (_e, name: string) => fs.readFileSync([path.join(ROOT, 'examples', path.basename(name)), path.join(ROOT, 'projects', path.parse(name).name, path.basename(name))].find(f => fs.existsSync(f))!, 'utf8'));
-ipcMain.handle('reveal', (_e, p: string) => shell.showItemInFolder(p));
+handle('example', 'PRJ-008', (_e, name: string) => fs.readFileSync([path.join(ROOT, 'examples', path.basename(name)), path.join(ROOT, 'projects', path.parse(name).name, path.basename(name))].find(f => fs.existsSync(f))!, 'utf8'));
+handle('reveal', 'APP-007', (_e, p: string) => { fs.statSync(p); shell.showItemInFolder(p) });
 
 /** forma de onda: 100 picos por segundo, normalizados de 0 a 1 */
-ipcMain.handle('peaks', async (_e, file: string) => new Promise<number[]>(res => {
+handle('peaks', 'AUD-002', async (_e, file: string) => (await probe(file)).audio ? new Promise<number[]>((res, rej) => {
   const ff = spawn(FFMPEG, ['-v', 'error', '-i', file, '-ac', '1', '-ar', '4000', '-f', 's16le', '-']);
-  const chunks: Buffer[] = [];
-  ff.stdout.on('data', d => chunks.push(d));
-  ff.on('error', () => res([]));
-  ff.on('close', () => {
+  const chunks: Buffer[] = []; let err = '';
+  ff.stderr.on('data', d => { err = (err + d).slice(-2000) }); ff.stdout.on('data', d => chunks.push(d));
+  ff.on('error', rej);
+  ff.on('close', c => {
+    if (c && !chunks.length) return rej(ffError(err, 'AUD-002'));
     const b = Buffer.concat(chunks), n = Math.floor(b.length / 2), per = 40, out: number[] = [];
     for (let i = 0; i < n; i += per) { let m = 0; for (let j = i; j < Math.min(n, i + per); j++) m = Math.max(m, Math.abs(b.readInt16LE(j * 2))); out.push(+(m / 32768).toFixed(3)) }
     res(out);
   });
-}));
+}) : []);
 
-const tryIt = async (f: () => Promise<any>) => { try { return await f() } catch (e: any) { return { error: String(e?.message || e) } } };
-ipcMain.handle('info', (_e, file: string) => tryIt(() => probe(file)));
-ipcMain.handle('poster', (_e, file: string) => poster(file));
-ipcMain.handle('thumbs', (_e, file: string) => thumbs(file));
-ipcMain.handle('image', (_e, file: string) => tryIt(async () => ({ path: await image(file) })));
+handle('info', 'MED-003', (_e, file: string) => probe(file));
+handle('poster', 'MED-007', (_e, file: string) => poster(file));
+handle('thumbs', 'MED-007', (_e, file: string) => thumbs(file));
+handle('image', 'MED-008', (_e, file: string) => image(file));
 /** caminho que a prévia consegue tocar; avisa o andamento quando precisa criar um proxy */
-ipcMain.handle('prepare', (e, file: string, o: any = {}) => tryIt(async () => ({ path: await playable(file, p => { if (!e.sender.isDestroyed()) e.sender.send('prepareProgress', file, p) }, o) })));
+handle('prepare', 'MED-005', (e, file: string, o: any = {}) => playable(file, p => { if (!e.sender.isDestroyed()) e.sender.send('prepareProgress', file, p) }, o));
 /** dá para codificar sem o chip? */
-ipcMain.handle('softEncode', () => !!softFFmpeg());
-ipcMain.handle('track', (_e, file: string) => track(file).catch(() => null));
-ipcMain.handle('sound', (_e, file: string) => tryIt(async () => ({ path: await sound(file) })));
-ipcMain.handle('readAt', (_e, file: string, off: number, len: number) => readAt(file, off, len));
-ipcMain.handle('hdrLut', (_e, k: 'hlg' | 'pq') => hdrLut(k));
-ipcMain.handle('openLUT', async () => { const r = await dialog.showOpenDialog(win!, { filters: [{ name: 'LUT', extensions: ['cube'] }], properties: ['openFile', 'multiSelections'] }); return r.canceled ? [] : r.filePaths });
+handle('softEncode', 'APP-003', () => !!softFFmpeg());
+handle('track', 'MED-006', (_e, file: string) => track(file));
+handle('sound', 'AUD-001', (_e, file: string) => sound(file));
+handle('readAt', 'MED-009', (_e, file: string, off: number, len: number) => readAt(file, off, len));
+handle('hdrLut', 'APP-004', (_e, k: 'hlg' | 'pq') => hdrLut(k));
+handle('openLUT', 'IMP-001', async () => { const r = await dialog.showOpenDialog(win!, { filters: [{ name: 'LUT', extensions: ['cube'] }], properties: ['openFile', 'multiSelections'] }); return r.canceled ? [] : r.filePaths });
 
-ipcMain.handle('openSVG', async () => {
+handle('openSVG', 'IMP-007', async () => {
   const r = await dialog.showOpenDialog(win!, { properties: ['openFile'], filters: [{ name: 'SVG Drawing', extensions: ['svg'] }] });
   if (r.canceled || !r.filePaths[0]) return null;
   return { name: path.basename(r.filePaths[0], '.svg'), text: fs.readFileSync(r.filePaths[0], 'utf8') };
 });
 
-ipcMain.handle('chooseOut', async (_e, ext: string, perRow: boolean) => {
+handle('chooseOut', 'EXP-005', async (_e, ext: string, perRow: boolean) => {
   if (perRow) {
     const r = await dialog.showOpenDialog(win!, { title: 'Folder for the videos', properties: ['openDirectory', 'createDirectory'] });
     return r.canceled ? null : r.filePaths[0];
@@ -210,8 +233,8 @@ ipcMain.handle('chooseOut', async (_e, ext: string, perRow: boolean) => {
   const r = await dialog.showSaveDialog(win!, { defaultPath: 'animation.' + ext, filters: [{ name: 'Video', extensions: [ext] }] });
   return r.canceled ? null : r.filePath;
 });
-ipcMain.handle('cancelExport', () => { cancelExport = true });
-ipcMain.handle('exportVideo', async (e, json: string, out: string, opts: ExportOpts) => {
+handle('cancelExport', 'EXP-002', () => { cancelExport = true });
+handle('exportVideo', 'EXP-002', async (e, json: string, out: string, opts: ExportOpts) => {
   cancelExport = false;
   return renderVideo(json, out, opts, (f, n) => e.sender.send('exportProgress', f, n));
 });
@@ -226,6 +249,7 @@ export interface ExportOpts {
   /** codificador do chip da Apple: mais rápido, arquivo um pouco maior */
   hw?: boolean;
   /** só um trecho, em segundos */ range?: [number, number];
+  /** só um quadro (o primeiro do trecho), sem som nem arquivo: recebe a imagem */ still?: (im: NativeImage) => void;
   /** janelas desenhando ao mesmo tempo; vazio = automático */ jobs?: number;
 }
 const clampN = (v: number, m: number) => Math.max(0, Math.min(m, v));
@@ -233,18 +257,18 @@ const CRF: Record<string, Record<string, number>> = { h264: { baixa: 28, media: 
 const VTQ: Record<string, number> = { baixa: 40, media: 55, alta: 68, maxima: 82 };
 const ABR: Record<string, string> = { baixa: '128k', media: '192k', alta: '256k', maxima: '320k' };
 
-ipcMain.handle('pcm', (_e, file: string, at: number, dur: number) => pcm(file, at, dur));
+handle('pcm', 'AUD-005', (_e, file: string, at: number, dur: number) => pcm(file, at, dur), true);
 const sinks = new Map<number, (b: Uint8Array) => void>();
-ipcMain.handle('baked', (e, b: Uint8Array) => sinks.get(e.sender.id)?.(b));
+handle('baked', 'AUD-005', (e, b: Uint8Array) => sinks.get(e.sender.id)?.(b), true);
 /** quanto o clipe chega a crescer na tela, contando os pais (para ler o vídeo no tamanho certo) */
 function maxScale(P: any, c: any): number {
   const mx = (p: string) => Math.max(...(c.kf?.[p]?.length ? c.kf[p].map((k: any) => Math.abs(k.v)) : [Math.abs(c.p[p] ?? 1)])), par = c.parent && P.clips.find((o: any) => o.id === c.parent);
   // em 3D, o que se aproxima da câmera também cresce
   const top = par || c, pp = Math.max(60, top.p.persp || 1400), mz = Math.max(c.p.z || 0, ...(c.kf?.z || []).map((k: any) => k.v)), near = Math.min(4, pp / Math.max(pp / 4, pp - mz));
-  return near * mx('scale') * (par && par !== c ? maxScale(P, par) : 1);
+  return near * mx('scale') * (par && par !== c ? maxScale(P, par) : c.up ? maxScale(P, c.up) : 1);
 }
 const sessions = new Map<number, (id: string, i: number) => Promise<any>>();
-ipcMain.handle('frame', (e, id: string, i: number) => sessions.get(e.sender.id)?.(id, i));
+handle('frame', 'EXP-007', (e, id: string, i: number) => sessions.get(e.sender.id)?.(id, i), true); // o erro volta pela página até renderVideo, que o entrega com código
 /** quadros desenhados antes de cada trecho, para ele começar igual a uma exportação corrida */
 const WARM = 6;
 let exportN = 0;
@@ -253,14 +277,15 @@ let exportN = 0;
  * O som é mixado em paralelo. No fim, tudo é juntado sem recodificar a imagem.
  */
 export async function renderVideo(json: string, out: string, opts: ExportOpts, progress: (f: number, n: number) => void) {
-  const J = JSON.parse(json);
-  const P = J.proj ? { ...J.proj, media: { ...(J.media || {}), ...(J.proj.media || {}) } } : { ...J, media: J.media || {} };
+  let J: any; try { J = JSON.parse(json); if (!Array.isArray((J?.proj || J)?.clips)) throw new Error('no clips list') } catch (e) { throw AvantikError.from(e, 'PRJ-002') }
+  const src = J.proj ? { ...J.proj, media: { ...(J.media || {}), ...(J.proj.media || {}) } } : { ...J, media: J.media || {} }, P: any = flat(src); // a página recebe o original e abre os aninhados do mesmo jeito
+  hide(privateWords(src)); hide([out]); if (!opts.still) try { fs.accessSync(path.dirname(out), fs.constants.W_OK) } catch (e) { throw AvantikError.from(e, 'EXP-005', path.dirname(out)) } // melhor saber agora do que depois de desenhar tudo
   const exists = (m: any) => !!m?.path && fs.existsSync(m.path);
   const missing = [...new Set(P.clips.filter((c: any) => c.media && !exists(P.media[c.media]) && P.media[c.media]?.path).map((c: any) => P.media[c.media].path))];
-  for (const c of P.clips) if (c.p.lut) { const L = P.luts?.[c.p.lut]; if (L && !fs.existsSync(L.path)) missing.push(L.path) }
-  if (missing.length) return { ok: false, error: 'Not found: ' + missing.join(', ') };
+  for (const c of P.clips) if (c.p.lut) { const L = P.luts?.[c.p.lut]; if (L && !fs.existsSync(L.path)) { if (opts.still) c.p.lut = ''; else if (!missing.includes(L.path)) missing.push(L.path) } }
+  if (missing.length && !opts.still) throw new AvantikError('EXP-001', missing.length + ' missing', missing.map((f: any) => path.basename(f)).join(', '));
   for (const m of Object.values(P.media) as any[]) if (m.kind === 'image' && exists(m)) m.play = await image(m.path);
-  json = JSON.stringify(P);
+  json = JSON.stringify(src);
   const codec = opts.codec || (opts.transparent ? 'prores4444' : 'h264'), q = opts.quality || 'alta', pro = codec.startsWith('prores');
   const transparent = codec === 'prores4444' && opts.transparent !== false;
   const fps = opts.fps || P.fps || 30, T = Math.max(1, ...P.clips.map((c: any) => c.start + c.dur));
@@ -279,13 +304,13 @@ export async function renderVideo(json: string, out: string, opts: ExportOpts, p
   const dir = path.join(app.getPath('temp'), `export-${process.pid}-${++exportN}`); fs.mkdirSync(dir, { recursive: true });
   const procs = new Set<{ kill: (s?: any) => any }>(), wins: BrowserWindow[] = [];
   let stop = false, done = 0, sent = 0;
-  const halted = () => stop || cancelExport;
+  const halted = () => stop || (cancelExport && !opts.still);
   const chip = !!opts.hw || !softFFmpeg(); // sem x264 e x265 por perto, o chip faz o trabalho
-  const ffmpeg = (args: string[]) => {
+  const ffmpeg = (args: string[], code: 'EXP-005' | 'AUD-005') => {
     const proc = spawn(FFMPEG, ['-y', '-v', 'error', ...args]), st = { proc, err: '', dead: false, closed: null as unknown as Promise<void> }; procs.add(proc);
-    proc.stderr!.on('data', d => st.err += d); proc.stdin!.on('error', () => { }); // o erro de verdade chega pelo stderr
-    st.closed = new Promise<void>((res, rej) => { const end = (c: number) => { st.dead = true; procs.delete(proc); if (c && !halted()) rej(new Error(st.err.slice(-800) || 'ffmpeg failed')); else res() }; proc.on('error', e => { st.err += e.message; end(1) }); proc.on('close', c => end(c ?? 1)) });
-    st.closed.catch(() => { }); return st;
+    proc.stderr!.on('data', d => st.err += d); proc.stdin!.on('error', () => { }); // aqui só o cano fechado: o erro de verdade chega pelo stderr
+    st.closed = new Promise<void>((res, rej) => { const end = (c: number) => { st.dead = true; procs.delete(proc); if (c && !halted()) rej(ffError(st.err, code)); else res() }; proc.on('error', e => { st.err += e.message; end(1) }); proc.on('close', c => end(c ?? 1)) });
+    st.closed.catch(() => { }); return st; // quem espera por closed recebe o erro
   };
   const venc: string[] = pro ? ['-c:v', 'prores_ks', '-profile:v', codec === 'prores4444' ? '4444' : q === 'baixa' ? 'lt' : q === 'media' ? 'standard' : 'hq', '-vendor', 'apl0']
     : chip ? ['-c:v', codec + '_videotoolbox', '-q:v', String(VTQ[q])]
@@ -294,6 +319,13 @@ export async function renderVideo(json: string, out: string, opts: ExportOpts, p
   const tags = ['-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-color_range', 'tv'], pix = codec === 'prores4444' ? 'yuva444p10le' : codec === 'prores' ? 'yuv422p10le' : 'yuv420p';
   const ext = pro ? '.mov' : '.mp4', partFile = (i: number) => path.join(dir, `p${i}${ext}`);
 
+  /** espera a página; se a janela cair, a resposta nunca viria */
+  const alive = <T,>(wc: Electron.WebContents, p: Promise<T>) => new Promise<T>((res, rej) => {
+    const f = (_e: any, d: Electron.RenderProcessGoneDetails) => rej(new AvantikError('EXP-011', `${d.reason}, exit code ${d.exitCode}`)), end = () => { if (!wc.isDestroyed()) wc.off('render-process-gone', f) };
+    wc.once('render-process-gone', f); p.then(v => { end(); res(v) }, e => { end(); rej(/frame was disposed|has been destroyed/.test(e?.message) ? new AvantikError('EXP-011', e.message) : e) }); // na queda, esta recusa pode chegar antes do aviso
+  });
+  const page = async (wc: Electron.WebContents, js: string) => unwrap(await alive(wc, wc.executeJavaScript(js)));
+  let warn: string[] = [];
   /** janela escondida com o projeto montado */
   const openStage = async () => {
     const rw = new BrowserWindow({
@@ -303,81 +335,85 @@ export async function renderVideo(json: string, out: string, opts: ExportOpts, p
     });
     wins.push(rw); rw.setContentSize(W, H + 4); // 4 linhas a mais embaixo: o marcador de quadro, cortado fora do vídeo
     rw.webContents.setFrameRate(240); // o relógio não segura a exportação: quem garante o quadro certo é o marcador
-    await rw.loadFile(path.join(DIST, 'render.html'));
-    await rw.webContents.executeJavaScript(`window.__init(${JSON.stringify(json)}, ${opts.row ?? 'undefined'}, ${transparent}, ${W / P.W}, ${H / P.H}, ${fps})`);
+    try { await rw.loadFile(path.join(DIST, 'render.html')); warn = await page(rw.webContents, `window.__init(${JSON.stringify(json)}, ${opts.row ?? 'undefined'}, ${transparent}, ${W / P.W}, ${H / P.H}, ${fps})`) }
+    catch (e) { throw AvantikError.from(e, 'EXP-008') }
     return rw;
   };
   /** desenha e codifica os quadros [a, b) */
   const renderPart = async (rw: BrowserWindow, idx: number) => {
     const [a, b] = parts[idx], w0 = Math.max(0, a - WARM), wc = rw.webContents, wcId = wc.id;
     // cada clipe de vídeo tem o seu leitor, aberto pouco antes de o clipe entrar e fechado quando sai
-    const readers = new Map<string, Promise<Frames>>(), firstOf = (c: any) => Math.max(w0, Math.ceil(c.start * fps - 1e-4));
+    const readers = new Map<string, Promise<Frames>>(), firstOf = (c: any) => Math.max(w0, Math.ceil(span(c)[0] * fps - 1e-4));
     const open = (c: any) => {
       let R = readers.get(c.id); if (R) return R;
       R = (async () => {
-        const file = P.media[c.media].path, info = await probe(file), mx = (p: string) => Math.max(c.p[p], ...(c.kf?.[p] || []).map((k: any) => k.v)), left = Math.min(c.dur, b / fps - c.start) - Math.max(0, firstOf(c) / fps - c.start);
+        const file = P.media[c.media].path, info = await probe(file), mx = (p: string) => Math.max(c.p[p], ...(c.kf?.[p] || []).map((k: any) => k.v)), left = Math.min(span(c)[1], b / fps) - c.start - Math.max(0, firstOf(c) / fps - c.start);
         return new Frames(file, info, { raw: isGraded(c), at: (c.srcIn || 0) + Math.max(0, firstOf(c) / fps - c.start), dur: Math.max(1 / fps, left), fps, scale: Math.max(mx('w') / info.w, mx('h') / info.h) * maxScale(P, c) * k });
-      })(); R.catch(() => { }); readers.set(c.id, R); return R;
+      })(); R.catch(() => { }) /* aberto antes da hora: quem pede o quadro recebe o erro */; readers.set(c.id, R); return R;
     };
     sessions.set(wcId, async (id, i) => { const c = byId.get(id), R = await open(c), I = await probe(P.media[c.media].path); return { w: R.w, h: R.h, yuv: R.yuv && { matrix: I.matrix, full: I.full, rot: I.rot, deep: I.pix.includes('10') }, hdr: I.hdr, data: await R.get(i - firstOf(c)) } });
-    const ff = new Pipe(['-y', '-v', 'error', '-f', 'rawvideo', '-pix_fmt', 'bgra', '-s', `${W}x${H}`, '-r', String(fps), '-i', '-',
+    const ff = opts.still ? { code: null as number | null, err: '', closed: Promise.resolve(0), write: async (_: Uint8Array) => { }, finish() { }, kill() { } } : new Pipe(['-y', '-v', 'error', '-f', 'rawvideo', '-pix_fmt', 'bgra', '-s', `${W}x${H}`, '-r', String(fps), '-i', '-',
       // converte com a matriz BT.709 e etiqueta o arquivo, para as cores não mudarem de um player para outro
       '-vf', `scale=out_color_matrix=bt709:out_range=tv,format=${pix},setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709`, ...venc, ...tags, '-video_track_timescale', String(Math.round(fps * 1000)), partFile(idx)], { bin: pro || chip ? FFMPEG : softFFmpeg()! }); procs.add(ff);
     let busy: Promise<void> = Promise.resolve();
     try {
       for (let i = w0; i < b; i++) {
         if (halted() || ff.code !== null) break;
-        for (const c of vids) { const f = firstOf(c); if (f < b && i >= f - 15 && i / fps < c.start + c.dur) open(c) }
-        await wc.executeJavaScript(`window.__seek(${i / fps}, ${i})`);
-        for (const [id, R] of readers) { const c = byId.get(id); if (i / fps >= c.start + c.dur) { R.then(r => r.close(), () => { }); readers.delete(id) } }
+        for (const c of vids) { const f = firstOf(c); if (f < b && i >= f - 15 && i / fps < span(c)[1]) open(c) }
+        await page(wc, `window.__seek(${i / fps}, ${i})`);
+        for (const [id, R] of readers) { const c = byId.get(id); if (i / fps >= span(c)[1]) { R.then(r => r.close(), () => { }); readers.delete(id) } }
         if (i < a) continue;
         // a captura pode chegar com a imagem de um instante antes: só vale quando o marcador mostra este quadro
         let im: NativeImage | undefined, d!: Buffer, ok = false;
         for (const t0 = Date.now(); !ok && Date.now() - t0 < 30000;) {
           if (im) await new Promise(r => setTimeout(r, 2));
-          const shot = im = await new Promise<NativeImage>(res => { wc.once('paint', (_e, _d, im) => res(im)); wc.invalidate() }); d = shot.toBitmap();
+          const shot = im = await alive(wc, new Promise<NativeImage | undefined>(res => { const T = setTimeout(() => res(undefined), 30000); wc.once('paint', (_e, _d, im) => { clearTimeout(T); res(im) }); wc.invalidate() })); if (!shot) break; d = shot.toBitmap();
           const s = shot.getSize(), z = s.width / W, y = Math.floor((H + 2) * z); let n = 0;
           for (let q = 0; q < 16; q++) if (d[(y * s.width + Math.floor((q * 4 + 2) * z)) * 4 + 1] > 127) n |= 1 << q;
           ok = n === i % 65535 + 1;
         }
-        if (!ok || !im) throw new Error(`frame ${i + 1} was not ready in time`);
+        if (!ok || !im) throw new AvantikError('EXP-003', `frame ${i + 1} of ${N}`);
         const s = im.getSize(), z = s.width / W;
         if (z === 1) d = d.subarray(0, W * H * 4); else { im = im.crop({ x: 0, y: 0, width: s.width, height: Math.round(H * z) }); d = im.toBitmap() }
         if (d.length !== W * H * 4) { im = im.resize({ width: W, height: H, quality: 'best' }); d = im.toBitmap() }
-        if (d.length !== W * H * 4) throw new Error(`unexpected frame size: ${JSON.stringify(im.getSize())}, expected ${W}x${H}`);
+        if (d.length !== W * H * 4) throw new AvantikError('EXP-004', `${JSON.stringify(im.getSize())}, expected ${W}x${H}`);
         if (process.env.EDITOR_CRC) { fs.appendFileSync(process.env.EDITOR_CRC, `${i} ${crc32(d)}\n`) }
         if (process.env.EDITOR_RAW?.split(',').slice(1).includes(String(i))) fs.writeFileSync(`${process.env.EDITOR_RAW.split(',')[0]}-${i}.raw`, d);
+        if (opts.still) { opts.still(im.getSize().height === H ? im : im.crop({ x: 0, y: 0, width: W, height: H })); break }
         await busy; busy = ff.write(d); // codifica enquanto o próximo quadro é desenhado
         if (++done - sent >= 3) progress(sent = done, total);
       }
-      await busy; ff.finish(); if (await ff.closed && !halted()) throw new Error(ff.err.trim().slice(-800) || 'ffmpeg failed');
+      await busy; ff.finish(); if (await ff.closed && !halted()) throw ffError(ff.err, 'EXP-002');
     } finally { procs.delete(ff); sessions.delete(wcId); for (const R of readers.values()) R.then(r => r.close(), () => { }) }
   };
   /** som: clipes de áudio e vídeos com som, menos os mudos e as pistas mudas */
   const mixSound = async (wc: Electron.WebContents) => {
-    const old = P.atracks === undefined, mutedTrack = (c: any) => !old && !!((c.type === 'audio' ? P.at : P.vt) || [])[c.track]?.mute, aud: any[] = [];
-    for (const c of P.clips) if ((c.type === 'audio' || c.type === 'video') && !c.p.mute && !mutedTrack(c) && exists(P.media[c.media]) && (await probe(P.media[c.media].path)).audio) aud.push(c);
+    const old = P.atracks === undefined, Q = { ...P, vt: P.vt || [], at: P.at || [] }, quiet = (c: any) => { for (let u = c; u; u = u.up) if (u.p.mute) return true; const [a, b] = span(c); return b <= a || (!old && marked(Q, c, 'mute')) }, aud: any[] = [];
+    for (const c of P.clips) if ((c.type === 'audio' || c.type === 'video') && !quiet(c) && exists(P.media[c.media]) && (await probe(P.media[c.media].path)).audio) aud.push(c);
     if (!aud.length) return null;
     const args: string[] = [], fil: string[] = [];
     for (const [i, c] of aud.entries()) {
-      const ms = Math.round(c.start * 1000), file = P.media[c.media].path;
-      if (needsFx(c)) { // equalizador, compressor ou volume animado passam pelo mesmo grafo da prévia
+      // dentro de um aninhado, só entra o trecho que ele mostra
+      const [a, b] = span(c), cut = a > c.start || b < c.start + c.dur - 1e-6 ? `atrim=start=${(a - c.start).toFixed(6)}:duration=${(b - a).toFixed(6)},asetpts=PTS-STARTPTS,` : '';
+      const ms = Math.round(a * 1000), file = P.media[c.media].path;
+      if (needsFx(c) || upGain(c)) { // equalizador, compressor ou volume animado passam pelo mesmo grafo da prévia
         const f = path.join(dir, `som-${i}.f32`); fs.writeFileSync(f, ''); sinks.set(wc.id, b => fs.appendFileSync(f, b));
-        await wc.executeJavaScript(`window.__bake(${JSON.stringify(c.id)}, ${JSON.stringify(file)})`);
-        args.push('-f', 'f32le', '-ar', '48000', '-ac', '2', '-i', f); fil.push(`[${i}:a:0]adelay=${ms}|${ms}[a${i}]`); continue;
+        await page(wc, `window.__bake(${JSON.stringify(c.id)}, ${JSON.stringify(file)})`);
+        args.push('-f', 'f32le', '-ar', '48000', '-ac', '2', '-i', f); fil.push(`[${i}:a:0]${cut}adelay=${ms}|${ms}[a${i}]`); continue;
       }
       // vai direto ao ponto do corte, com meio segundo de folga; em MP3 o salto não é exato, então lê do começo
       const info = await probe(file), at = c.srcIn || 0, ss = info.acodec === 'mp3' ? 0 : Math.max(0, at - .5), v = c.p.vol ?? 1, fi = c.p.fi || 0, fo = c.p.fo || 0;
       if (ss) args.push('-ss', ss.toFixed(6)); args.push('-t', (at - ss + c.dur + .5).toFixed(6), '-vn', '-i', file);
-      fil.push(`[${i}:a:0]atrim=start=${(at - ss).toFixed(6)}:duration=${c.dur},asetpts=PTS-STARTPTS,${stereo(info)},volume=${v}${fi ? `,afade=t=in:st=0:d=${fi}` : ''}${fo ? `,afade=t=out:st=${Math.max(0, c.dur - fo)}:d=${fo}` : ''},adelay=${ms}|${ms}[a${i}]`);
+      fil.push(`[${i}:a:0]atrim=start=${(at - ss).toFixed(6)}:duration=${c.dur},asetpts=PTS-STARTPTS,${stereo(info)},volume=${v}${fi ? `,afade=t=in:st=0:d=${fi}` : ''}${fo ? `,afade=t=out:st=${Math.max(0, c.dur - fo)}:d=${fo}` : ''},${cut}adelay=${ms}|${ms}[a${i}]`);
     }
     fil.push(`${aud.map((_, i) => `[a${i}]`).join('')}amix=inputs=${aud.length}:normalize=0:duration=longest${n0 ? `,atrim=start=${n0 / fps},asetpts=PTS-STARTPTS` : ''}[aout]`);
-    const f = path.join(dir, 'som.wav'); await ffmpeg([...args, '-filter_complex', fil.join(';'), '-map', '[aout]', '-c:a', 'pcm_f32le', '-t', String(total / fps), f]).closed; return f;
+    const f = path.join(dir, 'som.wav'); await ffmpeg([...args, '-filter_complex', fil.join(';'), '-map', '[aout]', '-c:a', 'pcm_f32le', '-t', String(total / fps), f], 'AUD-005').closed; return f;
   };
   try {
-    const first = await openStage(), sound = mixSound(first.webContents); sound.catch(() => { });
+    if (opts.still) { await renderPart(await openStage(), 0); return { ok: true } }
+    const first = await openStage(), sound = mixSound(first.webContents).catch(e => { throw AvantikError.from(e, 'AUD-005') }); sound.catch(() => { }); // o erro aparece no await lá embaixo
     // quem tem som tratado espera a janela: o grafo de áudio usa a mesma página
-    if (P.clips.some((c: any) => (c.type === 'audio' || c.type === 'video') && needsFx(c))) await sound;
+    if (P.clips.some((c: any) => (c.type === 'audio' || c.type === 'video') && (needsFx(c) || upGain(c)))) await sound;
     let next = 0;
     const worker = async (n: number) => { const rw = n ? await openStage() : first; while (next < parts.length && !halted()) await renderPart(rw, next++) };
     const jobs = Array.from({ length: K }, (_, n) => worker(n).catch(e => { stop = true; for (const p of procs) p.kill('SIGKILL'); throw e }));
@@ -388,16 +424,26 @@ export async function renderVideo(json: string, out: string, opts: ExportOpts, p
     if (cancelExport) return { ok: false, canceled: true };
     fs.writeFileSync(list, parts.map((_, i) => `file 'p${i}${ext}'\n`).join(''));
     await ffmpeg(['-f', 'concat', '-safe', '0', '-i', list, ...(wav ? ['-i', wav, '-map', '0:v', '-map', '1:a', ...(pro ? ['-c:a', 'pcm_s16le'] : ['-c:a', 'aac', '-b:a', ABR[q]])] : ['-map', '0:v']),
-      '-c:v', 'copy', ...(codec === 'hevc' ? ['-tag:v', 'hvc1'] : []), ...tags, '-video_track_timescale', String(Math.round(fps * 1000)), '-t', String(total / fps), ...(mov ? [] : ['-movflags', '+faststart']), out]).closed;
+      '-c:v', 'copy', ...(codec === 'hevc' ? ['-tag:v', 'hvc1'] : []), ...tags, '-video_track_timescale', String(Math.round(fps * 1000)), '-t', String(total / fps), ...(mov ? [] : ['-movflags', '+faststart']), out], 'EXP-005').closed;
     if (cancelExport) { fs.rmSync(out, { force: true }); return { ok: false, canceled: true } }
     progress(total, total);
-    return { ok: true, out, W, H, fps, bytes: fs.statSync(out).size };
-  } catch (e: any) { return { ok: false, error: String(e?.message || e) } }
-  finally { stop = true; for (const p of procs) p.kill('SIGKILL'); for (const w of wins) { if (!w.isDestroyed()) { sinks.delete(w.webContents.id); w.destroy() } } fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 }) }
+    return { ok: true, out, W, H, fps, bytes: fs.statSync(out).size, warn };
+  } finally { stop = true; for (const p of procs) p.kill('SIGKILL'); for (const w of wins) { if (!w.isDestroyed()) { sinks.delete(w.webContents.id); w.destroy() } } fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 }) }
+}
+
+/** um quadro do projeto, como sairia na exportação, em JPEG */
+async function stillOf(json: string, t: number, side: number): Promise<Buffer> {
+  const P = JSON.parse(json), f = P.fps || 30, k = Math.min(1, side / Math.max(P.W, P.H)), at = Math.round(t * f) / f; let out: Buffer | null = null;
+  await renderVideo(json, '', { size: Math.max(2, Math.round(Math.min(P.W, P.H) * k)), range: [at, at], jobs: 1, codec: 'h264', hw: true, still: im => { out = im.toJPEG(88) } }, () => { });
+  if (!out) throw new AvantikError('EXP-003', 'no still image'); return out;
 }
 
 // ---------- linha de comando: electron . --render projeto.json saida.mp4
 //   [--transparent] [--row N] [--size 2160] [--fps 60] [--quality baixa|media|alta|maxima] [--codec h264|hevc|prores|prores4444] [--hw] [--range 10,15] [--jobs 4]
+// o que ninguém tratou: registra e avisa na janela, em vez da caixa crua do Electron
+process.on('uncaughtException', x => { const e = note(x, 'APP-001', 'error'); console.error(x); if (win && !win.isDestroyed()) win.webContents.send('fault', e.toFault()) });
+process.on('unhandledRejection', x => { const e = note(x, 'APP-001', 'error'); console.error(x); if (win && !win.isDestroyed()) win.webContents.send('fault', e.toFault()) });
+app.on('child-process-gone', (_e, d) => { if (d.reason !== 'clean-exit' && d.reason !== 'killed') note(`${d.type} process: ${d.reason}, exit code ${d.exitCode}`, 'APP-001') }); // o Chromium reabre sozinho
 const argv = process.argv;
 const ri = argv.indexOf('--render');
 if (ri >= 0) {
@@ -406,13 +452,14 @@ if (ri >= 0) {
     const arg = (k: string) => argv.includes('--' + k) ? argv[argv.indexOf('--' + k) + 1] : undefined, num = (k: string) => arg(k) === undefined ? undefined : +arg(k)!;
     const o: any = { row: num('row'), size: num('size'), fps: num('fps'), quality: arg('quality'), codec: arg('codec'), hw: argv.includes('--hw'), transparent: argv.includes('--transparent') || undefined, jobs: num('jobs'), range: arg('range')?.split(',').map(Number) };
     const t0 = Date.now();
-    const r = await renderVideo(fs.readFileSync(inp, 'utf8'), path.resolve(out), o, (f, n) => process.stdout.write(`\rquadro ${f}/${n}`));
+    let text = ''; try { text = fs.readFileSync(inp, 'utf8') } catch (e) { throw AvantikError.from(e, 'PRJ-003', inp) }
+    const r = await renderVideo(text, path.resolve(out), o, (f, n) => process.stdout.write(`\rquadro ${f}/${n}`));
     console.log('\n', JSON.stringify(r), ((Date.now() - t0) / 1000).toFixed(1) + 's');
     app.exit(r.ok ? 0 : 1);
-  }).catch(err => { console.error(err); app.exit(1) });
+  }).catch(x => { const e = note(x, 'EXP-002', 'error'); console.log(`\n${e.code} ${e.title}${e.about ? ': ' + e.about : ''}\n${e.text} ${e.hint}${e.detail ? '\n' + e.detail : ''}`); app.exit(1) });
   app.on('window-all-closed', () => { });
 } else {
-  app.whenReady().then(() => { startRun(); cleanCache(); buildMenu(); createWindow() });
+  app.whenReady().then(() => { startLog(); startRun(); try { cleanCache() } catch (e) { note(e, 'APP-008') } buildMenu(); createWindow(); initMcp(() => win, stillOf, projectsDir) });
   app.on('window-all-closed', () => app.quit());
   app.on('activate', () => { if (!win) createWindow() });
 }

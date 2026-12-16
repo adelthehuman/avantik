@@ -15,7 +15,7 @@ class Source {
   private frames: VideoFrame[] = []; private flying = new Set<number>(); private next = 0; private alive = false; private flushing = false; private epoch = 0;
   private goal = -1; private met = true; private pend = -1; private playing = false;
   private ranges: { a: number; b: number; off: number; d: Uint8Array }[] = []; private loading = new Set<number>();
-  constructor(public v: Vid, private read: Read, private shown: () => void, private fail: (e: string) => void) {
+  constructor(public v: Vid, private read: Read, private shown: () => void, private fail: (e: unknown) => void) {
     const N = this.N = v.size.length, o = Array.from({ length: N }, (_, i) => i).sort((a, b) => v.pts[a] - v.pts[b] || a - b);
     this.order = Uint32Array.from(o); this.pres = new Uint32Array(N); o.forEach((s, p) => this.pres[s] = p); this.pp = Float64Array.from(o, s => v.pts[s]);
   }
@@ -39,9 +39,9 @@ class Source {
   private restart(w: number) {
     for (const f of this.frames) f.close(); this.frames = []; this.flying.clear(); this.flushing = false; this.next = this.keyOf(w); this.epoch++;
     try {
-      if (!this.dec || this.dec.state === 'closed') { this.dec = new VideoDecoder({ output: f => this.out(f), error: e => this.die(String(e?.message || e)) }); this.dec.addEventListener('dequeue', () => this.pump()) } else this.dec.reset();
+      if (!this.dec || this.dec.state === 'closed') { this.dec = new VideoDecoder({ output: f => this.out(f), error: e => this.die(e) }); this.dec.addEventListener('dequeue', () => this.pump()) } else this.dec.reset();
       this.dec.configure(config(this.v)); this.alive = true;
-    } catch (e: any) { this.die(String(e?.message || e)) }
+    } catch (e: any) { this.die(e) }
   }
   private show(f: VideoFrame) { this.cur?.close(); this.cur = f; this.curP = f.timestamp; this.shown() }
   private out(f: VideoFrame) {
@@ -60,25 +60,25 @@ class Source {
   private load(i: number) {
     const { off, size } = this.v, o = off[i]; if (this.ranges.some(r => o >= r.off && o + size[i] <= r.off + r.d.length) || this.loading.has(i)) return;
     let b = i; while (b + 1 < this.N && off[b + 1] >= off[b] && off[b + 1] + size[b + 1] - o < 3e6) b++;
-    this.loading.add(i); this.read(this.v.path, o, off[b] + size[b] - o).then(d => { this.loading.delete(i); if (this.dead) return; this.ranges.push({ a: i, b, off: o, d }); if (this.ranges.length > 6) this.ranges.shift(); this.pump() }, e => this.die(String(e?.message || e)));
+    this.loading.add(i); this.read(this.v.path, o, off[b] + size[b] - o).then(d => { this.loading.delete(i); if (this.dead) return; this.ranges.push({ a: i, b, off: o, d }); if (this.ranges.length > 6) this.ranges.shift(); this.pump() }, e => this.die(e));
   }
   private pump() {
     const d = this.dec; if (!this.alive || !d || d.state !== 'configured' || this.flushing) return;
     while (this.next < this.N && d.decodeQueueSize < 6 && (!this.met || (this.playing && this.frames.length + this.flying.size < 10))) {
       const b = this.bytes(this.next); if (!b) return; const p = this.pres[this.next];
-      try { d.decode(new EncodedVideoChunk({ type: this.v.key[this.next] ? 'key' : 'delta', timestamp: p, data: b as any })) } catch (e: any) { return this.die(String(e?.message || e)) }
+      try { d.decode(new EncodedVideoChunk({ type: this.v.key[this.next] ? 'key' : 'delta', timestamp: p, data: b as any })) } catch (e: any) { return this.die(e) }
       this.flying.add(p); this.next++;
     }
     if (this.next >= this.N && this.flying.size) { // fim do arquivo: solta os últimos quadros
-      this.flushing = true; const ep = this.epoch; d.flush().then(() => { if (ep !== this.epoch) return; this.alive = false; this.flushing = false; this.flying.clear(); if (!this.met) { this.met = true; if (this.pend >= 0) { const w = this.pend; this.pend = -1; this.restart(w); this.goal = w; this.met = false; this.pump() } } }, () => { });
+      this.flushing = true; const ep = this.epoch; d.flush().then(() => { if (ep !== this.epoch) return; this.alive = false; this.flushing = false; this.flying.clear(); if (!this.met) { this.met = true; if (this.pend >= 0) { const w = this.pend; this.pend = -1; this.restart(w); this.goal = w; this.met = false; this.pump() } } }, () => { }); // interrompido por um salto; erro de verdade chega em die
     }
   }
-  private die(e: string) { if (this.dead) return; this.close(); this.fail(e) }
-  close() { this.dead = true; for (const f of this.frames) f.close(); this.frames = []; this.cur?.close(); this.cur = null; try { this.dec?.close() } catch { } this.ranges = [] }
+  private die(e: unknown) { if (this.dead) return; this.close(); this.fail(e) }
+  close() { this.dead = true; for (const f of this.frames) f.close(); this.frames = []; this.cur?.close(); this.cur = null; try { this.dec?.close() } catch { /* depois de um erro o decodificador já se fechou */ } this.ranges = [] }
 }
 
 export interface VItem { c: Clip; cv: HTMLCanvasElement; media?: HTMLMediaElement; img?: HTMLImageElement; t: number; lt: number; show: boolean; w: number; h: number; after?: () => void }
-interface Host { vid(mediaId: string): Vid | null; lut(id: string): Cube | null; hdrLut(k: 'hlg' | 'pq'): Cube | null; read: Read; fail(mediaId: string, e: string): void }
+interface Host { vid(mediaId: string): Vid | null; lut(id: string): Cube | null; hdrLut(k: 'hlg' | 'pq'): Cube | null; read: Read; fail(mediaId: string, e: unknown): void }
 interface St { it: VItem; src?: Source; vid?: Vid; sig: string; used: number; off: number; hook?: HTMLMediaElement }
 const STEPS = [.1, .15, .2, .25, .33, .42, .5, .6, .75, 1];
 

@@ -69,10 +69,10 @@ function dirBlur(e: Entry, x: number, y: number) {
 }
 const TT = [0, .25, .5, .75, 1], GRID = [-.5, -.25, 0, .25, .5], THIRD = [0, .5, 1];
 /** pontos do clipe (no plano dele) que caem dentro do quadro: só o que aparece conta como movimento */
-function seen(P: Project, H: Hom, I: Hom, w: number, h: number) {
+function seen(FW: number, FH: number, H: Hom, I: Hom, w: number, h: number) {
   const L: [number, number][] = [], m = 40;
-  for (const u of GRID) for (const v of GRID) { const q = homAp(H, u * w, v * h); if (q[0] > -m && q[0] < P.W + m && q[1] > -m && q[1] < P.H + m) L.push([u * w, v * h]) }
-  for (const u of THIRD) for (const v of THIRD) { const q = homAp(I, u * P.W, v * P.H); if (Math.abs(q[0]) < w / 2 && Math.abs(q[1]) < h / 2) L.push(q) } // clipe maior que o quadro
+  for (const u of GRID) for (const v of GRID) { const q = homAp(H, u * w, v * h); if (q[0] > -m && q[0] < FW + m && q[1] > -m && q[1] < FH + m) L.push([u * w, v * h]) }
+  for (const u of THIRD) for (const v of THIRD) { const q = homAp(I, u * FW, v * FH); if (Math.abs(q[0]) < w / 2 && Math.abs(q[1]) < h / 2) L.push(q) } // clipe maior que o quadro
   return L;
 }
 /** transformação plana mais próxima da perspectiva nesses pontos */
@@ -94,7 +94,7 @@ export function blur(P: Project, get: Get, d3: Set<string>, e: Entry, t: number)
   /** plano do clipe no instante u, já com o tamanho daquele instante */
   const plane = (u: number): Hom | null => { const q = hom(P, get, d3, c, u); if (!q) return null; const sx = tx ? q.p.fontSize / R.p.fontSize : q.p.width / (w || 1), sy = tx ? sx : q.p.height / (h || 1); return homMul(q.H, [sx, 0, 0, 0, sy, 0, 0, 0, 1]) };
   // quanto os cantos andam durante o obturador, em pixels da composição
-  const pts = seen(P, R.H, I, w, h), M = pts.length; if (!M) return stopBlur(e);
+  const pts = seen(c.fr?.[0] || P.W, c.fr?.[1] || P.H, R.H, I, w, h), M = pts.length; if (!M) return stopBlur(e);
   const S = TT.map(k => { const H = plane(a + (b - a) * k)!; return pts.map(([x, y]) => homAp(H, x, y)) }), L = pts.map(() => 0); let dx = 0, dy = 0;
   for (let i = 1; i < TT.length; i++) for (let j = 0; j < M; j++) { const x = Math.abs(S[i][j][0] - S[i - 1][j][0]), y = Math.abs(S[i][j][1] - S[i - 1][j][1]); L[j] += Math.hypot(x, y); dx += x / M; dy += y / M }
   const D = Math.max(...L), k0 = Math.max(1e-3, Math.hypot(R.H[0], R.H[3]) / R.H[8]); if (!(D > 1.2)) return stopBlur(e); // menos que isso não se vê
@@ -103,6 +103,11 @@ export function blur(P: Project, get: Get, d3: Set<string>, e: Entry, t: number)
     const el = e.pv && !e.kids ? e.pv : null; if (!el) return stopBlur(e);
     const u = dirBlur(e, dx * .29, dy * .29);
     if (!e.bf) { e.bf = { el, was: el.style.filter }; el.style.filter = `${el.classList.contains('fx') ? FXCHAIN + ' ' : ''}${u}` } return;
+  }
+  // o conteúdo de um aninhado se move por conta própria e uma cópia ficaria parada no tempo: o mesmo borrão direcional, no plano dele
+  if (c.type === 'nest') {
+    const a = Math.atan2(R.H[3], R.H[0]), C = Math.abs(Math.cos(a)), s = Math.abs(Math.sin(a)), u = dirBlur(e, (dx * C + dy * s) / k0 * .29, (dx * s + dy * C) / k0 * .29);
+    if (!e.bf) { e.bf = { el: V, was: V.style.filter }; V.style.filter = `${V.classList.contains('fx') ? FXCHAIN + ' ' : ''}${u}` } return;
   }
   const N = Math.max(2, Math.min(e.cv ? 12 : 20, Math.ceil(D / 2) + 1));
   if (!e.gh) { const g = document.createElement('div'); g.className = 'mbg'; V.append(g); e.gh = { g, L: [] } }

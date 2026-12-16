@@ -1,11 +1,12 @@
 // Formas livres no editor: caneta, edição de pontos, biblioteca e importação de SVG.
+import type { Code } from '../errors';
 import { Clip, Project, kv, mk, mkPath, shapePath, r2, uid } from '../engine/model';
 import { Sub, Node6, LIB, bez, mapPath, normPath, parsePath, pathBox, pathD, segs, splitSeg } from '../engine/path';
 
 export interface Ctx {
   P(): Project; t(): number; ks(): number;
   world(c: Clip): any; toLocal(o: any, x: number, y: number): number[]; toWorld(o: any, x: number, y: number): number[];
-  add(clips: Clip[]): void; touch(c: Clip): void; commit(): void; refresh(): void; toast(s: string): void; select(id: string | null): void;
+  add(clips: Clip[]): void; touch(c: Clip): void; commit(): void; refresh(): void; toast(s: string): void; fail(e: unknown, code: Code, about?: string): void; select(id: string | null): void;
   /** caixa da máscara do clipe no mundo */ maskWorld(c: Clip): any;
 }
 
@@ -155,7 +156,7 @@ export function makeShapes(X: Ctx, svg: SVGElement) {
   /* ---------- SVG ---------- */
   function importSVG(text: string, name: string) {
     const doc = new DOMParser().parseFromString(text, 'image/svg+xml'), src = doc.documentElement;
-    if (src.nodeName.toLowerCase() !== 'svg') { X.toast('Invalid SVG file'); return }
+    if (src.nodeName.toLowerCase() !== 'svg') { X.fail('the root is not svg', 'IMP-003', name); return }
     src.querySelectorAll('script,foreignObject,image,animate,animateTransform,set').forEach(e => e.remove());
     const host = document.createElement('div'); host.style.cssText = 'position:fixed;left:-99999px;top:0;width:1000px;height:1000px;visibility:hidden'; document.body.append(host);
     const el = document.importNode(src, true) as any as SVGSVGElement; host.append(el);
@@ -188,7 +189,7 @@ export function makeShapes(X: Ctx, svg: SVGElement) {
       if (items.length >= 60) { X.toast('Large SVG: only the first 60 shapes were imported'); break }
     }
     host.remove();
-    if (!items.length) { X.toast('No shapes found in this SVG'); return }
+    if (!items.length) { X.fail('no shapes', 'IMP-004', name); return }
     const P = X.P(), b = pathBox(items.flatMap(i => i.subs)), k = Math.min(P.W * .6 / b.w, P.H * .6 / b.h), cx = b.x + b.w / 2, cy = b.y + b.h / 2;
     const multi = items.length > 1, out: Clip[] = [];
     const nul = multi ? mk('null', { name: name + ' (group)' }, P.W, P.H) : null; if (nul) out.push(nul);

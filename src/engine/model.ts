@@ -9,7 +9,11 @@ export interface Clip {
   id: string; type: string; name: string; track: number; start: number; dur: number;
   p: Record<string, any>; kf: Record<string, Key[]>; inA: Anim; outA: Anim;
   srcIn: number; media: string | null; parent?: string | null;
+  /** aninhado: qual sequência de P.nests ele mostra */ nest?: string;
+  /** só em flat(), nunca no projeto salvo: o aninhado que contém o clipe, o quadro e a pista dele */ up?: Clip; fr?: [number, number]; tm?: TrackMeta;
 }
+/** conteúdo de um aninhado: uma timeline própria. Pode aparecer em mais de um clipe */
+export interface Seq { W: number; H: number; tracks: number; atracks: number; vt: TrackMeta[]; at: TrackMeta[]; clips: Clip[] }
 export interface Media { kind: 'image' | 'video' | 'audio'; name: string; path?: string | null; url?: string | null; dur?: number; w?: number; h?: number }
 export interface FontRef { family: string; path?: string; url?: string }
 export interface DataSet { cols: string[]; rows: string[][]; row: number; name?: string }
@@ -21,15 +25,17 @@ export interface Project {
   W: number; H: number; fps: number; bg: string; tracks: number; clips: Clip[];
   media: Record<string, Media>; fonts: FontRef[]; css: string; data: DataSet | null;
   /** arquivos .cube usados no projeto */ luts: Record<string, { name: string; path: string }>;
+  nests: Record<string, Seq>;
+  /** caminho do aninhado aberto no editor (clipe e sequência). Vai no histórico e na sessão, não no arquivo */ open?: { c: string; n: string }[];
 }
 
 export const TYPES: Record<string, string> = {
   rect: 'Rectangle', ellipse: 'Circle', tri: 'Triangle', star: 'Star', line: 'Line', poly: 'Polygon', path: 'Shape',
-  text: 'Text', image: 'Image', video: 'Video', audio: 'Audio', null: 'Null', fx: 'Effect layer',
+  text: 'Text', image: 'Image', video: 'Video', audio: 'Audio', null: 'Null', fx: 'Effect layer', nest: 'Nest',
 };
 export const SHAPES = new Set(['rect', 'ellipse', 'tri', 'star', 'line', 'poly', 'path']);
 export const isA = (c: Clip) => c.type === 'audio';
-export const trackMeta = (P: Project, c: Clip): TrackMeta => (isA(c) ? P.at : P.vt)[c.track] || {};
+export const trackMeta = (P: Project, c: Clip): TrackMeta => c.tm || (isA(c) ? P.at : P.vt)[c.track] || {};
 export const isMedia = (c: Clip) => c.type === 'image' || c.type === 'video';
 export const isVisual = (c: Clip) => c.type !== 'audio' && c.type !== 'null';
 
@@ -110,19 +116,22 @@ export function mk(type: string, o: any = {}, W = 1920, H = 1080): Clip {
   };
 }
 
+const normClips = (L: any[]): Clip[] => (L || []).map((c: any) => ({
+  ...c, p: { ...BASE, ...c.p }, kf: c.kf || {}, inA: c.inA || { k: 'none', d: .5 }, outA: c.outA || { k: 'none', d: .4 },
+  srcIn: c.srcIn || 0, media: c.media ?? null, parent: c.parent ?? null,
+}));
 /** completa campos que projetos antigos não têm */
 export function normProject(raw: any): Project {
   const pr = raw.proj ? raw.proj : raw;
   const media = { ...(raw.media || {}), ...(pr.media || {}) };
   const P: Project = {
     W: pr.W || 1920, H: pr.H || 1080, fps: pr.fps || 30, bg: pr.bg || '#101014', tracks: pr.tracks || 3,
-    clips: (pr.clips || []).map((c: any) => ({
-      ...c, p: { ...BASE, ...c.p }, kf: c.kf || {}, inA: c.inA || { k: 'none', d: .5 }, outA: c.outA || { k: 'none', d: .4 },
-      srcIn: c.srcIn || 0, media: c.media ?? null, parent: c.parent ?? null,
-    })),
+    clips: normClips(pr.clips),
     atracks: pr.atracks || 1, vt: pr.vt || [], at: pr.at || [],
-    media, fonts: pr.fonts || [], css: pr.css || '', data: pr.data || null, luts: pr.luts || {},
+    media, fonts: pr.fonts || [], css: pr.css || '', data: pr.data || null, luts: pr.luts || {}, nests: {},
   };
+  for (const [id, q] of Object.entries<any>(pr.nests || {})) P.nests[id] = { W: q.W || P.W, H: q.H || P.H, tracks: q.tracks || 1, atracks: q.atracks || 1, vt: q.vt || [], at: q.at || [], clips: normClips(q.clips) };
+  if (pr.open?.length) P.open = pr.open;
   for (const m of Object.values(P.media)) { delete (m as any).img; delete (m as any).play }
   // projetos antigos misturavam som e imagem nas mesmas pistas
   if (pr.atracks === undefined) {
@@ -149,6 +158,32 @@ export function kv(c: Clip, p: string, lt: number): any {
 }
 export function raw(c: Clip, lt: number) { const o: any = { ...c.p }; for (const p of ANIM) o[p] = kv(c, p, lt); return o }
 export const total = (P: Project) => Math.max(1, ...P.clips.map(c => c.start + c.dur));
+const r10 = (v: number) => Math.round(v * 1e10) / 1e10; // só tira o ruído da soma: arredondar mais atrasaria um quadro em tempos como 18,6666…
+/**
+ * O projeto com os aninhados abertos: cada clipe de dentro vira um clipe comum, no tempo da timeline de fora, com `up` apontando
+ * para o aninhado que o contém. Motor, som e exportação só conhecem esta forma. Sem aninhados, devolve o próprio projeto.
+ */
+export function flat(P: Project): Project {
+  if (!P.clips.some(c => c.type === 'nest')) return P; const out: Clip[] = [];
+  const add = (L: Clip[], up: Clip | null, Q: Seq | null, seen: string[]) => {
+    for (const c of L) {
+      const f: Clip = up ? { ...c, id: up.id + '-' + c.id, start: r10(up.start - (up.srcIn || 0) + c.start), parent: c.parent ? up.id + '-' + c.parent : null, up, fr: [Q!.W, Q!.H], tm: (isA(c) ? Q!.at : Q!.vt)[c.track] || {} } : c; out.push(f);
+      const q = c.type === 'nest' && c.nest ? P.nests?.[c.nest] : null; if (!q) continue;
+      c.p.w = q.W; c.p.h = q.H; if (seen.length < NEST_MAX && !seen.includes(c.nest!)) add(q.clips, f, q, [...seen, c.nest!]); // um aninhado dentro de si mesmo não teria fim
+    }
+  };
+  add(P.clips, null, null, []); return { ...P, clips: out };
+}
+/** quantos níveis de aninhados estes clipes têm por dentro (0 = nenhum) */
+export function levels(N: Record<string, Seq>, L: Clip[], d = 0): number { return d > NEST_MAX + 1 ? d : Math.max(0, ...L.filter(c => c.nest && N[c.nest]).map(c => 1 + levels(N, N[c.nest!].clips, d + 1))) }
+/** trecho em que o clipe aparece, na timeline de fora: o dele, limitado pelos aninhados em volta */
+export function span(c: Clip): [number, number] { let a = c.start, b = c.start + c.dur; for (let u = c.up; u; u = u.up) { a = Math.max(a, u.start); b = Math.min(b, u.start + u.dur) } return [a, b] }
+/** o clipe, ou um aninhado em volta dele, tem essa marca na pista? */
+export const marked = (P: Project, c: Clip, k: 'off' | 'mute') => { for (let u: Clip | undefined = c; u; u = u.up) if (trackMeta(P, u)[k]) return true; return false };
+/** níveis de aninhados, um dentro do outro. Cada nível multiplica o que a prévia e a exportação desenham */
+export const NEST_MAX = 3;
+/** aninhados que ainda aparecem em algum lugar, a partir destes clipes */
+export function used(N: Record<string, Seq>, L: Clip[], o = new Set<string>()) { for (const c of L) if (c.nest && N[c.nest] && !o.has(c.nest)) { o.add(c.nest); used(N, N[c.nest].clips, o) } return o }
 export const byId = (P: Project, id: string | null | undefined) => id ? P.clips.find(c => c.id === id) : undefined;
 export function isDesc(P: Project, x: Clip | undefined, c: Clip) { let p = x, d = 0; while (p && d++ < 64) { if (p.id === c.id) return true; p = byId(P, p.parent) } return false }
 export const usesFilter = (c: Clip) => FILTERS.some(f => c.p[f] !== FILTER_DEF[f] || c.kf[f]?.length) || c.p.shA > 0 || c.inA.k === 'blurIn' || c.outA.k === 'blurIn';

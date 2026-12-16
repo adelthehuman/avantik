@@ -7,27 +7,32 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { Worker } from 'node:worker_threads';
 import { readTrack } from './mp4';
+import { AvantikError, Code, note } from '../errors';
+import { setFFmpeg } from './log';
 
 // O app traz o próprio ffmpeg (LGPL, feito por ffmpeg/build.sh); o do sistema fica de reserva.
 // AVANTIK_FFMPEG=sistema ou =embutido usa só um dos dois, para testes.
 const ONLY = process.env.AVANTIK_FFMPEG || '';
 const OURS = ONLY === 'sistema' ? [] : [path.join(process.resourcesPath || '', 'ffmpeg'), path.join(__dirname, '../ffmpeg/bin')], SYSTEM = ONLY === 'embutido' ? [] : ['/opt/homebrew/bin', '/usr/local/bin', '/usr/bin'];
-const works = (p: string) => { try { execFileSync(p, ['-version'], { stdio: 'ignore', timeout: 20000 }); return true } catch { return false } };
+const works = (p: string) => { try { const v = /version (\S+)/.exec(execFileSync(p, ['-version'], { encoding: 'utf8', timeout: 20000, stdio: ['ignore', 'pipe', 'ignore'] }))?.[1]; setFFmpeg(`${v} (${OURS.some(d => p.startsWith(d + path.sep)) ? 'bundled' : 'system'})`); return true } catch (e) { note(e, 'APP-003'); return false } };
 function findBins(): [string, string] {
   for (const d of [...OURS, ...SYSTEM]) { const a = path.join(d, 'ffmpeg'), b = path.join(d, 'ffprobe'); if (fs.existsSync(a) && fs.existsSync(b) && works(a)) return [a, b] }
-  return ['ffmpeg', 'ffprobe'];
+  note('no FFmpeg found', 'APP-003', 'error'); return ['ffmpeg', 'ffprobe'];
 }
 export const [FFMPEG, FFPROBE] = findBins();
 /** x264 e x265 são GPL e não vêm no app: só há exportação sem o chip se um ffmpeg do sistema os tiver */
 let soft: string | null | undefined;
 export function softFFmpeg() {
   if (soft !== undefined) return soft; soft = null;
-  for (const d of SYSTEM) { const p = path.join(d, 'ffmpeg'); if (!fs.existsSync(p)) continue; try { const L = execFileSync(p, ['-v', 'error', '-encoders'], { encoding: 'utf8', timeout: 20000 }); if (/ libx264 /.test(L) && / libx265 /.test(L)) { soft = p; break } } catch { } }
+  for (const d of SYSTEM) { const p = path.join(d, 'ffmpeg'); if (!fs.existsSync(p)) continue; try { const L = execFileSync(p, ['-v', 'error', '-encoders'], { encoding: 'utf8', timeout: 20000 }); if (/ libx264 /.test(L) && / libx265 /.test(L)) { soft = p; break } } catch (e) { note(e, 'APP-003') } }
   return soft;
 }
 
 const run = (bin: string, args: string[], opt: any = {}) => new Promise<Buffer>((res, rej) =>
-  execFile(bin, args, { maxBuffer: 1 << 28, encoding: 'buffer', ...opt }, (e: any, so: any, se: any) => e ? rej(new Error(String(se).trim().slice(-300) || e.message)) : res(so)));
+  execFile(bin, args, { maxBuffer: 1 << 28, encoding: 'buffer', ...opt }, (e: any, so: any, se: any) => e ? rej(e.code === 'ENOENT' ? new AvantikError('APP-003', e.message) : new Error(String(se).trim().slice(-300) || e.message)) : res(so)));
+/** o que o ffmpeg escreveu, traduzido para o catálogo */
+export const ffError = (text: string, code: Code, about?: string) => new AvantikError(/ENOENT/.test(text) && /spawn/.test(text) ? 'APP-003' : /No space left on device/.test(text) ? code.startsWith('EXP') ? 'EXP-006' : code : /Operation not permitted|Permission denied|Read-only file system/.test(text) ? code === 'EXP-005' ? code : code.startsWith('EXP') ? 'EXP-005' : 'MED-004' : code, (text.length > 800 ? text.slice(-800).replace(/^[^\n]*\n/, '') : text).trim() || 'no message from ffmpeg', about);
+const asMedia = (code: Code) => (e: any): never => { throw e instanceof AvantikError || e?.code ? AvantikError.from(e, code) : ffError(String(e?.message || e), code) };
 
 /* ---------- informações ---------- */
 export interface Info {
@@ -39,11 +44,11 @@ const infos = new Map<string, Promise<Info>>();
 const stamp = (f: string) => { const s = fs.statSync(f); return `${f}|${s.size}|${s.mtimeMs}` };
 export function probe(file: string): Promise<Info> {
   const k = stamp(file); let p = infos.get(k);
-  if (!p) { p = readInfo(file); infos.set(k, p); p.catch(() => infos.delete(k)) }
+  if (!p) { p = readInfo(file); infos.set(k, p); p.catch(() => infos.delete(k)) /* quem pediu recebe o erro; aqui só não fica guardado */ }
   return p;
 }
 async function readInfo(file: string): Promise<Info> {
-  const J = JSON.parse(String(await run(FFPROBE, ['-v', 'error', '-show_streams', '-show_format', '-of', 'json', file])));
+  const J = JSON.parse(String(await run(FFPROBE, ['-v', 'error', '-show_streams', '-show_format', '-of', 'json', file]).catch(asMedia('MED-003'))));
   const v = J.streams?.find((s: any) => s.codec_type === 'video' && !s.disposition?.attached_pic), a = J.streams?.find((s: any) => s.codec_type === 'audio');
   const q = (s: string) => { const [n, d] = String(s || '0').split(/[/:]/).map(Number); return d ? n / d : n || 0 };
   const ang = +(v?.side_data_list?.find((d: any) => d.rotation !== undefined)?.rotation || 0), turns = ((Math.round(-ang / 90) % 4) + 4) % 4, rot = turns % 2 === 1;
@@ -142,7 +147,7 @@ async function encode(file: string, i: Info, out: string, keep: boolean, tell: (
     const ff = spawn(FFMPEG, args, { cwd: cache() }); procs.add(ff); let err = '';
     ff.stdout.on('data', d => { const m = /out_time_us=(\d+)/.exec(String(d)); if (m && i.dur) tell(Math.min(99, Math.round(+m[1] / 1e4 / i.dur))) });
     ff.stderr.on('data', d => err += d); ff.on('error', rej);
-    ff.on('close', c => { procs.delete(ff); c === 0 ? res() : rej(new Error(err.trim().slice(-300) || 'could not prepare the preview')) });
+    ff.on('close', c => { procs.delete(ff); c === 0 ? res() : rej(ffError(err, 'MED-005')) });
   });
   fs.renameSync(tmp, out); return out;
 }
@@ -150,7 +155,7 @@ async function encode(file: string, i: Info, out: string, keep: boolean, tell: (
 export function cleanCache() {
   fs.rmSync(path.join(app.getPath('userData'), 'convertidos'), { recursive: true, force: true }); // cache da versão anterior
   const d = cache(), old = Date.now() - 30 * 864e5;
-  for (const f of fs.readdirSync(d)) { const p = path.join(d, f); try { if (f.includes('.parcial') || (!f.endsWith('.cube') && fs.statSync(p).mtimeMs < old)) fs.rmSync(p, { recursive: true }) } catch { } }
+  for (const f of fs.readdirSync(d)) { const p = path.join(d, f); try { if (f.includes('.parcial') || (!f.endsWith('.cube') && fs.statSync(p).mtimeMs < old)) fs.rmSync(p, { recursive: true }) } catch (e) { note(e, 'APP-008') } }
 }
 /** índice do vídeo para a prévia em tempo real; outros contêineres (MKV, TS…) são só reempacotados, sem recodificar */
 export async function track(file: string) {
@@ -158,7 +163,7 @@ export async function track(file: string) {
   let src = file, T = /\.(mp4|m4v|mov|3gp|qt)$/i.test(file) ? await readTrack(file) : null, start = i.start;
   if (!T) {
     src = path.join(cache(), createHash('sha1').update('mux1|' + stamp(file)).digest('hex').slice(0, 20) + '.mp4');
-    if (!fs.existsSync(src)) { const tmp = src.replace('.mp4', '.parcial.mp4'); try { await slot(() => run(FFMPEG, ['-y', '-v', 'error', '-i', file, '-map', '0:V:0', '-c', 'copy', ...(i.codec === 'hevc' ? ['-tag:v', 'hvc1'] : []), tmp])) } catch { return null } fs.renameSync(tmp, src) } else { const n = new Date(); fs.utimesSync(src, n, n) }
+    if (!fs.existsSync(src)) { const tmp = src.replace('.mp4', '.parcial.mp4'); try { await slot(() => run(FFMPEG, ['-y', '-v', 'error', '-i', file, '-map', '0:V:0', '-c', 'copy', ...(i.codec === 'hevc' ? ['-tag:v', 'hvc1'] : []), tmp])) } catch (e) { note(e, 'MED-006'); return null } fs.renameSync(tmp, src) } else { const n = new Date(); fs.utimesSync(src, n, n) }
     T = await readTrack(src); start = 0; if (!T) return null;
   }
   if (start) for (let k = 0; k < T.pts.length; k++) T.pts[k] -= start;
@@ -174,28 +179,24 @@ export async function sound(file: string): Promise<string | null> {
 const files = new Map<string, Promise<fs.promises.FileHandle>>();
 export async function readAt(file: string, off: number, len: number) {
   let h = files.get(file); if (!h) { if (files.size > 24) { const [k, v] = [...files][0]; files.delete(k); setTimeout(() => v.then(x => x.close()).catch(() => { }), 5000) } files.set(file, h = fs.promises.open(file, 'r')); h.catch(() => files.delete(file)) }
-  const b = Buffer.allocUnsafeSlow(len), r = await (await h).read(b, 0, len, off); if (r.bytesRead !== len) throw new Error('the file changed or is incomplete'); return b;
+  const b = Buffer.allocUnsafeSlow(len), r = await (await h).read(b, 0, len, off); if (r.bytesRead !== len) throw new AvantikError('MED-009', `read ${r.bytesRead} of ${len} bytes`); return b;
 }
 /** primeiro quadro, para mostrar algo enquanto o proxy não fica pronto */
-export async function poster(file: string): Promise<string | null> {
-  try {
-    const i = await probe(file), k = Math.min(1, 960 / Math.max(i.w, i.h)), b = await run(FFMPEG, ['-v', 'error', ...decIn(i), '-i', file, '-map', '0:V:0', '-frames:v', '1', '-vf', toRGB(i, Math.round(i.w * k), Math.round(i.h * k)), '-c:v', i.alpha ? 'png' : 'mjpeg', '-q:v', '3', '-f', 'image2pipe', '-'], { cwd: cache() });
-    return `data:image/${i.alpha ? 'png' : 'jpeg'};base64,` + b.toString('base64');
-  } catch { return null }
+export async function poster(file: string): Promise<string> {
+  const i = await probe(file), k = Math.min(1, 960 / Math.max(i.w, i.h)), b = await run(FFMPEG, ['-v', 'error', ...decIn(i), '-i', file, '-map', '0:V:0', '-frames:v', '1', '-vf', toRGB(i, Math.round(i.w * k), Math.round(i.h * k)), '-c:v', i.alpha ? 'png' : 'mjpeg', '-q:v', '3', '-f', 'image2pipe', '-'], { cwd: cache() });
+  return `data:image/${i.alpha ? 'png' : 'jpeg'};base64,` + b.toString('base64');
 }
 /** tira de miniaturas para a timeline */
 export async function thumbs(file: string) {
-  try {
-    const i = await probe(file), dur = i.dur || 1, n = Math.max(1, Math.min(80, Math.ceil(dur))), step = dur / n, w = Math.max(2, Math.round(56 * i.w / i.h));
-    const b = await run(FFMPEG, ['-v', 'error', ...(dur > 60 ? ['-skip_frame', 'nokey'] : []), ...decIn(i), '-i', file, '-map', '0:V:0', '-vf', `fps=${(1 / step).toFixed(5)}:round=up,${toRGB(i, w, 56, 'bilinear')},tile=${n}x1`, '-frames:v', '1', '-c:v', 'mjpeg', '-q:v', '5', '-f', 'image2pipe', '-'], { cwd: cache() });
-    return b.length ? { url: 'data:image/jpeg;base64,' + b.toString('base64'), n, step } : null;
-  } catch { return null }
+  const i = await probe(file), dur = i.dur || 1, n = Math.max(1, Math.min(80, Math.ceil(dur))), step = dur / n, w = Math.max(2, Math.round(56 * i.w / i.h));
+  const b = await run(FFMPEG, ['-v', 'error', ...(dur > 60 ? ['-skip_frame', 'nokey'] : []), ...decIn(i), '-i', file, '-map', '0:V:0', '-vf', `fps=${(1 / step).toFixed(5)}:round=up,${toRGB(i, w, 56, 'bilinear')},tile=${n}x1`, '-frames:v', '1', '-c:v', 'mjpeg', '-q:v', '5', '-f', 'image2pipe', '-'], { cwd: cache() });
+  return b.length ? { url: 'data:image/jpeg;base64,' + b.toString('base64'), n, step } : null;
 }
 /** HEIC, TIFF, RAW e outros: vira PNG pelo próprio macOS */
 export async function image(file: string): Promise<string> {
   if (/\.(png|jpe?g|gif|webp|svg|avif|bmp)$/i.test(file)) return file;
   const out = path.join(cache(), createHash('sha1').update('img|' + stamp(file)).digest('hex').slice(0, 20) + '.png');
-  if (!fs.existsSync(out)) await run('/usr/bin/sips', ['-s', 'format', 'png', '--matchTo', '/System/Library/ColorSync/Profiles/sRGB Profile.icc', file, '--out', out]);
+  if (!fs.existsSync(out)) await run('/usr/bin/sips', ['-s', 'format', 'png', '--matchTo', '/System/Library/ColorSync/Profiles/sRGB Profile.icc', file, '--out', out]).then(() => { if (!fs.existsSync(out)) throw new AvantikError('MED-008', 'sips made no file') }, asMedia('MED-008')); // o sips às vezes falha e sai com sucesso
   else { const n = new Date(); fs.utimesSync(out, n, n) }
   return out;
 }
@@ -225,15 +226,15 @@ export class Pipe {
   /** entrega um quadro ao codificador; resolve quando ele foi aceito */
   write(b: Uint8Array) { if (this.code !== null) return Promise.resolve(); return new Promise<void>(r => { this.wrote.push(r); this.w.postMessage(b) }) }
   finish() { if (this.code === null) this.w.postMessage('end') }
-  kill() { this.killed = true; if (this.pid && this.code === null) try { process.kill(this.pid, 'SIGKILL') } catch { } }
+  kill() { this.killed = true; if (this.pid && this.code === null) try { process.kill(this.pid, 'SIGKILL') } catch { /* já tinha terminado */ } }
 }
 const pipes = new Set<Pipe>();
 app.on('will-quit', () => { for (const p of pipes) p.kill() });
 
 /** entrega os quadros em RGBA, em ordem, já na cadência do vídeo exportado */
 export class Frames {
-  w: number; h: number; /** os quadros saem como o decodificador entrega (NV12 ou P010, sem girar); a cor fica com a placa de vídeo */ yuv: boolean; private ff: Pipe; private q: Uint8Array[] = []; private n = -1; private cur: Uint8Array | null = null; private end = false; private wake: (() => void) | null = null;
-  constructor(file: string, i: Info, o: { at: number; dur: number; fps: number; scale: number; raw?: boolean }) {
+  w: number; h: number; /** os quadros saem como o decodificador entrega (NV12 ou P010, sem girar); a cor fica com a placa de vídeo */ yuv: boolean; private ff: Pipe; private q: Uint8Array[] = []; private n = -1; private cur: Uint8Array | null = null; private end = false; private told = false; private wake: (() => void) | null = null;
+  constructor(private file: string, i: Info, o: { at: number; dur: number; fps: number; scale: number; raw?: boolean }) {
     const k = Math.min(1, o.scale), yuv = this.yuv = /^(yuvj?420p|yuv420p10le)$/.test(i.pix) && i.sw === (i.rot % 2 ? i.h : i.w) && i.sh === (i.rot % 2 ? i.w : i.h) && i.sw % 2 === 0 && i.sh % 2 === 0, deep = i.pix.includes('10'); this.w = Math.max(2, Math.round(i.w * k)); this.h = Math.max(2, Math.round(i.h * k));
     // começa um pouco antes e desconta, para o quadro que já estava na tela no ponto de corte aparecer
     const ss = Math.max(0, o.at - .25), d = o.at - ss + .001;
@@ -246,7 +247,7 @@ export class Frames {
   }
   private async next() {
     while (!this.q.length && !this.end) await new Promise<void>(r => { this.wake = r }); this.wake = null;
-    if (!this.q.length) { if (!this.cur) throw new Error(this.ff.err.trim().slice(-300) || 'could not read the video frames'); return } // acabou: segura o último quadro
+    if (!this.q.length) { if (!this.cur) throw ffError(this.ff.err, 'EXP-007', path.basename(this.file)); if (this.ff.err && !this.told) { this.told = true; note(ffError(this.ff.err, 'EXP-007')) } return } // acabou: segura o último quadro
     this.cur = this.q.shift()!; this.ff.next();
   }
   async get(n: number) { while (this.n < n) { await this.next(); this.n++ } return this.cur! }

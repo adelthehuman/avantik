@@ -2,6 +2,7 @@
 // e na exportação (OfflineAudioContext), então o que se ouve no editor é o que sai no arquivo.
 import type { Clip } from './model';
 import { kv, EQ_DEF, COMP_DEF } from './model';
+import { note } from '../errors';
 
 export const RATE = 48000;
 /** bandas do equalizador: [tipo, prop. da frequência, prop. do ganho, prop. da largura] */
@@ -26,6 +27,10 @@ export function volumeAt(c: Clip, lt: number) {
   if (c.p.fo > 0 && lt > c.dur - c.p.fo) v *= Math.max(0, (c.dur - lt) / c.p.fo);
   return v;
 }
+/** volume no instante t da timeline, já com o dos aninhados em volta */
+export function gain(c: Clip, t: number) { let v = 1; for (let u: Clip | undefined = c; u; u = u.up) v *= u.p.mute ? 0 : volumeAt(u, t - u.start); return v }
+/** algum aninhado em volta mexe no volume? */
+export const upGain = (c: Clip) => { for (let u = c.up; u; u = u.up) if ((u.p.vol ?? 1) !== 1 || u.p.fi > 0 || u.p.fo > 0 || u.kf.vol?.length) return true; return false };
 /** curva do compressor: nível de entrada em dB -> redução em dB */
 export function reduction(x: number, T: number, R: number, K: number) {
   const o = x - T, s = 1 - 1 / Math.max(1, R);
@@ -45,7 +50,7 @@ if(p.live&&(this.n+=L.length)>1600){this.port.postMessage([this.mx,this.pk]);thi
 const loaded = new WeakMap<BaseAudioContext, Promise<void>>();
 export function loadWorklet(ctx: BaseAudioContext) {
   let p = loaded.get(ctx);
-  if (!p) { const u = URL.createObjectURL(new Blob([WORKLET], { type: 'text/javascript' })); p = ctx.audioWorklet.addModule(u); loaded.set(ctx, p); p.finally(() => URL.revokeObjectURL(u)).catch(() => { }) }
+  if (!p) { const u = URL.createObjectURL(new Blob([WORKLET], { type: 'text/javascript' })); p = ctx.audioWorklet.addModule(u); loaded.set(ctx, p); p.finally(() => URL.revokeObjectURL(u)).catch(() => { }) } // quem chamou recebe o erro em p
   return p;
 }
 const compP = (p: any, live: boolean) => ({ cT: p.cT, cR: p.cR, cA: p.cA, cL: p.cL, cK: p.cK, cM: p.cM, live });
@@ -98,10 +103,10 @@ export class Rig {
     let ch = this.chains.get(m);
     if (!ch) {
       if (!playing || !(needsFx(c) || vol > 1)) return false;
-      if (!this.ctx) { this.ctx = new AudioContext({ sampleRate: RATE, latencyHint: 'interactive' }); loadWorklet(this.ctx).then(() => { this.ok = true }, e => console.error('compressor', e)) }
+      if (!this.ctx) { this.ctx = new AudioContext({ sampleRate: RATE, latencyHint: 'interactive' }); loadWorklet(this.ctx).then(() => { this.ok = true }, e => { note(e, 'AUD-003') }) }
       ch = new Chain(this.ctx, this.ctx.createMediaElementSource(m), this.ctx.destination, true); this.chains.set(m, ch); ch.out.gain.value = vol;
     }
-    if (playing && this.ctx!.state === 'suspended') this.ctx!.resume();
+    if (playing && this.ctx!.state === 'suspended') this.ctx!.resume().catch(e => note(e, 'AUD-004'));
     ch.set(c.p, this.ok); ch.out.gain.setTargetAtTime(vol, this.ctx!.currentTime, .008);
     m.volume = 1; m.muted = false; return true;
   }
@@ -122,7 +127,7 @@ export async function bake(c: Clip, getPcm: (at: number, dur: number) => Promise
     for (let ch = 0; ch < 2; ch++) { const d = buf.getChannelData(ch), m = Math.min(len, pcm.length >> 1); for (let i = 0; i < m; i++) d[i] = pcm[i * 2 + ch] }
     const src = ctx.createBufferSource(); src.buffer = buf;
     const C = new Chain(ctx, src, ctx.destination, false); C.set(c.p);
-    { const k = Math.max(2, Math.round(len / RATE * 200) + 1), cv = new Float32Array(k); for (let i = 0; i < k; i++) cv[i] = volumeAt(c, t0 + i / (k - 1) * len / RATE); C.out.gain.setValueCurveAtTime(cv, 0, len / RATE) }
+    { const k = Math.max(2, Math.round(len / RATE * 200) + 1), cv = new Float32Array(k); for (let i = 0; i < k; i++) cv[i] = gain(c, c.start + t0 + i / (k - 1) * len / RATE); C.out.gain.setValueCurveAtTime(cv, 0, len / RATE) }
     src.start(); const r = await ctx.startRendering(), a = r.getChannelData(0), b = r.getChannelData(1), o = new Float32Array(n * 2);
     for (let i = 0; i < n; i++) { o[i * 2] = a[i + pre]; o[i * 2 + 1] = b[i + pre] }
     await put(o);

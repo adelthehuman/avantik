@@ -1,14 +1,15 @@
 // Compositor: transforma o Project em DOM e anima os elementos com o motor de anim.ts.
 // O mesmo código roda na prévia do editor e no renderizador de vídeo,
 // então o que aparece no editor é exatamente o que sai no arquivo.
+import { note } from '../errors';
 import { Node, Reel, Pose, Ease, flip, powIn, powOut, steps } from './anim';
 import {
   Clip, Project, Xf, EF, XF, FILTERS, SHAPES, raw, compose, rgba, usesFilter, polyClip, fillText,
-  set3D, topOf, Hom,
+  set3D, topOf, Hom, flat, span, marked,
   BASE, MASKK, isMedia, trackMeta, shapePath, byId, FONTS_GOOGLE, FONTQ,
 } from './model';
 import { pathD } from './path';
-import { volumeAt, Rig } from './audio';
+import { gain, Rig } from './audio';
 import { isGraded } from './grade';
 import { POSE, usesMask, usesBlur, needsPose, blur, makeMask, drawMask, resetMotion, copyGhosts, FXCHAIN } from './motion';
 import type { VideoHost, VItem } from '../editor/player';
@@ -16,6 +17,7 @@ import type { VideoHost, VItem } from '../editor/player';
 export const ENGINE_CSS = `
 .hf-root{position:relative;overflow:hidden;isolation:isolate}
 .hf-root .clip{position:absolute;left:0;top:0;box-sizing:border-box}
+.hf-root .nst{position:absolute;left:0;top:0;clip-path:inset(0)}
 .hf-root .grp{position:absolute;left:0;top:0;width:0;height:0}
 .hf-root .hf-cam{position:absolute;left:0;top:0;width:100%;height:100%;perspective:calc(max(var(--pp),60)*1px);perspective-origin:calc(var(--ox)*1px) calc(var(--oy)*1px)}
 .hf-root .hf-sp{position:absolute;left:0;top:0;width:0;height:0;transform-style:preserve-3d}
@@ -76,7 +78,7 @@ function googleFontsHref(families: string[]) {
 const FV = new Set(FILTERS.map(f => G[f]));
 
 export class Engine {
-  P!: Project;
+  /** o projeto com os aninhados abertos (flat) e o projeto como veio */ P!: Project; src!: Project;
   root: HTMLElement;
   els = new Map<string, Entry>();
   opts: EngineOpts;
@@ -96,8 +98,8 @@ export class Engine {
   }
 
   /** reconstrói tudo (carregar, desfazer, mudança de estrutura) */
-  build(P: Project) {
-    this.P = P;
+  build(src: Project) {
+    this.src = src; const P = this.P = flat(src);
     for (const e of this.els.values()) e.media?.pause();
     const oldMedia = new Map([...this.els.values()].filter(e => e.media).map(e => [e.c.id, e.media!]));
     const oldCv = new Map([...this.els.values()].filter(e => e.cv).map(e => [e.c.id, e]));
@@ -114,7 +116,7 @@ export class Engine {
       let Gr: HTMLElement | undefined;
       const div = (cls: string, par: HTMLElement) => { const d = document.createElement('div'); d.className = cls; par.append(d); return d };
       const d3 = this.d3.has(c.id), ext = d3 && c.p.th > 0 && c.type !== 'null'; let pv: HTMLElement | undefined, K: HTMLElement | undefined, X: HTMLElement | undefined, Q: HTMLElement | undefined;
-      if (d3 && into === this.root) into = pv = div('hf-cam', into);
+      if (d3 && !byId(P, c.parent)) into = pv = div('hf-cam', into);
       if (kids.length || ext) {
         Gr = div(d3 ? 'hf-sp' : 'grp', into); Gr.id = 'g_' + c.id;
         if (d3) { K = div('hf-sp hf-sz', Gr); if (ext) X = div('hf-sp', K); K.append(V); if (kids.length) { Q = div('hf-sp', K); if (ext) Q.style.transform = `translateZ(${c.p.th / 2}px)` } } else Gr.append(V);
@@ -125,8 +127,9 @@ export class Engine {
       this.els.set(c.id, e);
       this.style(e);
       for (const k of kids) add(k, Q || Gr!);
+      if (c.type === 'nest') for (const k of P.clips.filter(k => k.up === c && !byId(P, k.parent)).sort(ord)) add(k, V.firstElementChild as HTMLElement);
     };
-    for (const c of P.clips.filter(c => !c.parent || !byId(P, c.parent)).sort(ord)) add(c, this.root);
+    for (const c of P.clips.filter(c => !c.up && !byId(P, c.parent)).sort(ord)) add(c, this.root);
     this.arm();
     if (this.opts.rig) for (const [id, m] of oldMedia) if (this.els.get(id)?.media !== m) this.opts.rig.drop(m);
     this.render(this.t);
@@ -137,7 +140,7 @@ export class Engine {
   private arm() { this.late = this.pose ? [...this.els.values()].filter(e => usesBlur(e.c) || usesMask(e.c)) : [] }
   private finish(t: number) {
     const get = (id: string) => this.els.get(id);
-    for (const e of this.late) { if (t < e.c.start - 1e-6 || t >= e.c.start + e.c.dur || trackMeta(this.P, e.c).off) continue; if (e.mk) drawMask(e, t); if (usesBlur(e.c)) blur(this.P, get, this.d3, e, t) }
+    for (const e of this.late) { if (t < e.c.start - 1e-6 || t >= e.c.start + e.c.dur || marked(this.P, e.c, 'off')) continue; if (e.mk) drawMask(e, t); if (usesBlur(e.c)) blur(this.P, get, this.d3, e, t) }
   }
   /** valor atual de uma propriedade de um elemento */
   private val(el: Element, k: string) { return this.nodes.get(el)?.num(k) ?? (k === 'scale' || k === 'opacity' ? 1 : 0) }
@@ -147,8 +150,8 @@ export class Engine {
   /** atualiza um clipe sem reconstruir o resto (usado ao arrastar e editar) */
   touch(c: Clip) {
     const e = this.els.get(c.id);
-    const kids = this.P.clips.some(o => o.parent === c.id);
-    if (!e || e.c !== c || e.kids !== kids || (e.c.parent || null) !== (c.parent || null) || e.V.tagName === 'SPAN' !== (c.type === 'audio') || this.sig !== this.sig3(this.P)) return this.build(this.P);
+    const kids = this.src.clips.some(o => o.parent === c.id);
+    if (!e || e.c !== c || e.kids !== kids || (e.c.parent || null) !== (c.parent || null) || e.V.tagName === 'SPAN' !== (c.type === 'audio') || this.sig !== this.sig3(this.P)) return this.build(this.src);
     this.style(e); this.arm();
     this.render(this.t);
   }
@@ -156,7 +159,7 @@ export class Engine {
   private style(e: Entry) {
     const { c, V } = e, p = c.p, P = this.P, r0 = raw(c, 0);
     e.sub = new Reel(); e.pt = undefined; resetMotion(e); for (const q of [V, e.G, e.pv, e.K]) if (q) this.nodes.delete(q);
-    const tx = c.type === 'text';
+    const tx = c.type === 'text', [FW, FH] = c.fr || [P.W, P.H];
     const d3 = this.d3.has(c.id), th = e.X ? +p.th : 0, own = p.pvo !== 'comp';
     // com espessura, opacidade, filtros e sombra valem para o volume inteiro, não só para a face da frente
     const E: HTMLElement = e.X && e.pv && !e.kids ? e.pv : V, fx = usesFilter(c) && c.type !== 'null' && c.type !== 'fx';
@@ -177,6 +180,9 @@ export class Engine {
       F.style.clipPath = free ? (closed.length ? `url(#cp_${c.id})` : '') : pc;
       F.style.borderRadius = c.type === 'ellipse' ? '50%' : '';
       F.style.border = p.sw && !pc && !free ? `${p.sw}px solid ${p.stroke}` : '';
+    } else if (c.type === 'nest') { // os clipes de dentro são postos pelo build
+      let N = V.firstElementChild as HTMLElement | null; if (!N?.classList.contains('nst')) { V.innerHTML = ''; N = document.createElement('div'); N.className = 'nst'; V.append(N) }
+      N.style.cssText = `width:${p.w}px;height:${p.h}px`;
     } else if (tx) {
       const typed = c.inA.k === 'type' || c.outA.k === 'type';
       const s = fillText(P, String(p.text), this.opts.row);
@@ -241,7 +247,7 @@ export class Engine {
     const xf: any = { x: r0.x, y: r0.y, rotation: r0.rot, scale: r0.scale };
     if (d3) Object.assign(xf, { z: r0.z - th / 2, rotationX: r0.rx, rotationY: r0.ry });
     nK?.set({ '--s3': r0.scale });
-    nP?.set({ '--pp': r0.persp, '--ox': own ? r0.x : P.W / 2, '--oy': own ? r0.y : P.H / 2 });
+    nP?.set({ '--pp': r0.persp, '--ox': own ? r0.x : FW / 2, '--oy': own ? r0.y : FH / 2 });
     for (const n of S) { (n.el as HTMLElement).style.transformOrigin = '50% 50%'; n.set({ x: 0, y: 0, ...(tx ? { fontSize: r0.size } : { width: r0.w, height: r0.h }), ...vars }) }
     if (th) S.forEach((n, i) => n.set({ z: i ? -th / 2 + th * (i - 1) / L.length : th / 2 }));
     if (e.G) e.G.style.transformOrigin = '0px 0px'; TS.set(xf);
@@ -260,7 +266,7 @@ export class Engine {
       if (nP && own && (k === 'x' || k === 'y')) R.add(nP, k === 'x' ? '--ox' : '--oy', v0, v1, at, d, f);
     };
     /** trechos entre os keyframes de uma propriedade */
-    const keys = (a: any[], f: (v0: any, v1: any, d: number, ez: Ease, at: number) => void) => { for (let i = 0; i < a.length - 1; i++) { const d = a[i + 1].t - a[i].t, at = c.start + a[i].t; if (d > 0 && at >= 0) f(a[i].v, a[i + 1].v, d, EF[a[i].e || 'smooth'] || EF.linear, at) } };
+    const keys = (a: any[], f: (v0: any, v1: any, d: number, ez: Ease, at: number) => void) => { for (let i = 0; i < a.length - 1; i++) { const d = a[i + 1].t - a[i].t, at = c.start + a[i].t; if (d > 0) f(a[i].v, a[i + 1].v, d, EF[a[i].e || 'smooth'] || EF.linear, at) } };
     if (c.type === 'fx') {
       for (const k of Object.keys(SVGF)) SVGF[k].set(0).forEach(([q], i) => {
         const el = V.querySelector(`[data-f="${k}"]${q}`); if (!el) return;
@@ -272,11 +278,11 @@ export class Engine {
     const tgtOf = (q: string) => q === '--pp' ? (nP ? [nP] : []) : q === 'opacity' ? OP : FV.has(q) ? [FL] : S;
     if (pt) for (const pp of MASKK) keys(c.kf[pp] || [], (v0, v1, d, f, at) => pt.add(pp, v0, v1, at, d, f));
     for (const [pp, a] of Object.entries(c.kf)) {
-      if (!a.length || !G[pp] || (c.type === 'null' && !XF.has(pp)) || (tx && (pp === 'w' || pp === 'h')) || (!tx && pp === 'size')) continue;
+      if (!a.length || !G[pp] || (c.type === 'null' && !XF.has(pp)) || ((tx || c.type === 'nest') && (pp === 'w' || pp === 'h')) || (!tx && pp === 'size')) continue;
       const T = tgtOf(G[pp]); if (T.length) keys(a, (v0, v1, d, f, at) => XF.has(pp) ? twx(G[pp], v0, v1, d, f, at) : tw(T, G[pp], v0, v1, d, f, at));
     }
     // presets de entrada e saída
-    const W = P.W, H = P.H;
+    const W = FW, H = FH;
     for (const isIn of [true, false]) {
       const A = isIn ? c.inA : c.outA; if (A.k === 'none') continue;
       const d = Math.min(A.d, c.dur), at = isIn ? c.start : c.start + c.dur - d, r = raw(c, isIn ? 0 : c.dur);
@@ -341,9 +347,9 @@ export class Engine {
     this.finish(t);
     const host = this.opts.video; if (!host) return; const L: VItem[] = [];
     for (const e of this.els.values()) {
-      const c = e.c; if (!e.cv || !(c.type === 'video' || (e.img && isGraded(c))) || trackMeta(this.P, c).off) continue;
-      const show = t >= c.start && t < c.start + c.dur; if (!show && !(this.playing && t < c.start && t > c.start - .6)) continue; // abre o próximo clipe um pouco antes
-      const o = show ? this.world(c) : null, lt = Math.max(0, t - c.start), s = Math.abs(o?.scale || 1);
+      const c = e.c; if (!e.cv || !(c.type === 'video' || (e.img && isGraded(c))) || marked(this.P, c, 'off')) continue;
+      const [a, b] = span(c), show = t >= a && t < b; if (!show && !(this.playing && a < b && t < a && t > a - .6)) continue; // abre o próximo clipe um pouco antes
+      const o = show ? this.world(c) : null, lt = Math.max(0, Math.max(t, a) - c.start); let s = Math.abs(o?.scale || 1); for (let u = show ? c.up : undefined; u; u = u.up) s *= Math.abs(this.world(u)?.scale || 1);
       L.push({ c, cv: e.cv, media: e.media, img: c.type === 'image' ? e.img : undefined, t: (c.srcIn || 0) + lt, lt, show, w: (o?.w || c.p.w) * s, h: (o?.h || c.p.h) * s, after: () => copyGhosts(e) });
     }
     host.sync(L, this.playing);
@@ -392,20 +398,20 @@ export class Engine {
     this.playing = playing;
     for (const e of this.els.values()) {
       const m = e.media; if (!m) continue;
-      const c = e.c, on = t >= c.start && t < c.start + c.dur;
+      const c = e.c, [a, b] = span(c), on = t >= a && t < b;
       if (!on) { if (!m.paused) m.pause(); continue }
       const target = (c.srcIn || 0) + t - c.start;
-      const off = !!c.p.mute || !!trackMeta(this.P, c).mute, vol = off ? 0 : Math.max(0, volumeAt(c, t - c.start));
+      const vol = marked(this.P, c, 'mute') ? 0 : Math.max(0, gain(c, t)), off = !vol;
       if (!this.opts.rig?.sync(m, c, vol, playing)) { m.muted = off; m.volume = Math.min(1, vol) }
       if (playing) {
-        if (m.paused) { m.currentTime = target; m.play().catch(() => { }) }
+        if (m.paused) { m.currentTime = target; m.play().catch(e => { if (e.name !== 'AbortError') note(e, 'AUD-004') }) } // AbortError: pausou antes de começar
         else if (Math.abs(m.currentTime - target) > .25) m.currentTime = target;
       } else { if (!m.paused) m.pause(); if (Math.abs(m.currentTime - target) > .03) m.currentTime = target }
     }
   }
   /** clipes desenhados em canvas no tempo t (exportação) */
   canvases(t: number) {
-    return [...this.els.values()].filter(e => e.cv && (e.c.type === 'video' || isGraded(e.c)) && t >= e.c.start - 1e-6 && t < e.c.start + e.c.dur - 1e-6 && !trackMeta(this.P, e.c).off).map(e => ({ c: e.c, cv: e.cv!, img: e.c.type === 'image' ? e.img : undefined }));
+    return [...this.els.values()].filter(e => e.cv && (e.c.type === 'video' || isGraded(e.c)) && t >= span(e.c)[0] - 1e-6 && t < span(e.c)[1] - 1e-6 && !marked(this.P, e.c, 'off')).map(e => ({ c: e.c, cv: e.cv!, img: e.c.type === 'image' ? e.img : undefined }));
   }
   /** imagens que o export precisa esperar carregar */
   images() { return [...this.els.values()].flatMap(e => e.img ? [e.img] : []) }

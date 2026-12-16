@@ -1,4 +1,5 @@
 // Fontes instaladas no Mac e o seletor de fontes: busca, lista com cada nome na própria fonte e os pesos que existem.
+import { note } from '../errors';
 import { FONTS_GOOGLE, FONTQ } from '../engine/model';
 
 interface Fam { w: number[]; ital: boolean }
@@ -12,7 +13,7 @@ function weight(style: string) {
 }
 /** lê as fontes do sistema. O Chromium só libera com um clique ou pelo processo principal. */
 export async function load() {
-  const q = (window as any).queryLocalFonts; if (!q) return; let L: any[] = []; try { L = await q() } catch { return }
+  const q = (window as any).queryLocalFonts; if (!q) return; let L: any[] = []; try { L = await q() } catch (e) { note(e, 'APP-006'); return }
   system.clear();
   for (const f of L) {
     if (f.family.startsWith('.')) continue; let m = system.get(f.family); if (!m) system.set(f.family, m = { w: [], ital: false });

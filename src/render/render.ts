@@ -2,35 +2,39 @@
 import { Engine } from '../engine/engine';
 import { Painter, parseCube, Cube, isGraded, gradeAt } from '../engine/grade';
 import { bake } from '../engine/audio';
-import { normProject, Project } from '../engine/model';
+import { flat, normProject, Project } from '../engine/model';
+import { AvantikError, bridge, note, setSink } from '../errors';
 
-const api = (window as any).api;
+const api = bridge((window as any).api); setSink((e, l) => { api.log(e.toFault(), l, []) }); // os nomes do projeto o processo principal já conhece
+/** o executeJavaScript só devolve a mensagem de um erro: aqui ele volta como dado, com código */
+const safe = (f: (...a: any[]) => any) => async (...a: any[]) => { try { return await f(...a) } catch (e) { return { fault: AvantikError.from(e, 'EXP-002').toFault() } } };
 let mark: HTMLElement, eng: Engine, P: Project, painter: Painter | null = null;
 const cubes: Record<string, Cube> = {};
 const hdrCube = async (k: string) => cubes['hdr:' + k] ||= parseCube(await api.hdrLut(k));
 const raf2 = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
 
-(window as any).__init = async (json: string, row?: number, transparent?: boolean, kx = 1, ky = 1) => {
+(window as any).__init = safe(async (json: string, row?: number, transparent?: boolean, kx = 1, ky = 1) => {
   const J = JSON.parse(json), play: Record<string, string> = {};
   for (const [id, m] of Object.entries<any>(J.media || {})) if (m.path) play[id] = api.fileUrl(m.play || m.path);
-  P = normProject(J);
-  for (const c of P.clips) if (c.p.lut && P.luts[c.p.lut]) cubes[c.p.lut] ||= parseCube(await api.readText(P.luts[c.p.lut].path));
+  const src = normProject(J); P = flat(src); // o motor recebe o original: é ele quem abre os aninhados
+  for (const c of P.clips) if (c.p.lut && P.luts[c.p.lut]) cubes[c.p.lut] ||= parseCube(await api.readLUT(P.luts[c.p.lut].path));
   const root = document.getElementById('root')!;
   eng = new Engine(root, { row, canvas: true, mediaUrl: id => play[id] || P.media[id]?.url || null });
-  eng.build(P);
+  eng.build(src);
   // resolução maior ou menor que a do projeto: redesenha vetorialmente, não amplia pixels
   if (kx !== 1 || ky !== 1) { root.style.transformOrigin = '0 0'; root.style.transform = `scale(${kx},${ky})` }
   if (transparent) root.style.background = 'transparent';
   mark = document.createElement('div'); mark.style.cssText = 'position:fixed;left:0;bottom:0;width:64px;height:4px;display:flex;z-index:2147483647;background:#000'; mark.innerHTML = '<i style="flex:0 0 4px"></i>'.repeat(16); document.body.append(mark);
-  await document.fonts.ready;
-  await Promise.all([...root.querySelectorAll('img'), ...eng.images()].map(m => m.decode().catch(() => { })));
+  await document.fonts.ready; for (const f of document.fonts) if (f.status === 'error') note('font not loaded for the export', 'IMP-006');
+  const bad = new Set<string>(), nameOf = (src: string) => Object.entries(P.media).find(([id, m]) => play[id] === src || m.url === src)?.[1].name || 'image';
+  await Promise.all([...root.querySelectorAll('img'), ...eng.images()].map(m => m.decode().catch(e => { if (m.naturalWidth) return; bad.add(nameOf(m.src)); note(e, 'EXP-010') })));
   await raf2();
-  return true;
-};
+  return [...bad];
+});
 /** trata o som de um clipe e entrega ao processo principal */
-(window as any).__bake = (id: string, file: string) => bake(P.clips.find(c => c.id === id)!, (at, d) => api.pcm(file, at, d), b => api.baked(b)).then(() => true);
+(window as any).__bake = safe((id: string, file: string) => bake(P.clips.find(c => c.id === id)!, (at, d) => api.pcm(file, at, d), b => api.baked(b)).then(() => true));
 /** desenha o quadro i (tempo t): animações e vídeos lidos do arquivo original */
-(window as any).__seek = async (t: number, i: number) => {
+(window as any).__seek = safe(async (t: number, i: number) => {
   const L = eng.canvases(t), F = await Promise.all(L.map(({ c, img }) => img ? null : api.frame(c.id, i)));
   for (const h of ['hlg', 'pq']) if (F.some(f => f?.hdr === h)) await hdrCube(h);
   // daqui em diante sem esperas: animação, vídeos e marcador mudam juntos
@@ -43,10 +47,10 @@ const raf2 = () => new Promise(r => requestAnimationFrame(() => requestAnimation
     const hdr = f?.hdr || '', hdrLut = hdr ? cubes['hdr:' + hdr] : null; painter ||= new Painter();
     const d16 = () => f.data.byteOffset % 2 ? new Uint16Array(f.data.slice().buffer) : new Uint16Array(f.data.buffer, f.data.byteOffset, f.data.byteLength / 2);
     const src = img || (Y ? { yuv: Y.deep ? d16() : f.data, w: f.w, h: f.h, matrix: Y.matrix, full: Y.full } : { data: f.data.byteOffset % 2 ? new Uint16Array(f.data.slice().buffer) : new Uint16Array(f.data.buffer, f.data.byteOffset, w * h * 4), w, h });
-    const b = painter.paint(src as any, { w, h, sw: f?.w || w, sh: f?.h || h, rot: Y ? Y.rot : 0, hdr, hdrLut, grade: isGraded(c) ? gradeAt(c, t - c.start) : null, lut: cubes[c.p.lut] || null }); if (!b) throw new Error('the graphics card did not respond');
+    const b = painter.paint(src as any, { w, h, sw: f?.w || w, sh: f?.h || h, rot: Y ? Y.rot : 0, hdr, hdrLut, grade: isGraded(c) ? gradeAt(c, t - c.start) : null, lut: cubes[c.p.lut] || null }); if (!b) throw new AvantikError('APP-005', 'context lost');
     x.globalCompositeOperation = 'copy'; x.drawImage(b, 0, 0); b.close(); eng.painted(c.id);
   });
   for (let q = 0; q < 16; q++) (mark.children[q] as HTMLElement).style.background = (i % 65535 + 1) >> q & 1 ? '#fff' : '#000';
   await new Promise(r => requestAnimationFrame(r)); // a captura confere o marcador antes de aceitar o quadro
   return true;
-};
+});

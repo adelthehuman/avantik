@@ -1,15 +1,22 @@
 // Compila o app: processo principal, ponte, editor e renderizador.
 import { build } from 'esbuild';
-import { cpSync, mkdirSync } from 'node:fs';
+import { cpSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 
 mkdirSync('dist', { recursive: true });
 const common = { bundle: true, sourcemap: true, logLevel: 'warning', target: 'chrome140' };
-await Promise.all([
+const [, , , mcp] = await Promise.all([
   build({ ...common, entryPoints: ['src/main/main.ts'], outfile: 'dist/main.js', platform: 'node', format: 'cjs', external: ['electron'], target: 'node22' }),
   build({ ...common, entryPoints: ['src/main/pipe.ts'], outfile: 'dist/pipe.js', platform: 'node', format: 'cjs', target: 'node22' }),
   build({ ...common, entryPoints: ['src/main/preload.ts'], outfile: 'dist/preload.js', platform: 'node', format: 'cjs', external: ['electron'], target: 'node22' }),
+  build({ ...common, entryPoints: ['src/mcp/bridge.ts'], metafile: true, outfile: 'dist/mcp.js', platform: 'node', format: 'cjs', target: 'node22', define: { VERSION: JSON.stringify(JSON.parse(readFileSync('package.json', 'utf8')).version) } }),
   build({ ...common, entryPoints: ['src/editor/app.ts'], outfile: 'dist/editor.js', format: 'iife' }),
   build({ ...common, entryPoints: ['src/render/render.ts'], outfile: 'dist/render.js', format: 'iife' }),
 ]);
 cpSync('static', 'dist', { recursive: true });
+// licenças das bibliotecas que foram para dentro do mcp.js: têm de acompanhar o app
+const libs = [...new Set(Object.keys(mcp.metafile.inputs).map(f => /^.*node_modules\/(?:@[^/]+\/)?[^/]+/.exec(f)?.[0]).filter(Boolean))].sort();
+writeFileSync('dist/mcp-licenses.txt', libs.map(d => {
+  const p = JSON.parse(readFileSync(d + '/package.json', 'utf8')), f = readdirSync(d).find(n => /^licen[cs]e/i.test(n)); if (!f) throw new Error('sem arquivo de licença: ' + d);
+  return `${p.name} ${p.version} (${p.license})\n\n${readFileSync(`${d}/${f}`, 'utf8').trim()}\n`;
+}).join('\n' + '-'.repeat(72) + '\n\n'));
 console.log('build ok');

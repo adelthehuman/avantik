@@ -1,6 +1,7 @@
 // Cor: LUT de HDR, ajustes e LUT do usuário num único shader, o mesmo na prévia e na exportação.
 import type { Clip } from './model';
 import { kv, GRADE_DEF } from './model';
+import { AvantikError } from '../errors';
 
 export interface Cube { n: number; data: Float32Array; min: number[]; max: number[] }
 export interface Grade { exp: number; con: number; temp: number; tint: number; hi: number; sh: number; sat: number; mix: number }
@@ -18,14 +19,14 @@ export function parseCube(text: string): Cube {
     else if (p[0] === 'LUT_3D_INPUT_RANGE' || p[0] === 'LUT_1D_INPUT_RANGE') { min.fill(+p[1]); max.fill(+p[2]) }
     else if (/^[-+.\d]/.test(p[0]) && p.length >= 3) v.push(+p[0], +p[1], +p[2]);
   }
-  if (v.some(x => !isFinite(x)) || max.some((x, i) => !(x > min[i]))) throw new Error('the .cube file has invalid values');
+  if (v.some(x => !isFinite(x)) || max.some((x, i) => !(x > min[i]))) throw new AvantikError('IMP-001', 'invalid values');
   if (n1 && !n) { // curva por canal: vira um cubo
-    if (v.length !== n1 * 3) throw new Error('the .cube file is incomplete');
+    if (v.length !== n1 * 3) throw new AvantikError('IMP-001', `1D, ${v.length / 3} of ${n1} rows`);
     n = 33; const o = new Float32Array(n ** 3 * 4), c = (x: number, k: number) => { const q = x * (n1 - 1), i = Math.min(n1 - 2, Math.floor(q)); return v[i * 3 + k] + (v[i * 3 + 3 + k] - v[i * 3 + k]) * (q - i) };
     for (let i = 0; i < n ** 3; i++) o.set([c(i % n / (n - 1), 0), c(Math.floor(i / n) % n / (n - 1), 1), c(Math.floor(i / n / n) / (n - 1), 2), 1], i * 4);
     return { n, data: o, min, max };
   }
-  if (n < 2 || n > 129 || v.length !== n ** 3 * 3) throw new Error('the .cube file is incomplete or is not a 3D LUT');
+  if (n < 2 || n > 129 || v.length !== n ** 3 * 3) throw new AvantikError('IMP-001', `size ${n}, ${v.length / 3} rows`);
   const data = new Float32Array(n ** 3 * 4); for (let i = 0; i < n ** 3; i++) { data[i * 4] = v[i * 3]; data[i * 4 + 1] = v[i * 3 + 1]; data[i * 4 + 2] = v[i * 3 + 2]; data[i * 4 + 3] = 1 }
   return { n, data, min, max };
 }
@@ -82,8 +83,8 @@ export class Painter {
   private cv = new OffscreenCanvas(2, 2); private gl!: WebGL2RenderingContext; private pr: any[] = []; private tex!: WebGLTexture; private raw!: WebGLTexture; private uv!: WebGLTexture; private cubes = new Map<Cube, WebGLTexture>(); lost = false;
   constructor() { this.init(); this.cv.addEventListener('webglcontextlost', e => { e.preventDefault(); this.lost = true }); this.cv.addEventListener('webglcontextrestored', () => { this.cubes.clear(); this.init(); this.lost = false }) }
   private init() {
-    const gl = this.gl = this.cv.getContext('webgl2', { antialias: false, alpha: true, premultipliedAlpha: true }) as WebGL2RenderingContext; if (!gl) throw new Error('WebGL 2 is not available');
-    const mk = (f: string) => { const P = gl.createProgram()!; for (const [t, s] of [[gl.VERTEX_SHADER, VS], [gl.FRAGMENT_SHADER, f]] as const) { const h = gl.createShader(t)!; gl.shaderSource(h, s); gl.compileShader(h); if (!gl.getShaderParameter(h, gl.COMPILE_STATUS) && !gl.isContextLost()) throw new Error(gl.getShaderInfoLog(h) || 'shader'); gl.attachShader(P, h) } gl.bindAttribLocation(P, 0, 'p'); gl.linkProgram(P); const L: any = {}; return { P, u: (n: string) => L[n] ??= gl.getUniformLocation(P, n) } };
+    const gl = this.gl = this.cv.getContext('webgl2', { antialias: false, alpha: true, premultipliedAlpha: true }) as WebGL2RenderingContext; if (!gl) throw new AvantikError('APP-005', 'no WebGL 2 context');
+    const mk = (f: string) => { const P = gl.createProgram()!; for (const [t, s] of [[gl.VERTEX_SHADER, VS], [gl.FRAGMENT_SHADER, f]] as const) { const h = gl.createShader(t)!; gl.shaderSource(h, s); gl.compileShader(h); if (!gl.getShaderParameter(h, gl.COMPILE_STATUS) && !gl.isContextLost()) throw new AvantikError('APP-005', gl.getShaderInfoLog(h) || 'shader'); gl.attachShader(P, h) } gl.bindAttribLocation(P, 0, 'p'); gl.linkProgram(P); const L: any = {}; return { P, u: (n: string) => L[n] ??= gl.getUniformLocation(P, n) } };
     this.pr = [mk(FS(false)), mk(FS(true)), mk(FS(false, true))]; this.uv = this.mkTex(gl.TEXTURE_2D, gl.NEAREST);
     gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
