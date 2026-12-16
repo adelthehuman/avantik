@@ -203,11 +203,16 @@ export async function image(file: string): Promise<string> {
 
 /** filtro para estéreo a 48 kHz. O ffmpeg baixa 3 dB do mono; o navegador não, então o mono é copiado para os dois lados */
 export const stereo = (i: Info) => (i.ach === 1 ? 'pan=stereo|c0=c0|c1=c0,' : '') + 'aformat=sample_rates=48000:channel_layouts=stereo';
+/** filtros da velocidade, com vírgula no começo, depois de `stereo`. O atempo mantém o tom; acima de 2x ele pularia amostras, então vai em duas etapas */
+export function tempo(v: number, vari: boolean) {
+  if (v === 1) return ''; if (vari) return `,asetrate=${Math.round(48000 * v)},aresample=48000`;
+  const n = v > 2 || v < .5 ? 2 : 1; return `,atempo=${(v ** (1 / n)).toFixed(8)}`.repeat(n);
+}
 /** som decodificado (float, estéreo intercalado) para o equalizador e o compressor */
-export async function pcm(file: string, at: number, dur: number): Promise<Buffer> {
+export async function pcm(file: string, at: number, dur: number, speed = 1, vari = false): Promise<Buffer> {
   // começa meio segundo antes e corta no ponto: o primeiro instante depois de um salto sai sujo (AAC). Em MP3 o salto não é exato, então lê do começo
   const i = await probe(file), ss = i.acodec === 'mp3' ? 0 : Math.max(0, at - .5);
-  return run(FFMPEG, ['-v', 'error', ...(ss ? ['-ss', ss.toFixed(6)] : []), '-i', file, '-map', '0:a:0', '-af', `atrim=start=${(at - ss).toFixed(6)}:duration=${dur.toFixed(6)},asetpts=PTS-STARTPTS,${stereo(i)}:sample_fmts=flt`, '-f', 'f32le', '-'], { maxBuffer: 2 ** 31 - 1 });
+  return run(FFMPEG, ['-v', 'error', ...(ss ? ['-ss', ss.toFixed(6)] : []), '-i', file, '-map', '0:a:0', '-af', `atrim=start=${(at - ss).toFixed(6)}:duration=${(dur * speed).toFixed(6)},asetpts=PTS-STARTPTS,${stereo(i)}${tempo(speed, vari)}${speed === 1 ? '' : `,atrim=duration=${dur.toFixed(6)}`},aformat=sample_fmts=flt`, '-f', 'f32le', '-'], { maxBuffer: 2 ** 31 - 1 });
 }
 
 /* ---------- quadros do original, para a exportação ---------- */
@@ -234,13 +239,13 @@ app.on('will-quit', () => { for (const p of pipes) p.kill() });
 /** entrega os quadros em RGBA, em ordem, já na cadência do vídeo exportado */
 export class Frames {
   w: number; h: number; /** os quadros saem como o decodificador entrega (NV12 ou P010, sem girar); a cor fica com a placa de vídeo */ yuv: boolean; private ff: Pipe; private q: Uint8Array[] = []; private n = -1; private cur: Uint8Array | null = null; private end = false; private told = false; private wake: (() => void) | null = null;
-  constructor(private file: string, i: Info, o: { at: number; dur: number; fps: number; scale: number; raw?: boolean }) {
+  constructor(private file: string, i: Info, o: { at: number; /** em segundos da timeline */ dur: number; fps: number; scale: number; raw?: boolean; speed?: number }) {
     const k = Math.min(1, o.scale), yuv = this.yuv = /^(yuvj?420p|yuv420p10le)$/.test(i.pix) && i.sw === (i.rot % 2 ? i.h : i.w) && i.sh === (i.rot % 2 ? i.w : i.h) && i.sw % 2 === 0 && i.sh % 2 === 0, deep = i.pix.includes('10'); this.w = Math.max(2, Math.round(i.w * k)); this.h = Math.max(2, Math.round(i.h * k));
     // começa um pouco antes e desconta, para o quadro que já estava na tela no ponto de corte aparecer
     const ss = Math.max(0, o.at - .25), d = o.at - ss + .001;
     const ev = (v: number) => Math.max(2, Math.round(v / 2) * 2); if (yuv) { this.w = k < 1 ? ev(i.sw * k) : i.sw; this.h = k < 1 ? ev(i.sh * k) : i.sh }
     const col = yuv ? `${this.w === i.sw && this.h === i.sh ? '' : `scale=${this.w}:${this.h}:flags=lanczos+accurate_rnd,`}format=${deep ? 'p010le' : 'nv12'}` : `${toRGB(i, this.w, this.h, 'lanczos', o.raw)},format=${o.raw ? 'rgba64le' : 'rgba'}`;
-    this.ff = new Pipe(['-v', 'error', ...(yuv ? ['-noautorotate', ...(['hevc', 'h264'].includes(i.codec) && i.sw * i.sh > 9e5 ? ['-hwaccel', 'videotoolbox'] : [])] : decIn(i)), '-ss', ss.toFixed(6), '-i', file, '-map', '0:V:0', '-an', '-vf', `setpts=PTS-${d.toFixed(6)}/TB,fps=${o.fps}:round=up:start_time=0,${col}`, '-t', (o.dur + 1 / o.fps).toFixed(6), '-f', 'rawvideo', '-'],
+    this.ff = new Pipe(['-v', 'error', ...(yuv ? ['-noautorotate', ...(['hevc', 'h264'].includes(i.codec) && i.sw * i.sh > 9e5 ? ['-hwaccel', 'videotoolbox'] : [])] : decIn(i)), '-ss', ss.toFixed(6), '-i', file, '-map', '0:V:0', '-an', '-vf', `setpts=${o.speed && o.speed !== 1 ? `(PTS-${d.toFixed(6)}/TB)/${o.speed}` : `PTS-${d.toFixed(6)}/TB`},fps=${o.fps}:round=up:start_time=0,${col}`, '-t', (o.dur + 1 / o.fps).toFixed(6), '-f', 'rawvideo', '-'],
       { size: yuv ? this.w * this.h * 3 / 2 * (deep ? 2 : 1) : this.w * this.h * (o.raw ? 8 : 4), ahead: 4, cwd: cache() });
     this.ff.onframe = b => { this.q.push(b); this.wake?.() };
     this.ff.closed.then(() => { this.end = true; this.wake?.() });

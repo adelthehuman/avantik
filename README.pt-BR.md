@@ -17,6 +17,7 @@ Não gosta de IA? Sem problema. A conexão fica desligada até você ligar, e o 
 ## O que ele já faz
 
 - Timeline com várias pistas, cortes que fecham o espaço, divisão, ímã e 200 passos de desfazer
+- Velocidade do clipe de 0,25x a 4x, que mantém o tom da voz e leva junto legendas e artes
 - Keyframes, animações prontas, vínculos, nulos e 3D com câmera
 - Timelines aninhadas, com até 3 níveis
 - Formas, caneta, importação de SVG e qualquer fonte instalada no Mac

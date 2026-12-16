@@ -17,6 +17,7 @@ Don't like AI? Cool. The connection is off until you turn it on, and Avantik is 
 ## What it does today
 
 - Multi-track timeline with ripple trims, split, snapping and 200-step undo
+- Clip speed from 0.25x to 4x that keeps the voice's pitch and moves captions and graphics along
 - Keyframes, animation presets, parenting, nulls and 3D with camera
 - Nested timelines, up to 3 levels deep
 - Shapes, a pen tool, SVG import and any font installed on your Mac

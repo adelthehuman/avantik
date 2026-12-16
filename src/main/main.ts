@@ -8,9 +8,9 @@ import { crc32 } from 'node:zlib';
 import { AvantikError, note, open as unwrap, privateWords } from '../errors';
 import { handle, hide, report, showLogs, startLog } from './log';
 import { initMcp } from './mcp';
-import { FFMPEG, ffError, softFFmpeg, probe, playable, poster, thumbs, image, cleanCache, Frames, Pipe, pcm, stereo, track, sound, readAt, hdrLut } from './media';
+import { FFMPEG, ffError, softFFmpeg, probe, playable, poster, thumbs, image, cleanCache, Frames, Pipe, pcm, stereo, tempo, track, sound, readAt, hdrLut } from './media';
 import { needsFx, upGain } from '../engine/audio';
-import { flat, marked, span } from '../engine/model';
+import { flat, marked, rate, span, srcAt } from '../engine/model';
 import { isGraded } from '../engine/grade';
 
 // O decodificador do macOS clareia os meios-tons dos vídeos (gama 1.96 da Apple) e o arquivo exportado
@@ -72,6 +72,8 @@ function buildMenu() {
       { label: 'Redo', accelerator: 'CmdOrCtrl+Shift+Z', click: () => send('redo') },
       { type: 'separator' }, { role: 'cut', label: 'Cut' }, { role: 'copy', label: 'Copy' }, { role: 'paste', label: 'Paste' }, { label: 'Select All', accelerator: 'CmdOrCtrl+A', click: () => send('selectAll') },
       { type: 'separator' },
+      { label: 'Copy Attributes', accelerator: 'CmdOrCtrl+Shift+C', click: () => send('copyAttrs') },
+      { label: 'Paste Attributes', accelerator: 'CmdOrCtrl+Shift+V', click: () => send('pasteAttrs') },
       { label: 'Duplicate Clip', accelerator: 'CmdOrCtrl+D', click: () => send('dup') },
       { label: 'Nest Clips', accelerator: 'Alt+G', click: () => send('nest') },
       { label: 'Unnest', accelerator: 'Alt+Shift+G', click: () => send('unnest') },
@@ -257,7 +259,7 @@ const CRF: Record<string, Record<string, number>> = { h264: { baixa: 28, media: 
 const VTQ: Record<string, number> = { baixa: 40, media: 55, alta: 68, maxima: 82 };
 const ABR: Record<string, string> = { baixa: '128k', media: '192k', alta: '256k', maxima: '320k' };
 
-handle('pcm', 'AUD-005', (_e, file: string, at: number, dur: number) => pcm(file, at, dur), true);
+handle('pcm', 'AUD-005', (_e, file: string, at: number, dur: number, speed: number, vari: boolean) => pcm(file, at, dur, speed, vari), true);
 const sinks = new Map<number, (b: Uint8Array) => void>();
 handle('baked', 'AUD-005', (e, b: Uint8Array) => sinks.get(e.sender.id)?.(b), true);
 /** quanto o clipe chega a crescer na tela, contando os pais (para ler o vídeo no tamanho certo) */
@@ -348,7 +350,7 @@ export async function renderVideo(json: string, out: string, opts: ExportOpts, p
       let R = readers.get(c.id); if (R) return R;
       R = (async () => {
         const file = P.media[c.media].path, info = await probe(file), mx = (p: string) => Math.max(c.p[p], ...(c.kf?.[p] || []).map((k: any) => k.v)), left = Math.min(span(c)[1], b / fps) - c.start - Math.max(0, firstOf(c) / fps - c.start);
-        return new Frames(file, info, { raw: isGraded(c), at: (c.srcIn || 0) + Math.max(0, firstOf(c) / fps - c.start), dur: Math.max(1 / fps, left), fps, scale: Math.max(mx('w') / info.w, mx('h') / info.h) * maxScale(P, c) * k });
+        return new Frames(file, info, { raw: isGraded(c), speed: rate(c), at: srcAt(c, Math.max(0, firstOf(c) / fps - c.start)), dur: Math.max(1 / fps, left), fps, scale: Math.max(mx('w') / info.w, mx('h') / info.h) * maxScale(P, c) * k });
       })(); R.catch(() => { }) /* aberto antes da hora: quem pede o quadro recebe o erro */; readers.set(c.id, R); return R;
     };
     sessions.set(wcId, async (id, i) => { const c = byId.get(id), R = await open(c), I = await probe(P.media[c.media].path); return { w: R.w, h: R.h, yuv: R.yuv && { matrix: I.matrix, full: I.full, rot: I.rot, deep: I.pix.includes('10') }, hdr: I.hdr, data: await R.get(i - firstOf(c)) } });
@@ -402,9 +404,9 @@ export async function renderVideo(json: string, out: string, opts: ExportOpts, p
         args.push('-f', 'f32le', '-ar', '48000', '-ac', '2', '-i', f); fil.push(`[${i}:a:0]${cut}adelay=${ms}|${ms}[a${i}]`); continue;
       }
       // vai direto ao ponto do corte, com meio segundo de folga; em MP3 o salto não é exato, então lê do começo
-      const info = await probe(file), at = c.srcIn || 0, ss = info.acodec === 'mp3' ? 0 : Math.max(0, at - .5), v = c.p.vol ?? 1, fi = c.p.fi || 0, fo = c.p.fo || 0;
-      if (ss) args.push('-ss', ss.toFixed(6)); args.push('-t', (at - ss + c.dur + .5).toFixed(6), '-vn', '-i', file);
-      fil.push(`[${i}:a:0]atrim=start=${(at - ss).toFixed(6)}:duration=${c.dur},asetpts=PTS-STARTPTS,${stereo(info)},volume=${v}${fi ? `,afade=t=in:st=0:d=${fi}` : ''}${fo ? `,afade=t=out:st=${Math.max(0, c.dur - fo)}:d=${fo}` : ''},${cut}adelay=${ms}|${ms}[a${i}]`);
+      const info = await probe(file), at = c.srcIn || 0, ss = info.acodec === 'mp3' ? 0 : Math.max(0, at - .5), v = c.p.vol ?? 1, fi = c.p.fi || 0, fo = c.p.fo || 0, sp = rate(c), src = c.dur * sp;
+      if (ss) args.push('-ss', ss.toFixed(6)); args.push('-t', (at - ss + src + .5).toFixed(6), '-vn', '-i', file);
+      fil.push(`[${i}:a:0]atrim=start=${(at - ss).toFixed(6)}:duration=${src.toFixed(6)},asetpts=PTS-STARTPTS,${stereo(info)}${tempo(sp, !!c.p.vari)}${sp === 1 ? '' : `,atrim=duration=${c.dur}`},volume=${v}${fi ? `,afade=t=in:st=0:d=${fi}` : ''}${fo ? `,afade=t=out:st=${Math.max(0, c.dur - fo)}:d=${fo}` : ''},${cut}adelay=${ms}|${ms}[a${i}]`);
     }
     fil.push(`${aud.map((_, i) => `[a${i}]`).join('')}amix=inputs=${aud.length}:normalize=0:duration=longest${n0 ? `,atrim=start=${n0 / fps},asetpts=PTS-STARTPTS` : ''}[aout]`);
     const f = path.join(dir, 'som.wav'); await ffmpeg([...args, '-filter_complex', fil.join(';'), '-map', '[aout]', '-c:a', 'pcm_f32le', '-t', String(total / fps), f], 'AUD-005').closed; return f;

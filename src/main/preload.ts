@@ -38,7 +38,7 @@ const api = {
   exportVideo: (json: string, out: string, opts: any) => ipcRenderer.invoke('exportVideo', json, out, opts),
   cancelExport: () => ipcRenderer.invoke('cancelExport'),
   onProgress: (cb: (f: number, n: number) => void) => { ipcRenderer.removeAllListeners('exportProgress'); ipcRenderer.on('exportProgress', (_e, f, n) => cb(f, n)) },
-  pcm: async (p: string, at: number, dur: number) => { const b = await ipcRenderer.invoke('pcm', p, at, dur); if (b.fault) return b; return new Float32Array(b.buffer.slice(b.byteOffset, b.byteOffset + (b.byteLength & ~7))) },
+  pcm: async (p: string, at: number, dur: number, speed: number, vari: boolean) => { const b = await ipcRenderer.invoke('pcm', p, at, dur, speed, vari); if (b.fault) return b; return new Float32Array(b.buffer.slice(b.byteOffset, b.byteOffset + (b.byteLength & ~7))) },
   baked: (f: Float32Array) => ipcRenderer.invoke('baked', new Uint8Array(f.buffer, f.byteOffset, f.byteLength)),
   pending: () => ipcRenderer.invoke('pending'),
   crashed: () => ipcRenderer.invoke('crashed') as Promise<{ file: string | null } | null>,
