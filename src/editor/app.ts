@@ -2,7 +2,7 @@
 import { Engine } from '../engine/engine';
 import {
   Clip, Project, Key, ANIM, BASE, FX_DEF, GRADE_DEF, LAYER_DEF, TYPES, PRESETS, EASES, SHAPES,
-  isA, trackMeta, TrackMeta, mk, normProject, kv, raw, total, byId, isDesc, isMedia, isVisual, topOf, flat, span, NEST_MAX, homAp, homInv, homMul, compose, inv, clamp, f3, r2, uid, parseCSV, rate, SPEED, srcAt,
+  isA, trackMeta, TrackMeta, mk, normProject, kv, raw, total, byId, isDesc, isMedia, isVisual, topOf, flat, span, NEST_MAX, homAp, homInv, homMul, compose, inv, clamp, f3, r2, uid, parseCSV, align, onFrame, rate, SPEED, srcAt,
 } from '../engine/model';
 import { Rig, FX_PRESETS } from '../engine/audio';
 import { makeSound, eqHTML, compHTML } from './sound';
@@ -67,7 +67,9 @@ const vis = (T: number) => P.clips.filter(c => T >= c.start && T < c.start + c.d
 
 /* ---------- histórico ---------- */
 const snap = () => nst.snap();
-function commit() { nst.prune(); const s = snap(); if (s === last) return; hist.push(last); if (hist.length > 200) hist.shift(); fut = []; last = s; dirty = true; autosave(); updBtns(); updMB(); renderPool() }
+/** tempo no quadro, sem o arredondamento de f3: ele abriria um quadro preto entre dois clipes */
+const ft = (v: number) => onFrame(v, P.fps);
+function commit() { nst.prune(); if (nst.seqs().map(q => align(q.clips, P.fps)).includes(true)) eng.build(P); const s = snap(); if (s === last) return; hist.push(last); if (hist.length > 200) hist.shift(); fut = []; last = s; dirty = true; autosave(); updBtns(); updMB(); renderPool() }
 function restore(s: string) { nst.load(normProject(JSON.parse(s))); if (sel && !cur()) sel = null; t = Math.min(t, total(P)); eng.build(P); fit(); renderAll(); autosave(); updBtns() }
 function undo() { if (!hist.length) return; fut.push(last); last = hist.pop()!; restore(last) }
 function redo() { if (!fut.length) return; hist.push(last); last = fut.pop()!; restore(last) }
@@ -316,7 +318,7 @@ function moveTrack(au: boolean, from: number, gap: number) {
 function placeVideo(c: Clip) {
   if (P.vt[0]?.lock || P.clips.some(o => !isA(o) && o.track === 0 && !isMedia(o))) insertTrack(0);
   c.track = 0;
-  if (overlap(0, c.start, c.dur, c.id)) c.start = f3(Math.max(...P.clips.filter(o => !isA(o) && o.track === 0).map(o => o.start + o.dur)));
+  if (overlap(0, c.start, c.dur, c.id)) c.start = ft(Math.max(...P.clips.filter(o => !isA(o) && o.track === 0).map(o => o.start + o.dur)));
 }
 /** lugar na timeline: numa pista ou, com track nulo, numa pista nova no vão `gap` */
 interface At { au: boolean; start: number; track: number | null; gap: number }
@@ -404,7 +406,7 @@ $('#crumbs').onclick = e => { const b = (e.target as HTMLElement).closest('[data
 function dup() {
   const L = picks(); if (!L.length) return; const main = L.findIndex(c => c.id === sel);
   const len = Math.max(...L.map(c => c.start + c.dur)) - Math.min(...L.map(c => c.start)), ids: Record<string, string> = {};
-  const N = L.map(c => { const b: Clip = clone(c); b.id = ids[c.id] = uid(); b.start = f3(c.start + len); return b });
+  const N = L.map(c => { const b: Clip = clone(c); b.id = ids[c.id] = uid(); b.start = ft(c.start + len); return b });
   for (const b of N) {
     if (b.parent && ids[b.parent]) b.parent = ids[b.parent];
     if (locked(b) || overlap(b.track, b.start, b.dur, b.id, isA(b))) b.track = freeTrack(b.start, b.dur, b.id, isA(b), isA(b) ? 0 : b.track);
@@ -416,7 +418,7 @@ function del(ripple: boolean) {
   const all = picks(), L = all.filter(c => !locked(c)), gone = new Set(L.map(c => c.id)); if (!L.length) { if (all.length) toast('That track is locked'); return }
   for (const ch of P.clips.filter(o => o.parent && gone.has(o.parent) && !gone.has(o.id))) reparent(ch, null);
   P.clips = P.clips.filter(o => !gone.has(o.id));
-  if (ripple) for (const c of L.sort((a, b) => b.start - a.start)) for (const o of P.clips) if (isA(o) === isA(c) && o.track === c.track && o.start >= c.start + c.dur - 1e-6) o.start = f3(o.start - c.dur);
+  if (ripple) for (const c of L.sort((a, b) => b.start - a.start)) for (const o of P.clips) if (isA(o) === isA(c) && o.track === c.track && o.start >= c.start + c.dur - 1e-6) o.start = ft(o.start - c.dur);
   sel = null; eng.build(P); commit(); renderAll();
 }
 function select(id: string | null) { selectMany(id ? [id] : []) }
@@ -602,7 +604,7 @@ function dragClip(e: PointerEvent, c: Clip, mode: string) {
     moved = true; const dx = (cx(ev) - x0) / pps; let y: number | null = null;
     if (mode === 'move') {
       const ns = rf(Math.max(0, s0 + dx)), a = sn(ns), b = sn(ns + d0) - d0, dt = Math.max(-sMin, (a !== ns ? a : b !== ns ? b : ns) - s0);
-      for (const g of G) { g.o.start = f3(g.s + dt); g.o.track = g.tr }
+      for (const g of G) { g.o.start = ft(g.s + dt); g.o.track = g.tr }
       const s = Math.abs(ev.clientY - e.clientY) < 6 ? null : spotAt(ev.clientY, au); gap = null;
       if (s) {
         const d = s.track === null ? 0 : clamp(s.track - tr0, -tMin, nTracks(au) - 1 - tMax); for (const g of mine) g.o.track = g.tr + d;
@@ -612,8 +614,8 @@ function dragClip(e: PointerEvent, c: Clip, mode: string) {
     } else if (mode === 'l') {
       const min = Math.max(lo, c.type === 'video' || c.type === 'audio' || c.type === 'nest' ? s0 - src0 / sp : 0);
       const ns = clamp(sn(rf(s0 + dx)), min, s0 + d0 - F), d = ns - s0;
-      c.start = f3(ns); c.dur = f3(d0 - d); c.srcIn = f3(src0 + d * sp); c.kf = shiftKf(JSON.parse(kf0), -d);
-    } else { const ne = clamp(sn(rf(s0 + d0 + dx)), s0 + F, Math.min(hi, s0 + (md - src0) / sp)); c.dur = f3(ne - s0) }
+      c.start = ft(ns); c.dur = +(ft(s0 + d0) - c.start).toFixed(6); c.srcIn = +(src0 + d * sp).toFixed(6); c.kf = shiftKf(JSON.parse(kf0), -d);
+    } else { const ne = clamp(sn(rf(s0 + d0 + dx)), s0 + F, Math.min(hi, s0 + (md - src0) / sp)); c.dur = +(ft(ne) - s0).toFixed(6) }
     renderTL(); mark(y); if (gap === null && clash()) for (const { o } of G) $(`.tc[data-id="${o.id}"]`)?.classList.add('bad');
     if (G.length <= 8) for (const { o } of G) eng.touch(o); updOverlay(); syncInsp();
   };
@@ -636,7 +638,7 @@ function aim(x: number, y: number, au: boolean, dur: number): At {
   const T = $('#ticks').getBoundingClientRect(), th = 8 / pps; let s = Math.max(0, Math.round((x - T.left) / pps * P.fps) / P.fps);
   for (const q of [0, t, ...P.clips.flatMap(o => [o.start, o.start + o.dur])]) if (Math.abs(q - s) < th) { s = q; break }
   const p = spotAt(y, au, true)!, ok = p.track !== null && !metas(au)[p.track]?.lock && !overlap(p.track, s, dur, '', au);
-  mark(ok ? null : p.y, ok ? { row: p.row!, start: s, dur } : null); return { au, start: f3(s), track: ok ? p.track : null, gap: p.gap };
+  mark(ok ? null : p.y, ok ? { row: p.row!, start: s, dur } : null); return { au, start: ft(s), track: ok ? p.track : null, gap: p.gap };
 }
 const overTL = (e: { clientX: number; clientY: number }) => { const r = $('#tl').getBoundingClientRect(); return e.clientX > r.left && e.clientX < r.right && e.clientY > r.top && e.clientY < r.bottom };
 /** arrastar um item da barra lateral: solta na timeline (pista ou vão) ou no palco (posição) */
@@ -900,7 +902,7 @@ $('#insp').addEventListener('change', e => {
   if (el.hasAttribute('data-par')) { if (reparent(c, el.value)) { eng.build(P); commit(); renderAll() } else renderInsp(); return }
   if (el.dataset.c === 'start' || el.dataset.c === 'dur') {
     const v = parseFloat(el.value); if (!isFinite(v)) { syncInsp(); return }
-    if (el.dataset.c === 'start') c.start = f3(Math.max(0, v)); else c.dur = f3(clamp(v, fr(), c.type === 'nest' ? Math.max(fr(), nst.length(c) - (c.srcIn || 0)) : 1e9));
+    if (el.dataset.c === 'start') c.start = ft(Math.max(0, v)); else c.dur = +clamp(v, fr(), c.type === 'nest' ? Math.max(fr(), nst.length(c) - (c.srcIn || 0)) : 1e9).toFixed(6);
     if (overlap(c.track, c.start, c.dur, c.id, isA(c))) c.track = freeTrack(c.start, c.dur, c.id, isA(c));
   }
   if (el.dataset.a) { (c as any)[el.dataset.a].k = el.value; if (el.value === 'type' || el.value === 'blurIn') eng.build(P) }
@@ -1057,7 +1059,7 @@ async function addMediaFiles(list: { path: string; name: string; kind: string }[
     if (f.kind === 'lut') { await addLUTs([f.path]); continue }
     if (!f.kind) { showError('not a known media file', 'MED-002', f.name); continue }
     const id = await register(f); if (!id) continue; const c = await clipOf(id); // register já leu o tamanho e a duração
-    const here = to && to.au === isA(c) ? to : null; addClip(c, here); if (here) { here.start = f3(c.start + c.dur); here.track = c.track } // os próximos entram em seguida
+    const here = to && to.au === isA(c) ? to : null; addClip(c, here); if (here) { here.start = ft(c.start + c.dur); here.track = c.track } // os próximos entram em seguida
   }
 }
 async function importCSV() { const r = await api.openCSV(); if (r) setCSV(r.text, r.name) }

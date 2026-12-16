@@ -1,5 +1,5 @@
 // Corte de um trecho em todas as pistas, com o espaço fechado. Usado por Q e W (app.ts) e pela conexão com o Claude (mcp.ts).
-import { Clip, isA, Key, Project, rate, uid } from '../engine/model';
+import { Clip, isA, Key, onFrame, Project, rate, uid } from '../engine/model';
 
 const E = 1e-4, r6 = (v: number) => +v.toFixed(6), clone = <T,>(o: T): T => JSON.parse(JSON.stringify(o));
 /** texto ou imagem de capa: até 0,2 s, no primeiro instante do vídeo */
@@ -7,8 +7,6 @@ export const isCover = (c: Clip) => !c.up && c.start < 1e-6 && c.dur <= .2 + 1e-
 /** de onde vem o conteúdo: o arquivo ou o aninhado */
 export const source = (c: Clip) => c.media || c.nest || '';
 export const hasSource = (c: Clip) => c.type === 'video' || c.type === 'audio' || c.type === 'nest';
-/** tempo que já está num quadro inteiro: arredonda para baixo, para o fim de um clipe e o começo do seguinte darem o mesmo número e nenhum quadro ficar vazio */
-export const onFrame = (v: number, fps: number) => { const k = Math.round(v * fps) / fps; return Math.abs(v - k) < 1e-3 ? Math.floor(k * 1e6 + 1e-3) / 1e6 : r6(v) };
 
 interface Opts {
   /** o clipe que manda no corte: nunca conta como capa */ main?: Clip | null;
