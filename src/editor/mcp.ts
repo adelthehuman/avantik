@@ -1,11 +1,13 @@
 // Conexão com o Claude, do lado do editor: executa as ferramentas no projeto aberto e mostra o estado na barra de cima.
 // Cada pedido de mudança é tudo ou nada e vira um passo só do desfazer. Passa pelas mesmas funções que a pessoa usa.
-import { ANIM, BASE, byId, Clip, EASES, f3, isA, isDesc, isVisual, Key, kv, mk, parseCSV, PRESETS, Project, SHAPES, total, TrackMeta, TYPES, uid } from '../engine/model';
+import { ANIM, BASE, byId, Clip, EASES, f3, isA, isDesc, isVisual, Key, kv, mk, parseCSV, PRESETS, Project, rate, SPEED, srcAt, SHAPES, total, TrackMeta, TYPES, uid } from '../engine/model';
 import { ALIAS, checkProp, GROUPS, QUALITY, Refuse, rulesFor } from '../mcp/spec';
 import { AvantikError, note } from '../errors';
 import type { McpState } from '../main/mcp';
 import type { ExpOpts, Job } from './app';
 import { bare } from './nest';
+import { cutRange, hasSource, source } from './cut';
+import { canSpeed, setSpeed, speedPlan } from './speed';
 import { api, showError } from './faults';
 
 interface Ctx {
@@ -14,9 +16,10 @@ interface Ctx {
   overlap(track: number, s: number, d: number, ex: string, au: boolean): boolean; free(c: Clip): number; reparent(c: Clip, pid: string | null): boolean; clipOf(id: string): Promise<Clip>;
   split(ids: string[], at: number): string[]; del(ids: string[], ripple: boolean): void; undo(): void; toast(s: string): void; dialog(title: string, body: (Node | string)[], btns: [string, () => void, boolean?][]): void; closeDlg(): void;
   /** aninhados: o projeto inteiro, os clipes abertos (de fora para dentro), a duração do conteúdo e quantos clipes dividem o mesmo */ whole(): Project; trail(): Clip[]; span(c: Clip): number; shared(c: Clip): number; nest(L: Clip[], name?: string): Clip | string; unnest(c: Clip): { ids: string[]; lost: string }; detach(c: Clip): void; openNest(c: Clip): void; closeNest(n?: number): void;
-  measure(f: { path: string; name: string; kind: string }): Promise<any>; lut(path: string): Promise<void>; loadMedia(id: string): void; saveTo(path: string): Promise<boolean>; captions(): { name: string; n: number; txt: string; srt: string }[]; job(): Job | null; startExport(o: Partial<ExpOpts>, out: string): Promise<Job>;
+  speedOpts: Parameters<typeof setSpeed>[3]; measure(f: { path: string; name: string; kind: string }): Promise<any>; lut(path: string): Promise<void>; loadMedia(id: string): void; saveTo(path: string): Promise<boolean>; captions(): { name: string; n: number; txt: string; srt: string }[]; job(): Job | null; startExport(o: Partial<ExpOpts>, out: string): Promise<Job>;
 }
 const r6 = (v: number) => +v.toFixed(6), clone = <T,>(o: T): T => JSON.parse(JSON.stringify(o)), E = 1e-4;
+const brief = (c: Clip) => short(c.type === 'text' ? c.p.text : c.name);
 const short = (s: string, n = 60) => { const o = s.replace(/\s+/g, ' ').trim(); return o.length > n ? o.slice(0, n - 1) + '…' : o };
 
 export function makeMcp(X: Ctx) {
@@ -44,7 +47,7 @@ export function makeMcp(X: Ctx) {
       const hit = P().clips.find(o => o !== c && isA(o) === isA(c) && o.track === c.track && c.start < o.start + o.dur - E && c.start + c.dur > o.start + E);
       if (hit) no(`"${short(c.name)}" (${f3(c.start)}-${f3(c.start + c.dur)} s) would overlap "${short(hit.name)}" (${hit.id}, ${f3(hit.start)}-${f3(hit.start + hit.dur)} s) on ${tname(c)}. Use another track or time.`);
       const m = c.media ? P().media[c.media] : null; if (c.srcIn < -E) no(`"${short(c.name)}" would start before the beginning of its media.`);
-      if (m?.dur && m.kind !== 'image' && c.srcIn + c.dur > m.dur + 1 / P().fps + E) no(`"${short(c.name)}" needs ${f3(c.srcIn + c.dur)} s of media, but the file has ${f3(m.dur)} s.`);
+      if (m?.dur && m.kind !== 'image' && srcAt(c, c.dur) > m.dur + rate(c) / P().fps + E) no(`"${short(c.name)}" needs ${f3(srcAt(c, c.dur))} s of media, but the file has ${f3(m.dur)} s.`);
       if (c.nest && c.srcIn + c.dur > X.span(c) + 1 / P().fps + E) no(`"${short(c.name)}" needs ${f3(c.srcIn + c.dur)} s, but the content of the nest has ${f3(X.span(c))} s.`);
     }
   }
@@ -64,7 +67,7 @@ export function makeMcp(X: Ctx) {
   const many = (n: number, w = 'clip') => `${n} ${w}${n === 1 ? '' : 's'}`;
 
   // ---------- leitura ----------
-  const extras = (c: Clip) => [c.type !== 'text' && SHAPES.has(c.type) ? c.p.fill : '', c.media ? `media ${c.media}${c.srcIn ? ` from ${f3(c.srcIn)}s` : ''}` : '', Object.keys(c.kf).filter(k => c.kf[k]?.length).length ? 'keyframes: ' + Object.keys(c.kf).filter(k => c.kf[k]?.length).join(',') : '', c.inA.k !== 'none' ? 'in: ' + c.inA.k : '', c.outA.k !== 'none' ? 'out: ' + c.outA.k : '', c.parent ? 'parent ' + c.parent : '', c.p.mute ? 'muted' : '', c.nest ? `nest of ${many(P().nests[c.nest]?.clips.length || 0)}, ${f3(X.span(c))} s${c.srcIn ? `, from ${f3(c.srcIn)}s` : ''}${X.shared(c) > 1 ? `, shared by ${X.shared(c)} clips` : ''}` : ''].filter(Boolean).join('; ');
+  const extras = (c: Clip) => [c.type !== 'text' && SHAPES.has(c.type) ? c.p.fill : '', c.media ? `media ${c.media}${c.srcIn ? ` from ${f3(c.srcIn)}s` : ''}${rate(c) !== 1 ? ` at ${f3(rate(c))}x` : ''}` : '', Object.keys(c.kf).filter(k => c.kf[k]?.length).length ? 'keyframes: ' + Object.keys(c.kf).filter(k => c.kf[k]?.length).join(',') : '', c.inA.k !== 'none' ? 'in: ' + c.inA.k : '', c.outA.k !== 'none' ? 'out: ' + c.outA.k : '', c.parent ? 'parent ' + c.parent : '', c.p.mute ? 'muted' : '', c.nest ? `nest of ${many(P().nests[c.nest]?.clips.length || 0)}, ${f3(X.span(c))} s${c.srcIn ? `, from ${f3(c.srcIn)}s` : ''}${X.shared(c) > 1 ? `, shared by ${X.shared(c)} clips` : ''}` : ''].filter(Boolean).join('; ');
   const line = (c: Clip) => [c.id, tname(c), `${f3(c.start)}-${f3(c.start + c.dur)}`, c.type, JSON.stringify(short(c.type === 'text' ? c.p.text : c.name)), extras(c)].filter(Boolean).join(' | ');
   const READ: Record<string, (a: any) => string> = {
     get_project() {
@@ -84,7 +87,7 @@ export function makeMcp(X: Ctx) {
       return JSON.stringify(a.ids.map((id: string) => {
         const c = clip(id), D = mk(c.type, {}, P().W, P().H).p, p: any = {}; for (const k in rulesFor(c.type)) if (['x', 'y', 'w', 'h', 'fill', 'text', 'font', 'size'].includes(k) ? !(c.type === 'text' && (k === 'w' || k === 'h')) : JSON.stringify(c.p[k]) !== JSON.stringify(D[k])) p[k] = c.p[k];
         const kf: any = {}; for (const k in c.kf) if (c.kf[k]?.length) kf[k] = c.kf[k].map(q => ({ t: f3(q.t), v: q.v, ease: q.e || 'smooth' }));
-        return { id, type: c.type, name: c.name, track: tname(c), start: f3(c.start), dur: f3(c.dur), ...(c.media ? { media: c.media, src_in: f3(c.srcIn) } : {}), ...(c.nest ? { nest_seconds: f3(X.span(c)), src_in: f3(c.srcIn), shared_by: X.shared(c) } : {}), ...(c.parent ? { parent: c.parent } : {}), props: p, ...(Object.keys(kf).length ? { keyframes: kf } : {}), ...(c.inA.k !== 'none' ? { anim_in: { preset: c.inA.k, dur: c.inA.d } } : {}), ...(c.outA.k !== 'none' ? { anim_out: { preset: c.outA.k, dur: c.outA.d } } : {}) };
+        return { id, type: c.type, name: c.name, track: tname(c), start: f3(c.start), dur: f3(c.dur), ...(c.media ? { media: c.media, src_in: f3(c.srcIn), ...(rate(c) !== 1 ? { speed: f3(rate(c)) } : {}) } : {}), ...(c.nest ? { nest_seconds: f3(X.span(c)), src_in: f3(c.srcIn), shared_by: X.shared(c) } : {}), ...(c.parent ? { parent: c.parent } : {}), props: p, ...(Object.keys(kf).length ? { keyframes: kf } : {}), ...(c.inA.k !== 'none' ? { anim_in: { preset: c.inA.k, dur: c.inA.d } } : {}), ...(c.outA.k !== 'none' ? { anim_out: { preset: c.outA.k, dur: c.outA.d } } : {}) };
       }));
     },
     describe_properties(a) {
@@ -127,7 +130,7 @@ export function makeMcp(X: Ctx) {
     async trim_clips(a) {
       return edit(() => a.trims.map((u: any) => {
         const c = open(clip(u.id)), s = u.start === undefined ? c.start : time(u.start), e = u.end === undefined ? r6(c.start + c.dur) : time(u.end, 'end'), d = r6(s - c.start); if (e - s < 1 / P().fps - E) no(`Clip ${c.id} would have no length left.`);
-        c.start = s; c.dur = r6(e - s); if (c.media || c.nest) c.srcIn = r6((c.srcIn || 0) + (c.type === 'image' ? 0 : d)); for (const K of Object.values(c.kf)) for (const q of K) q.t = r6(q.t - d); check([c]); return c.id;
+        c.start = s; c.dur = r6(e - s); if (c.media || c.nest) c.srcIn = r6((c.srcIn || 0) + (c.type === 'image' ? 0 : d * rate(c))); for (const K of Object.values(c.kf)) for (const q of K) q.t = r6(q.t - d); check([c]); return c.id;
       }), ids => `trimmed ${many(ids.length)}`);
     },
     async split_clips(a) {
@@ -136,6 +139,35 @@ export function makeMcp(X: Ctx) {
       return s + '\nSecond halves:\n' + out.map(id => line(clip(id))).join('\n');
     },
     async delete_clips(a) { const n = new Set(a.ids).size; return edit(() => { for (const id of a.ids) open(clip(id)); X.del(a.ids, !!a.ripple); return [] }, () => `deleted ${many(n)}`) },
+    async cut_ranges(a) {
+      const p = P(), end = total(p), R: [number, number][] = []; let cut = 0, gone: Clip[] = [], halves = new Set<string>(), words = new Set<string>(), cutShort = new Set<string>();
+      for (const q of a.ranges.map((q: any): [number, number] => [time(q.start), Math.min(time(q.end, 'end'), snap(end))]).sort((x: any, y: any) => x[0] - y[0])) {
+        if (q[1] - q[0] < 1 / p.fps - E) no(`The range that starts at ${f3(q[0])} s has no length. The timeline ends at ${f3(end)} s.`); const l = R[R.length - 1]; if (l && q[0] <= l[1] + E) l[1] = Math.max(l[1], q[1]); else R.push(q);
+      }
+      for (const id of a.also_cut || []) if (!P().media[id]) no(`There is no media "${id}". get_project lists them.`);
+      const stuck = P().clips.find(c => meta(isA(c), c.track).lock && c.start + c.dur > R[0][0] + E); if (stuck) no(`Track ${tname(stuck)} is locked by the person and has "${brief(stuck)}" after the first cut, so it would fall out of sync. Ask them to unlock it.`);
+      const s = await edit(() => {
+        for (const [x, y] of [...R].reverse()) { // do fim para o começo: um corte não muda o tempo dos que faltam
+          const L = P().clips.filter(c => c.start < y - E && c.start + c.dur > x + E), V = L.filter(c => c.type === 'video'), N = V.length ? V : L.filter(c => c.type === 'nest'), low = Math.min(...N.map(c => c.track)), base = N.filter(c => c.track === low);
+          const src = new Set<string>([...(a.also_cut || []), ...base.map(source)]);
+          for (const c of L) if (c.type === 'text' && (c.start < x - E || c.start + c.dur > y + E)) words.add(c.id);
+          const r = cutRange(P(), x, y, { main: base[0], locked: () => false, reparent: X.reparent, synced: c => hasSource(c) && src.has(source(c)) });
+          gone.push(...r.gone); r.split.forEach(id => halves.add(id)); r.short.forEach(id => cutShort.add(id)); cut += y - x;
+        }
+        return [];
+      }, () => `cut ${f3(cut)} s in ${many(R.length, 'piece')}, on all tracks`);
+      const on = (S: Set<string>) => [...S].map(id => byId(P(), id)).filter((c): c is Clip => !!c).sort((x, y) => x.start - y.start), list = (h: string, L: string[], n = 60) => L.length ? `\n${h}\n${L.slice(0, n).join('\n')}${L.length > n ? `\nand ${L.length - n} more` : ''}` : '';
+      return s + ` The timeline now has ${f3(total(P()))} s.` + list('Texts that cross a cut, check the words:', on(words).map(line)) + list('Split in two:', on(halves).map(line)) + list('Shortened:', on(cutShort).filter(c => !words.has(c.id) && !halves.has(c.id)).map(line)) + list('Deleted:', gone.sort((x, y) => x.start - y.start).map(c => `${c.id} | ${tname(c)} | ${c.type} | ${JSON.stringify(brief(c))}`));
+    },
+    async set_speed(a) {
+      if (!(a.speed >= SPEED[0] && a.speed <= SPEED[1])) no(`speed must be between ${SPEED[0]} and ${SPEED[1]}. 1 is normal, 2 is twice as fast.`);
+      const L = (a.ids as string[]).map(id => open(clip(id))); for (const c of L) if (!canSpeed(c)) no(`Clip ${c.id} is a ${c.type}. Only video and audio clips have a speed${c.type === 'nest' ? '; open the nest and change the clips inside it' : ''}.`);
+      const from = Math.min(1e9, ...L.filter(c => speedPlan(P(), c, X.speedOpts).base).map(c => c.start)), stuck = P().clips.find(c => meta(isA(c), c.track).lock && c.start + c.dur > from + E);
+      if (stuck) no(`Track ${tname(stuck)} is locked by the person and has "${brief(stuck)}" after the change, so it would fall out of sync. Ask them to unlock it.`);
+      let r!: ReturnType<typeof setSpeed>; const s = await edit(() => { r = setSpeed(P(), a.ids, a.speed, X.speedOpts); check(r.done); return r.done.map(c => c.id) }, ids => `set ${many(ids.length)} to ${f3(a.speed)}x`);
+      const list = (h: string, Q: Clip[]) => Q.length ? `\n${h}\n${Q.slice(0, 60).map(line).join('\n')}${Q.length > 60 ? `\nand ${Q.length - 60} more` : ''}` : '';
+      return s + (r.moved ? ` The other tracks moved along. The timeline now has ${f3(total(P()))} s.` : ' Nothing else moved.') + list('Changed:', r.done) + list('Same file, over the changed clips, still at their own speed:', r.loose) + list('Deleted, too short to show:', r.gone);
+    },
     async set_keyframes(a) {
       return edit(() => a.sets.map((s: any) => {
         const c = open(clip(s.id)); if (!(s.prop in rulesFor(c.type))) checkProp(c.type, s.prop, null);

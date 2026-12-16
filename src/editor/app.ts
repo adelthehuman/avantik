@@ -2,7 +2,7 @@
 import { Engine } from '../engine/engine';
 import {
   Clip, Project, Key, ANIM, BASE, FX_DEF, GRADE_DEF, LAYER_DEF, TYPES, PRESETS, EASES, SHAPES,
-  isA, trackMeta, TrackMeta, mk, normProject, kv, raw, total, byId, isDesc, isMedia, isVisual, topOf, flat, span, NEST_MAX, homAp, homInv, homMul, compose, inv, clamp, f3, r2, uid, parseCSV,
+  isA, trackMeta, TrackMeta, mk, normProject, kv, raw, total, byId, isDesc, isMedia, isVisual, topOf, flat, span, NEST_MAX, homAp, homInv, homMul, compose, inv, clamp, f3, r2, uid, parseCSV, rate, SPEED, srcAt,
 } from '../engine/model';
 import { Rig, FX_PRESETS } from '../engine/audio';
 import { makeSound, eqHTML, compHTML } from './sound';
@@ -16,6 +16,9 @@ import { api, showError, tellError, reportBug, errorOpen, watch } from './faults
 import { AvantikError, note } from '../errors';
 import { makeMcp } from './mcp';
 import { bare, makeNests } from './nest';
+import { cutRange, hasSource, isCover, source } from './cut';
+import { canSpeed, setSpeed } from './speed';
+import { makeClipboard } from './clipboard';
 
 const $ = <T extends HTMLElement = HTMLElement>(s: string) => document.querySelector(s) as T;
 const $$ = (s: string) => [...document.querySelectorAll(s)] as HTMLElement[];
@@ -337,7 +340,7 @@ const addClip = (c: Clip, to: At | null = null) => addClips([c], to);
 /** separa o som de um vídeo num clipe próprio na pista de áudio */
 function detachAudio(c: Clip) {
   const b = mk('audio', { name: 'Audio from ' + c.name, media: c.media, start: c.start, dur: c.dur, vol: c.p.vol, fi: c.p.fi, fo: c.p.fo, kf: c.kf.vol ? { vol: clone(c.kf.vol) } : {}, ...Object.fromEntries(FXK.map(k => [k, c.p[k]])) }, P.W, P.H);
-  b.srcIn = c.srcIn; b.track = freeTrack(b.start, b.dur, b.id, true); c.p.mute = true; P.clips.push(b); sel = b.id; eng.build(P); commit(); renderAll();
+  b.srcIn = c.srcIn; if (c.speed) b.speed = c.speed; b.p.vari = c.p.vari; b.track = freeTrack(b.start, b.dur, b.id, true); c.p.mute = true; P.clips.push(b); sel = b.id; eng.build(P); commit(); renderAll();
 }
 function delTrack(au: boolean, i: number) {
   if (nTracks(au) < 2 || P.clips.some(o => isA(o) === au && o.track === i)) return;
@@ -345,50 +348,33 @@ function delTrack(au: boolean, i: number) {
 }
 const clone = (o: any) => JSON.parse(JSON.stringify(o));
 const shiftKf = (kf: Record<string, Key[]>, d: number) => { for (const a of Object.values(kf)) for (const q of a) q.t = f3(q.t + d); return kf };
-function split(at = t) {
-  const in_ = picks().filter(c => at - c.start > 1e-3 && at - c.start < c.dur - 1e-3), L = in_.filter(c => !locked(c));
-  if (!L.length) { toast(in_.length ? 'That track is locked' : 'Select a clip and put the playhead inside it'); return }
+/** `all`: todos os clipes embaixo da playhead, selecionados ou não */
+function split(at = t, all = false) {
+  const in_ = (all ? P.clips : picks()).filter(c => at - c.start > 1e-3 && at - c.start < c.dur - 1e-3), L = in_.filter(c => !locked(c));
+  if (!L.length) { toast(in_.length ? 'That track is locked' : all ? 'Put the playhead inside a clip' : 'Select a clip and put the playhead inside it'); return }
   const main = sel, N: Clip[] = [];
   for (const c of L) {
-    const lt = at - c.start, b = clone(c); b.id = uid(); b.start = c.start + lt; b.dur = c.dur - lt; b.srcIn = (c.srcIn || 0) + lt; shiftKf(b.kf, -lt); b.inA = { k: 'none', d: b.inA.d }; b.p.fi = 0;
+    const lt = at - c.start, b = clone(c); b.id = uid(); b.start = c.start + lt; b.dur = c.dur - lt; b.srcIn = srcAt(c, lt); shiftKf(b.kf, -lt); b.inA = { k: 'none', d: b.inA.d }; b.p.fi = 0;
     c.dur = lt; c.outA = { k: 'none', d: c.outA.d }; c.p.fo = 0; P.clips.push(b); N.push(b); if (c.id === main) sel = b.id;
   }
   if (!N.some(b => b.id === sel)) sel = N[0].id; multi = new Set(N.map(b => b.id)); eng.build(P); commit(); renderAll();
 }
-/** texto ou imagem de capa: até 0,2 s, no primeiro instante do vídeo */
-const isCover = (c: Clip) => !c.up && c.start < 1e-6 && c.dur <= .2 + 1e-6 && !isA(c) && c.type !== 'video';
 /** Q corta do início do clipe até a playhead; W, da playhead até o fim. O vídeo principal fecha o buraco e leva as outras pistas junto, como no Premiere. */
 function trimTo(side: 'q' | 'w') {
   const r6 = (v: number) => +v.toFixed(6), T = r6(Math.round(t * P.fps) / P.fps), E = 1e-4, under = P.clips.filter(c => c.start < T - E && c.start + c.dur > T + E), free = under.filter(c => !locked(c));
   const low = (L: Clip[]) => [...L].sort((a, b) => a.track - b.track)[0], chosen = free.filter(c => isSel(c.id));
   const base = low(free.filter(c => c.type === 'video')) || low(free.filter(c => c.type === 'nest')) || low(free.filter(c => c.type === 'audio')), main = chosen.find(c => c.id === sel) || chosen[0] || base || low(free.filter(c => c.type !== 'null' && c.type !== 'fx'));
   if (!main) { toast(under.length ? 'That track is locked' : 'Put the playhead inside a clip'); return }
-  const cutIn = (c: Clip, d: number) => { c.start = r6(c.start + d); c.dur = r6(c.dur - d); c.srcIn = r6((c.srcIn || 0) + d); shiftKf(c.kf, -d) };
-  const media = (c: Clip) => c.type === 'video' || c.type === 'audio' || c.type === 'nest', src = (c: Clip) => c.media || c.nest || '';
-  if (main !== base && !(media(main) && base && src(main) === src(base))) { // texto, forma, música…: só apara, sem mexer no resto
+  const cutIn = (c: Clip, d: number) => { c.start = r6(c.start + d); c.dur = r6(c.dur - d); c.srcIn = r6(srcAt(c, d)); shiftKf(c.kf, -d) };
+  if (main !== base && !(hasSource(main) && base && source(main) === source(base))) { // texto, forma, música…: só apara, sem mexer no resto
     for (const c of chosen.length ? chosen : [main]) if (side === 'q') cutIn(c, T - c.start); else c.dur = r6(T - c.start);
     eng.build(P); commit(); renderAll(); return;
   }
-  const a = side === 'q' ? main.start : T, b = side === 'q' ? T : r6(main.start + main.dur), d = b - a, map = (v: number) => v <= a ? v : v < b ? a : v - d;
-  const uses = new Map<string, number>(); for (const c of P.clips) if (media(c) && src(c)) uses.set(src(c), (uses.get(src(c)) || 0) + 1);
+  const a = side === 'q' ? main.start : T, b = side === 'q' ? T : r6(main.start + main.dur);
+  const uses = new Map<string, number>(); for (const c of P.clips) if (hasSource(c) && source(c)) uses.set(source(c), (uses.get(source(c)) || 0) + 1);
   // fala e vídeo já cortados perdem o mesmo trecho; música e fundos, usados inteiros uma vez só, seguem contínuos e terminam antes
-  const synced = (c: Clip) => media(c) && (c === main || src(c) === src(main) || (uses.get(src(c)) || 0) > 1), gone = new Set<string>(), add: Clip[] = [], covers = P.clips.filter(c => c !== main && isCover(c));
-  for (const c of P.clips) {
-    const s = c.start, e = s + c.dur; if (locked(c) || e <= a + E || (covers.includes(c) && a < E)) continue;
-    if (s >= b - E) { c.start = r6(s - d); continue }
-    if (synced(c)) {
-      const L = a - s > E, R = e - b > E; if (!L && !R) { gone.add(c.id); continue }
-      const r = R ? (L ? clone(c) as Clip : c) : null; if (r) { cutIn(r, b - s); r.start = r6(a); if (L) { r.id = uid(); r.inA = { k: 'none', d: r.inA.d }; r.p.fi = 0; add.push(r) } }
-      if (L) { c.dur = r6(a - s); if (R) { c.outA = { k: 'none', d: c.outA.d }; c.p.fo = 0 } } continue;
-    }
-    const ns = map(s), ne = map(e); if (ne - ns < E) { gone.add(c.id); continue }
-    if (s < a - E) for (const k in c.kf) { const K = new Map<number, Key>(); for (const q of c.kf[k]) { const v = r6(map(s + q.t) - s); K.set(v, { ...q, t: v }) } c.kf[k] = [...K.values()] }
-    c.start = r6(ns); c.dur = r6(ne - ns);
-  }
-  for (const ch of P.clips.filter(o => o.parent && gone.has(o.parent) && !gone.has(o.id))) reparent(ch, null);
-  P.clips = P.clips.filter(c => !gone.has(c.id)).concat(add);
-  for (const v of covers) for (const c of P.clips) if (c !== v && !isA(c) && c.track === v.track && c.start < v.dur - E) { c.dur = r6(c.start + c.dur - v.dur); c.start = v.dur } // a capa continua no primeiro quadro
-  P.clips = P.clips.filter(c => c.dur > E); if (sel && !cur()) { sel = null; multi = new Set() }
+  cutRange(P, a, b, { main, locked, reparent, synced: c => hasSource(c) && (c === main || source(c) === source(main) || (uses.get(source(c)) || 0) > 1) });
+  if (sel && !cur()) { sel = null; multi = new Set() }
   eng.build(P); commit(); renderAll(); setTime(r6(a)); follow();
 }
 // ---------- aninhados ----------
@@ -470,7 +456,7 @@ function clipHTML(c: Clip) {
   let times = [...new Set(Object.values(c.kf).flat().map(q => f3(q.t)))].filter(x => x >= 0 && x <= c.dur); if (times.length > 14) times = [];
   const wd = (A: any) => Math.min(100, A.d / c.dur * 100);
   const wave = (c.type === 'audio' || c.type === 'video') && c.media && (peaks[c.media]?.length || films[c.media]) ? `<canvas class="wave${c.type === 'video' ? ' film' : ''}" data-wave="${esc(c.id)}"></canvas>` : '';
-  return `<div class="tc ${cls}${isSel(c.id) ? ' sel' : ''}" data-id="${esc(c.id)}" style="left:${c.start * pps}px;width:${Math.max(6, c.dur * pps)}px">${wave}${c.inA.k !== 'none' ? `<i class="wedge in" style="width:${wd(c.inA)}%"></i>` : ''}${c.outA.k !== 'none' ? `<i class="wedge out" style="width:${wd(c.outA)}%"></i>` : ''}<span class="nm">${c.parent ? '↳ ' : ''}${esc(c.name)}</span>${badge(c)}${times.map(x => `<b class="kd" data-kt="${x}" style="left:${x / c.dur * 100}%"></b>`).join('')}<i class="edge l" data-e="l"></i><i class="edge r" data-e="r"></i></div>`;
+  return `<div class="tc ${cls}${isSel(c.id) ? ' sel' : ''}" data-id="${esc(c.id)}" style="left:${c.start * pps}px;width:${Math.max(6, c.dur * pps)}px">${wave}${c.inA.k !== 'none' ? `<i class="wedge in" style="width:${wd(c.inA)}%"></i>` : ''}${c.outA.k !== 'none' ? `<i class="wedge out" style="width:${wd(c.outA)}%"></i>` : ''}${rate(c) !== 1 ? `<em class="sp" title="Speed">${f3(rate(c))}x</em>` : ''}<span class="nm">${c.parent ? '↳ ' : ''}${esc(c.name)}</span>${badge(c)}${times.map(x => `<b class="kd" data-kt="${x}" style="left:${x / c.dur * 100}%"></b>`).join('')}<i class="edge l" data-e="l"></i><i class="edge r" data-e="r"></i></div>`;
 }
 function drawWaves() {
   for (const cv of $$('canvas[data-wave]') as HTMLCanvasElement[]) {
@@ -478,16 +464,16 @@ function drawWaves() {
     const w = cv.clientWidth, h = cv.clientHeight; if (!w || !h) continue;
     const dpr = Math.min(devicePixelRatio || 1, 12000 / w); // o canvas tem limite de largura
     cv.width = Math.max(1, w * dpr); cv.height = h * 2; const g = cv.getContext('2d')!; g.scale(dpr, 2);
-    const film = c.type === 'video' ? films[c.media] : null, pk = peaks[c.media], in0 = c.srcIn || 0;
+    const film = c.type === 'video' ? films[c.media] : null, pk = peaks[c.media], in0 = c.srcIn || 0, sx = rate(c) / pps;
     if (film) {
       const sw = film.im.naturalWidth / film.n, sh = film.im.naturalHeight, tw = sw * h / sh;
-      for (let x = 0; x < w; x += tw) { const i = clamp(Math.floor((in0 + x / pps) / film.step), 0, film.n - 1); g.drawImage(film.im, i * sw, 0, sw, sh, x, 0, tw + .5, h) }
+      for (let x = 0; x < w; x += tw) { const i = clamp(Math.floor((in0 + x * sx) / film.step), 0, film.n - 1); g.drawImage(film.im, i * sw, 0, sw, sh, x, 0, tw + .5, h) }
     }
     if (!pk?.length || c.p.mute) continue;
     const H = film ? h * .42 : h, y0 = h - H; // no vídeo, o som fica na faixa de baixo
     if (film) { g.fillStyle = 'rgba(0,0,0,.5)'; g.fillRect(0, y0, w, H) }
     g.fillStyle = '#fff';
-    for (let x = 0; x < w; x++) { const bh = Math.max(1, (pk[Math.floor((in0 + x / pps) * 100)] || 0) * H * .9 * Math.min(1.5, c.p.vol ?? 1)); g.fillRect(x, y0 + (H - Math.min(H, bh)) / 2, 1, Math.min(H, bh)) }
+    for (let x = 0; x < w; x++) { const bh = Math.max(1, (pk[Math.floor((in0 + x * sx) * 100)] || 0) * H * .9 * Math.min(1.5, c.p.vol ?? 1)); g.fillRect(x, y0 + (H - Math.min(H, bh)) / 2, 1, Math.min(H, bh)) }
   }
 }
 const SV = (d: string) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
@@ -505,7 +491,7 @@ function trackRow(au: boolean, i: number) {
 function renderTL() {
   const view = Math.max(100, $('#tl').clientWidth - LAB), span = Math.max(total(P) + 4, view / pps);
   $('#inner').style.width = LAB + span * pps + 'px';
-  const step = pps >= 60 ? 1 : pps >= 28 ? 2 : 5; let h = '';
+  const step = pps >= 60 ? 1 : pps >= 28 ? 2 : pps >= 12 ? 5 : pps >= 6 ? 10 : 30; let h = '';
   for (let s = 0; s <= span + 1e-6; s += step / 4) { const major = Math.abs(s / step - Math.round(s / step)) < 1e-6; h += `<div class="tk${major ? ' s' : ''}" style="left:${s * pps}px">${major ? `<span>${s < 60 ? s + 's' : Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0')}</span>` : ''}</div>` }
   $('#tks').innerHTML = h;
   let r = `<div class="row add"><div class="lab"><button data-add-tr="">+ Video track</button></div></div>`;
@@ -599,7 +585,7 @@ function marquee(e: PointerEvent) {
 }
 function dragClip(e: PointerEvent, c: Clip, mode: string) {
   const S = $('#tl'), cx = (ev: PointerEvent) => ev.clientX + S.scrollLeft, au = isA(c);
-  const x0 = cx(e), s0 = c.start, d0 = c.dur, tr0 = c.track, src0 = c.srcIn || 0, kf0 = JSON.stringify(c.kf), F = fr(), th = 8 / pps;
+  const x0 = cx(e), s0 = c.start, d0 = c.dur, tr0 = c.track, src0 = c.srcIn || 0, sp = rate(c), kf0 = JSON.stringify(c.kf), F = fr(), th = 8 / pps;
   const G = (mode === 'move' ? picks().filter(o => !locked(o)) : [c]).map(o => ({ o, s: o.start, tr: o.track })), ids = new Set(G.map(g => g.o.id)), mine = G.filter(g => isA(g.o) === au), many = picks().length > 1;
   const sMin = Math.min(...G.map(g => g.s)), tMin = Math.min(...mine.map(g => g.tr)), tMax = Math.max(...mine.map(g => g.tr));
   const clash = (L = G) => L.some(({ o }) => metas(isA(o))[o.track]?.lock || P.clips.some(q => !ids.has(q.id) && isA(q) === isA(o) && q.track === o.track && o.start < q.start + q.dur - 1e-6 && o.start + o.dur > q.start + 1e-6));
@@ -624,10 +610,10 @@ function dragClip(e: PointerEvent, c: Clip, mode: string) {
         if (s.track === null || (d && clash(mine))) { gap = s.gap; y = s.y; for (const g of mine) g.o.track = g.tr }
       }
     } else if (mode === 'l') {
-      const min = Math.max(lo, c.type === 'video' || c.type === 'audio' || c.type === 'nest' ? s0 - src0 : 0);
+      const min = Math.max(lo, c.type === 'video' || c.type === 'audio' || c.type === 'nest' ? s0 - src0 / sp : 0);
       const ns = clamp(sn(rf(s0 + dx)), min, s0 + d0 - F), d = ns - s0;
-      c.start = f3(ns); c.dur = f3(d0 - d); c.srcIn = f3(src0 + d); c.kf = shiftKf(JSON.parse(kf0), -d);
-    } else { const ne = clamp(sn(rf(s0 + d0 + dx)), s0 + F, Math.min(hi, s0 + md - src0)); c.dur = f3(ne - s0) }
+      c.start = f3(ns); c.dur = f3(d0 - d); c.srcIn = f3(src0 + d * sp); c.kf = shiftKf(JSON.parse(kf0), -d);
+    } else { const ne = clamp(sn(rf(s0 + d0 + dx)), s0 + F, Math.min(hi, s0 + (md - src0) / sp)); c.dur = f3(ne - s0) }
     renderTL(); mark(y); if (gap === null && clash()) for (const { o } of G) $(`.tc[data-id="${o.id}"]`)?.classList.add('bad');
     if (G.length <= 8) for (const { o } of G) eng.touch(o); updOverlay(); syncInsp();
   };
@@ -689,7 +675,13 @@ $('#rows').addEventListener('dblclick', e => {
   let done = false; const end = (ok: boolean) => { if (done) return; done = true; if (ok) { const m = metas(au)[i] || (metas(au)[i] = {}); m.name = inp.value.trim() || undefined; commit() } renderTL() };
   inp.onblur = () => end(true); inp.onkeydown = ev => { ev.stopPropagation(); if (ev.key === 'Enter') end(true); if (ev.key === 'Escape') end(false) };
 });
-$('#tl').addEventListener('wheel', e => { if (!(e.ctrlKey || e.metaKey)) return; e.preventDefault(); pps = clamp(pps * (e.deltaY < 0 ? 1.15 : 1 / 1.15), 15, 400); ($('#zoom') as HTMLInputElement).value = String(pps); renderTL() }, { passive: false });
+$('#tl').addEventListener('wheel', e => { if (!(e.ctrlKey || e.metaKey)) return; e.preventDefault(); zoomTL(pps * (e.deltaY < 0 ? 1.15 : 1 / 1.15)) }, { passive: false });
+/** zoom da timeline, em pixels por segundo. A playhead fica no mesmo lugar da tela, se estiver à vista */
+function zoomTL(v: number) {
+  const S = $('#tl'), x = t * pps - S.scrollLeft, seen = x >= 0 && x <= S.clientWidth - LAB; pps = clamp(v, 2, 400); ($('#zoom') as HTMLInputElement).value = String(pps); renderTL(); if (seen) S.scrollLeft = Math.max(0, t * pps - x);
+}
+/** a timeline inteira na largura da janela */
+const fitTL = () => { zoomTL(($('#tl').clientWidth - LAB) / (total(P) + 4.1)); $('#tl').scrollLeft = 0 };
 $('#zoom').addEventListener('input', e => { pps = +(e.target as HTMLInputElement).value; renderTL() });
 
 /* ---------- inspetor ---------- */
@@ -716,10 +708,23 @@ const openSecs = new Set(['Transform', 'Fill', 'Shadow', 'Text', 'In and out ani
 let tab = 'ctl';
 const TABS: [string, string][] = [['ctl', 'Controls'], ['fx', 'Effects'], ['au', 'Audio']];
 
+const SPEEDS = [.5, 1, 1.25, 1.5, 2];
+/** velocidade: os valores mais usados e um campo livre */
+const speedHTML = (L: Clip[]) => { const v = L.every(c => rate(c) === rate(L[0])) ? rate(L[0]) : 0; return `<div class="f w"><label for="c_speed">Speed (x)</label><input id="c_speed" type="number" step="0.05" min="${SPEED[0]}" max="${SPEED[1]}" data-speed value="${v ? f3(v) : ''}"></div><div class="acts sm sps" role="group" aria-label="Speed">${SPEEDS.map(s => `<button data-sp="${s}" aria-pressed="${Math.abs(s - v) < 1e-3}">${s}x</button>`).join('')}</div>` };
+const speedOpts = { locked, overlap, freeTrack, reparent, length: (c: Clip) => c.type === 'nest' ? nst.length(c) : c.type !== 'image' && c.media && P.media[c.media]?.dur || 1e9 };
+/** muda a velocidade dos clipes selecionados. A playhead continua no mesmo instante da fala */
+function speedTo(v: number) {
+  const L = picks().filter(canSpeed), free = L.filter(c => !locked(c)); if (!free.length) { if (L.length) toast('That track is locked'); renderInsp(); return } v = clamp(v, ...SPEED);
+  if (free.every(c => Math.abs(rate(c) - v) < 1e-6)) { renderInsp(); return } if (playing) pause();
+  const c = free.find(c => t >= c.start && t <= c.start + c.dur) || free[0], u = t >= c.start && t <= c.start + c.dur ? (t - c.start) / c.dur : -1, after = t > c.start + c.dur ? t - c.start - c.dur : 0;
+  const r = setSpeed(P, free.map(c => c.id), v, speedOpts); eng.build(P); commit(); renderAll(); if (u >= 0 || (after && r.moved)) setTime(Math.round((u >= 0 ? c.start + u * c.dur : c.start + c.dur + after) * P.fps) / P.fps); follow();
+  toast(`Speed ${f3(v)}x${r.moved ? '. The rest of the timeline moved along' : ''}${r.loose.length ? `. ${r.loose.length} other clip${r.loose.length > 1 ? 's' : ''} from the same file kept the old speed` : ''}`);
+}
+
 function renderInsp() {
   const I = $('#insp'), c = cur(); updMB();
   if (!c) { renderProject(); return }
-  const many = picks().length; if (many > 1) { I.dataset.at = ''; I.innerHTML = `<h3>${many} clips selected</h3><p class="hint">Drag any of them to move them all, on the timeline or on the preview. ⇧ click adds or removes a clip.</p><div class="acts"><button id="idup">Duplicate</button><button id="idel">Delete</button></div>`; return }
+  const many = picks().length; if (many > 1) { I.dataset.at = ''; I.innerHTML = `<h3>${many} clips selected</h3><p class="hint">Drag any of them to move them all, on the timeline or on the preview. ⇧ click adds or removes a clip.</p>${picks().some(canSpeed) ? speedHTML(picks().filter(canSpeed)) : ''}<div class="acts"><button id="idup">Duplicate</button><button id="idel">Delete</button></div>`; return }
   const tx = c.type === 'text', md = isMedia(c), au = c.type === 'audio', nu = c.type === 'null', shp = SHAPES.has(c.type), ne = c.type === 'nest', same = ne ? nst.count(c.nest!) : 0;
   const pres = Object.fromEntries(Object.entries(PRESETS).filter(([k]) => c.type === 'fx' ? ['none', 'fade', 'blurIn', 'wipe', 'pop'].includes(k) : k !== 'type' || tx));
   const parents = [...P.clips].filter(o => o !== c && !isDesc(P, o, c) && o.type !== 'audio' && o.type !== 'fx').sort((a, b) => b.track - a.track);
@@ -729,6 +734,7 @@ function renderInsp() {
   let d3 = '', h = `
   <div class="f w"><label for="c_start">Start (s)</label><input id="c_start" type="number" step="0.1" min="0" data-c="start"></div>
   <div class="f w"><label for="c_dur">Duration (s)</label><input id="c_dur" type="number" step="0.1" min="0.05" data-c="dur"></div>`;
+  if (canSpeed(c)) h += speedHTML([c]) + (rate(c) !== 1 ? chk('vari', 'Change pitch') : '');
   if (ne) h += `<div class="acts"><button id="nopen" class="pri">Open nest</button><button id="nun">Unnest</button></div>${same > 1 ? `<p class="hint">${same} clips share this nest: what you change inside shows up in all of them.</p><div class="acts sm"><button id="nown">Make this one independent</button></div>` : ''}`;
   if (!au && !lay) h += `<div class="f w"><label for="c_par">Parent</label><select id="c_par" data-par><option value="">None</option>${parents.map(o => `<option value="${esc(o.id)}"${o.id === c.parent ? ' selected' : ''}>${esc(o.name)} · V${o.track + 1}</option>`).join('')}</select></div>
   ${nKids ? `<p class="hint">Parent of ${nKids} ${nKids > 1 ? 'clips' : 'clip'}: moving, rotating or scaling this one carries ${nKids > 1 ? 'them' : 'it'} along.</p>` : ''}${c.parent ? '<p class="hint">X and Y are relative to the center of the parent.</p>' : ''}`;
@@ -832,7 +838,7 @@ function renderProject() {
     ${(P.fonts || []).map((f, i) => `<div class="f w"><label>${esc(f.family)}</label><button data-rmfont="${i}">Remove</button></div>`).join('')}
     <div class="acts"><button id="pfont">Import font</button></div>`, false)}
   ${sec('Project CSS', `<textarea class="code" id="pcss" placeholder=".clip { }  /* rules for the whole composition */">${esc(P.css || '')}</textarea>`, false)}
-  ${sec('Shortcuts', `<dl class="keys"><dt>Space</dt><dd>Play and pause</dd><dt>S</dt><dd>Split at the playhead</dd><dt>Q</dt><dd>Cut from the start of the clip to the playhead</dd><dt>W</dt><dd>Cut from the playhead to the end of the clip</dd><dt>Delete</dt><dd>Delete selected clips</dd><dt>⇧Delete</dt><dd>Ripple delete</dd><dt>⌘D</dt><dd>Duplicate</dd><dt>⌥G / ⇧⌥G</dt><dd>Nest the selected clips, and unnest</dd><dt>Esc</dt><dd>Leave the open nest</dd><dt>⌘A</dt><dd>Select all clips</dd><dt>⇧ click</dt><dd>Add or remove a clip from the selection</dd><dt>⌘Z / ⇧⌘Z</dt><dd>Undo and redo</dd><dt>← →</dt><dd>One frame (⇧: 1 s)</dd><dt>J K L</dt><dd>Back 1 s, pause, play</dd><dt>⌘ + wheel</dt><dd>Timeline zoom</dd><dt>P</dt><dd>Pen</dd><dt>Double-click</dt><dd>Edit the points of a shape</dd><dt>⌥ drag</dt><dd>Move without snapping</dd></dl>`, false)}
+  ${sec('Shortcuts', `<dl class="keys"><dt>Space</dt><dd>Play and pause</dd><dt>S / ⇧C</dt><dd>Split the selected clips, or all clips, at the playhead</dd><dt>Q</dt><dd>Cut from the start of the clip to the playhead</dd><dt>W</dt><dd>Cut from the playhead to the end of the clip</dd><dt>Delete</dt><dd>Delete selected clips</dd><dt>⇧Delete</dt><dd>Ripple delete</dd><dt>⌘C ⌘X ⌘V</dt><dd>Copy, cut and paste clips at the playhead</dd><dt>⇧⌘C / ⇧⌘V</dt><dd>Copy and paste the look of a clip</dd><dt>⌘D</dt><dd>Duplicate</dd><dt>⌥G / ⇧⌥G</dt><dd>Nest the selected clips, and unnest</dd><dt>Esc</dt><dd>Leave the open nest</dd><dt>⌘A</dt><dd>Select all clips</dd><dt>A / ⇧A</dt><dd>Select the clips after, or before, the playhead</dd><dt>Z</dt><dd>Detach the audio of a video</dd><dt>⌥⇧K</dt><dd>Add a keyframe at the playhead</dd><dt>F7 F8 F9</dt><dd>Keyframe easing: in, out, smooth</dd><dt>⇧ click</dt><dd>Add or remove a clip from the selection</dd><dt>⌘Z / ⇧⌘Z</dt><dd>Undo and redo</dd><dt>← →</dt><dd>One frame (⇧: 1 s)</dd><dt>J K L</dt><dd>Back 1 s, pause, play</dd><dt>⌘ + wheel, ⌘+ ⌘−</dt><dd>Timeline zoom</dd><dt>⇧Z</dt><dd>Fit the timeline in the window</dd><dt>⇧⌘F</dt><dd>Preview in full screen</dd><dt>P</dt><dd>Pen</dd><dt>Double-click</dt><dd>Edit the points of a shape</dd><dt>⌥ drag</dt><dd>Move without snapping</dd></dl>`, false)}
   <p class="hint">Drop images, videos, audio, fonts, CSV spreadsheets or projects onto the window.</p>`;
 }
 function syncInsp() {
@@ -872,7 +878,7 @@ $('#insp').addEventListener('input', e => {
     if (isN && !isFinite(v)) return; if (p === 'weight') v = +v;
     const lt = t - c.start; if (ANIM.includes(p) && c.kf[p]?.length && (lt < 0 || lt > c.dur)) { toast('Put the playhead inside the clip to change an animated value'); return }
     setProp(c, p, v);
-    if (p in FX_DEF || ['vol', 'fi', 'fo', 'mute'].includes(p)) { eng.syncMedia(t, playing); sound.draw() } else eng.touch(c);
+    if (p in FX_DEF || ['vol', 'fi', 'fo', 'mute', 'vari'].includes(p)) { eng.syncMedia(t, playing); sound.draw() } else eng.touch(c);
     updOverlay(); syncInsp();
   } else if (el.dataset.c === 'name') { c.name = el.value; const n = $(`.tc[data-id="${c.id}"] .nm`); if (n) n.textContent = (c.parent ? '↳ ' : '') + c.name }
 });
@@ -882,6 +888,7 @@ $('#insp').addEventListener('change', e => {
   if (el.id === 'pfps') { P.fps = +el.value; commit(); renderAll(); return }
   if (el.id === 'plite') { lite = el.value === 'leve'; localStorage.setItem('previa', el.value); for (const [id, m] of Object.entries(P.media)) if (m.kind === 'video') delete ready[id]; for (const id of Object.keys(P.media)) loadMedia(id); eng.build(P); return }
   if (el.id === 'pbg' || el.id === 'pcss') { eng.build(P); commit(); return }
+  if (el.hasAttribute('data-speed')) { const v = parseFloat(el.value); if (v > 0) speedTo(v); else renderInsp(); return }
   if (!c) return;
   if (el.hasAttribute('data-closed')) { for (const q of c.p.path) q.c = el.checked; if (!el.checked && !c.p.sw) { c.p.sw = 8; c.p.stroke = c.p.fill } }
   if (el.dataset.p === 'ftype' && el.value !== 'solid' && c.p.fill === c.p.fill2 && !c.kf.fill && !c.kf.fill2) { c.p.fill2 = c.p.fill === '#ff4d2e' ? '#ffd23f' : '#ff4d2e'; eng.touch(c) } // duas cores iguais esconderiam o gradiente
@@ -903,6 +910,7 @@ $('#insp').addEventListener('change', e => {
 });
 $('#insp').addEventListener('click', e => {
   const tg = e.target as HTMLElement, c = cur();
+  if (tg.dataset.sp) return speedTo(+tg.dataset.sp);
   if (tg.id === 'pcsv') return importCSV();
   if (tg.id === 'pcsvx') { P.data = null; eng.build(P); commit(); renderInsp(); return }
   if (tg.id === 'pfont') return importFont();
@@ -1331,19 +1339,58 @@ api.onMenu(async (cmd: string) => {
   if (cmd === 'exportVideo') return exportVideo();
   if (cmd === 'exportCaptions') return exportCaptions();
   if (cmd === 'dup') return dup();
+  if ((cmd === 'copyAttrs' || cmd === 'pasteAttrs') && !inField()) return cmd === 'copyAttrs' ? board.copyAttrs() : board.pasteAttrs();
   if ((cmd === 'nest' || cmd === 'unnest') && !inField()) return void (cmd === 'nest' ? nestSel() : unnestSel());
   if (cmd === 'selectAll') return inField() ? document.execCommand('selectAll') : selectMany(P.clips.filter(c => !locked(c)).map(c => c.id));
   if (cmd === 'demo') { if (await canClose()) { let s: string; try { s = await api.example('relogio-laptop-controle.json') } catch (e) { showError(e, 'PRJ-008'); return } await openText(s, null); toast('Example loaded') } }
+});
+/** seleciona o que começa na playhead ou depois dela; com `left`, o que termina antes */
+function selectSide(left: boolean) {
+  const E = .5 / P.fps, L = P.clips.filter(c => !locked(c) && (left ? c.start + c.dur <= t + E : c.start >= t - E)); selectMany(L.map(c => c.id));
+  toast(L.length ? `${L.length} clip${L.length > 1 ? 's' : ''} selected` : `No clips ${left ? 'before' : 'after'} the playhead`);
+}
+/** clipes selecionados e destravados que estão na playhead */
+const under = () => picks().filter(c => !locked(c) && t >= c.start - 1e-6 && t <= c.start + c.dur + 1e-6);
+/** keyframe na playhead em tudo o que já tem animação; sem nenhuma, em posição, escala, rotação e opacidade (no som, volume) */
+function keyHere() {
+  const L = under().filter(c => c.type !== 'fx' || Object.keys(c.kf).length); if (!L.length) { toast('Select a clip and put the playhead inside it'); return }
+  for (const c of L) {
+    const lt = clamp(t - c.start, 0, c.dur), on = Object.keys(c.kf).filter(p => c.kf[p].length);
+    for (const p of on.length ? on : isA(c) ? ['vol'] : ['x', 'y', 'scale', 'rot', 'op']) if (keyIdx(c, p, lt) < 0) { const v = kv(c, p, lt); (c.kf[p] = c.kf[p] || []).push({ t: lt, v, e: 'smooth' }); c.kf[p].sort((x, y) => x.t - y.t) }
+    eng.touch(c);
+  }
+  commit(); renderTL(); renderInsp(); draw();
+}
+/** curva dos keyframes que estão na playhead */
+function easeHere(k: string) {
+  let n = 0; for (const c of under()) { const lt = t - c.start; for (const p in c.kf) { const i = keyIdx(c, p, lt); if (i >= 0) { c.kf[p][i].e = k; n++ } } eng.touch(c) }
+  if (!n) { toast('Put the playhead on a keyframe of the selected clip'); return } commit(); renderTL(); renderInsp(); draw(); toast(`${EASES[k]} from this keyframe to the next one`);
+}
+function fullPreview() { (document.fullscreenElement ? document.exitFullscreen() : $('#wrap').requestFullscreen()).catch(e => note(e, 'APP-001')) }
+const board = makeClipboard({
+  P: () => P, t: () => t, picks, cur, locked, del: () => del(false), overlap, freeTrack, nTracks, lockedTrack: (i, au) => !!metas(au)[i]?.lock, open: () => nst.depth() ? nst.trail().map(c => c.nest!) : [], loadMedia, toast,
+  done: ids => { eng.build(P); sel = ids[ids.length - 1] || null; multi = new Set(ids); commit(); renderAll() }, idle: () => !inField() && !errorOpen() && !$('#dlg').classList.contains('on') && !getSelection()?.toString(),
 });
 addEventListener('keydown', e => {
   if (errorOpen()) return;
   if ($('#dlg').classList.contains('on')) { if (e.key === 'Escape') closeDlg(); return }
   if (inField(e.key)) return;
   const m = e.metaKey || e.ctrlKey, K = e.key, k2 = K.toLowerCase();
-  if (m) return;
+  if (m) {
+    if (e.altKey) return;
+    if (K === '+' || K === '=' || K === '-' || K === '_') { e.preventDefault(); zoomTL(pps * (K === '-' || K === '_' ? 1 / 1.3 : 1.3)) }
+    else if (e.shiftKey && k2 === 'f') { e.preventDefault(); fullPreview() }
+    return;
+  }
   if (shapes.key(K)) { e.preventDefault(); return }
   if (K === ' ') { e.preventDefault(); playing ? pause() : play() }
+  else if (e.altKey && e.shiftKey && e.code === 'KeyK') { e.preventDefault(); keyHere() }
   else if (k2 === 's') split();
+  else if (e.shiftKey && k2 === 'c') split(t, true);
+  else if (k2 === 'a' && !e.altKey) selectSide(e.shiftKey);
+  else if (e.shiftKey && k2 === 'z') fitTL();
+  else if (k2 === 'z' && !e.altKey) { const c = cur(); if (c?.type !== 'video') toast('Select a video to detach its audio'); else if (!lockMsg(c)) { if (c.p.mute) toast('The sound of this video is already off'); else detachAudio(c) } }
+  else if (K === 'F7' || K === 'F8' || K === 'F9') { e.preventDefault(); easeHere(K === 'F7' ? 'in' : K === 'F8' ? 'out' : 'smooth') }
   else if ((k2 === 'q' || k2 === 'w') && !e.repeat) trimTo(k2);
   else if (k2 === 'p') shapes.startPen();
   else if (K === 'Delete' || K === 'Backspace') { e.preventDefault(); del(e.shiftKey) }
@@ -1363,7 +1410,7 @@ const mcp = makeMcp({
   overlap, free: c => isA(c) ? freeTrack(c.start, c.dur, c.id, true) : c.type === 'video' && !P.vt[0]?.lock && !overlap(0, c.start, c.dur, c.id) ? 0 : topTrack(c),
   reparent, clipOf, split: (ids, at) => { selectMany(ids); split(at); return picks().map(c => c.id) }, del: (ids, ripple) => { selectMany(ids); del(ripple) }, undo, toast, dialog, closeDlg,
   whole: nst.whole, trail: () => nst.depth() ? nst.trail() : [], span: nst.length, shared: c => nst.count(c.nest!), nest: nst.nest, unnest: nst.unnest, detach: nst.detach, openNest, closeNest,
-  measure, lut: async p => { cubes[p] = parseCube(await api.readLUT(p)) }, loadMedia, saveTo, captions,
+  speedOpts, measure, lut: async p => { cubes[p] = parseCube(await api.readLUT(p)) }, loadMedia, saveTo, captions,
   job: () => job, startExport: async (o, out) => { const { hw } = expOpts(await api.softEncode()); return runExport({ size: 0, fps: 0, quality: 'alta', codec: 'h264', ...o, hw }, out) },
 });
 showPool(poolOn);

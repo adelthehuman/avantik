@@ -32,7 +32,7 @@ const raf2 = () => new Promise(r => requestAnimationFrame(() => requestAnimation
   return [...bad];
 });
 /** trata o som de um clipe e entrega ao processo principal */
-(window as any).__bake = safe((id: string, file: string) => bake(P.clips.find(c => c.id === id)!, (at, d) => api.pcm(file, at, d), b => api.baked(b)).then(() => true));
+(window as any).__bake = safe((id: string, file: string) => bake(P.clips.find(c => c.id === id)!, (at, d, sp, vari) => api.pcm(file, at, d, sp, vari), b => api.baked(b)).then(() => true));
 /** desenha o quadro i (tempo t): animações e vídeos lidos do arquivo original */
 (window as any).__seek = safe(async (t: number, i: number) => {
   const L = eng.canvases(t), F = await Promise.all(L.map(({ c, img }) => img ? null : api.frame(c.id, i)));

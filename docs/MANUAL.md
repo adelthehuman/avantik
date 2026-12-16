@@ -46,6 +46,8 @@ O Claude pode ler e editar o projeto aberto, importar arquivos, salvar e exporta
 - **Ferramentas:** resumo do projeto, lista e detalhe dos clipes, adicionar, mudar, aparar, dividir e apagar clipes, keyframes, legendas em lote, imagem de um quadro e desfazer.
 - **Mudanças:** aparecem na hora. Cada pedido vale inteiro ou não vale, e é um passo só do ⌘Z. Pista trancada é respeitada.
 - **Arquivos:** importa mídias, fontes, LUTs e CSV pelo caminho; salva no arquivo do projeto ou num nome novo; exporta vídeo (com o andamento na tela e o botão Cancel) e legendas. Nunca troca um arquivo que já existe sem o pedido trazer `overwrite`, e nem assim um arquivo usado no projeto.
+- **Cortes:** tira um ou vários trechos de uma vez, em todas as pistas, e fecha o espaço. A fala perde exatamente aquele trecho; legendas, artes, música e efeitos sonoros que atravessam o corte só encurtam. Se houver pista travada depois do corte, ele recusa, para nada sair de sincronia.
+- **Velocidade:** muda a de clipes de vídeo e áudio, com a mesma regra do painel.
 - **Aninhados:** junta, desfaz, abre e separa. As ferramentas enxergam só a timeline aberta; a exportação e o salvamento são sempre do projeto inteiro.
 - **Aviso na barra de cima:** "Claude: waiting" (ligada, ninguém conectado), "Claude connected", "Claude is working" ou "Claude: not working" (não conseguiu ligar). Some quando está desligada.
 - **Onde passa:** por um soquete local que só o seu usuário do Mac abre. O que o Claude lê, inclusive quadros e legendas, vai para a sua conta do Claude.
@@ -134,6 +136,30 @@ A codificação usa o chip do Mac por padrão; na janela de exportação dá par
 - Com um texto, uma forma ou uma música selecionada, Q e W só aparam esse clipe, sem mover o resto.
 - Um texto ou imagem de até 0,2 s no início conta como capa: Q não o apaga, e ele fica fora das legendas exportadas.
 - **Export captions** salva os textos de uma pista em `.txt` (uma legenda por linha) ou `.srt` (com os tempos).
+
+## Velocidade
+
+Em clipes de vídeo e áudio, o painel tem **Speed**: 0.5x, 1x, 1.25x, 1.5x, 2x ou um valor livre de 0.25 a 4. Vale também para vários clipes selecionados.
+
+- O clipe encurta ou estica e continua mostrando o mesmo trecho. Os keyframes dele acompanham.
+- **No vídeo de baixo** (ou no áudio de baixo, onde não há vídeo), o resto da timeline anda junto: legendas e artes ficam em cima da mesma fala. Efeitos sonoros mudam de lugar, não de duração. Pistas travadas não mudam.
+- **Num vídeo por cima de outro**, só ele muda; se não couber na pista, vai para uma livre.
+- O áudio cortado nos mesmos tempos (som separado ou voz de outro arquivo) muda junto.
+- A voz mantém o tom. **Change pitch** faz o tom subir ou descer com a velocidade.
+- Câmera lenta repete quadros; o app não cria quadros intermediários. Aninhados não têm velocidade: mude os clipes de dentro.
+- O ajuste de tom é feito pelo navegador na prévia e pelo FFmpeg na exportação: o tempo é o mesmo, mas o timbre pode ter diferenças pequenas, mais notáveis em velocidades extremas.
+
+## Atalhos
+
+Vários são iguais aos do CapCut. A lista completa está no painel da direita, sem nada selecionado, em **Shortcuts**.
+
+- **⇧C** divide todas as pistas na playhead; **S** divide só os clipes selecionados.
+- **A** seleciona tudo o que começa na playhead ou depois dela; **⇧A**, o que termina antes.
+- **⌘C**, **⌘X** e **⌘V** copiam, recortam e colam clipes na playhead, na mesma pista se houver lugar. Valem também entre projetos e aninhados, enquanto o app estiver aberto; fontes importadas não vão junto para outro projeto.
+- **⇧⌘C** e **⇧⌘V** copiam e aplicam a aparência: cores, efeitos, escala, som e animações de entrada e saída. Posição, tamanho, texto e keyframes não mudam.
+- **⌥⇧K** põe um keyframe na playhead em tudo o que já está animado no clipe; se nada estiver, em posição, escala, rotação e opacidade. **F7**, **F8** e **F9** mudam a curva dos keyframes que estão na playhead (entrada, saída e suave). Em alguns teclados é preciso segurar fn.
+- **Z** separa o áudio do vídeo selecionado.
+- **⌘+** e **⌘−** mudam o zoom da timeline, **⇧Z** mostra ela inteira, e **⇧⌘F** põe a prévia em tela cheia.
 
 ## Salvamento automático e recuperação
 

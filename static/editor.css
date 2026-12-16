@@ -237,3 +237,7 @@ body.grab,body.grab *{cursor:grabbing!important}
 @media (max-width:1080px){#bmcp span{max-width:0;overflow:hidden}#bmcp{gap:0}}
 .mcpbox h3{margin:16px 0 4px;font:650 14px/1.3 Inter,sans-serif}
 .mcpbox .capp{max-height:140px;margin:6px 0 8px;overflow-wrap:anywhere}
+
+/* velocidade */
+.tc .sp{position:relative;z-index:1;font-style:normal;font-size:10.5px;font-weight:700;line-height:1;padding:2px 4px;margin-left:8px;border-radius:4px;background:rgba(0,0,0,.6);color:#fff}
+.sps{margin:0 0 10px}.sps button{flex:1;padding:0 4px}.sps button[aria-pressed=true]{color:#ff8a70;border-color:var(--acc)}

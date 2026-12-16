@@ -9,6 +9,7 @@ export interface Clip {
   id: string; type: string; name: string; track: number; start: number; dur: number;
   p: Record<string, any>; kf: Record<string, Key[]>; inA: Anim; outA: Anim;
   srcIn: number; media: string | null; parent?: string | null;
+  /** velocidade de vídeo e áudio (1 = normal; ausente é 1): segundos de mídia por segundo de timeline */ speed?: number;
   /** aninhado: qual sequência de P.nests ele mostra */ nest?: string;
   /** só em flat(), nunca no projeto salvo: o aninhado que contém o clipe, o quadro e a pista dele */ up?: Clip; fr?: [number, number]; tm?: TrackMeta;
 }
@@ -91,7 +92,7 @@ export const BASE: Record<string, any> = {
   text: 'Your text', font: 'Inter', size: 96, weight: 800, ls: 0, lh: 1.2, align: 'center',
   blur: 0, bright: 1, contrast: 1, sat: 1, hue: 0, gray: 0, blend: 'normal',
   shX: 0, shY: 12, shB: 30, shC: '#000000', shA: 0, shN: 1, css: '', fit: 'cover',
-  vol: 1, fi: 0, fo: 0, mute: false, ...FX_DEF, ...GRADE_DEF, ...LAYER_DEF, ital: false, ...MASK_DEF,
+  vol: 1, fi: 0, fo: 0, mute: false, /** o tom muda junto com a velocidade */ vari: false, ...FX_DEF, ...GRADE_DEF, ...LAYER_DEF, ital: false, ...MASK_DEF,
   /** motion blur: ligado, e o obturador (1 = 180°) */ mb: false, mbA: 1,
   // 3D: inclinação, giro, profundidade, perspectiva, ponto de fuga (objeto ou tela) e espessura
   rx: 0, ry: 0, z: 0, persp: 1400, pvo: 'self', th: 0, thC: '#7a2413',
@@ -116,9 +117,15 @@ export function mk(type: string, o: any = {}, W = 1920, H = 1080): Clip {
   };
 }
 
+/** limites da velocidade. Fora deles o navegador não garante o som da prévia */
+export const SPEED = [.25, 4] as const;
+export const rate = (c: Clip) => c.speed || 1;
+/** instante da mídia que aparece lt segundos depois do começo do clipe */
+export const srcAt = (c: Clip, lt: number) => (c.srcIn || 0) + lt * rate(c);
+
 const normClips = (L: any[]): Clip[] => (L || []).map((c: any) => ({
   ...c, p: { ...BASE, ...c.p }, kf: c.kf || {}, inA: c.inA || { k: 'none', d: .5 }, outA: c.outA || { k: 'none', d: .4 },
-  srcIn: c.srcIn || 0, media: c.media ?? null, parent: c.parent ?? null,
+  srcIn: c.srcIn || 0, media: c.media ?? null, parent: c.parent ?? null, ...(c.speed !== undefined ? { speed: c.speed > 0 ? Math.max(SPEED[0], Math.min(SPEED[1], +c.speed)) : 1 } : {}),
 }));
 /** completa campos que projetos antigos não têm */
 export function normProject(raw: any): Project {

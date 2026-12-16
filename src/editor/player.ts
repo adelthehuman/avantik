@@ -1,7 +1,7 @@
 // Prévia de vídeo em tempo real: decodifica o arquivo original na placa (WebCodecs), aplica a cor no shader
 // e entrega cada quadro no canvas do clipe. O tempo quem manda é a timeline.
 import type { Clip } from '../engine/model';
-import { clamp } from '../engine/model';
+import { clamp, rate } from '../engine/model';
 import { Painter, Cube, isGraded, gradeAt } from '../engine/grade';
 
 export interface Vid { path: string; codec: string; desc: Uint8Array; off: Float64Array; size: Uint32Array; pts: Float64Array; key: Uint8Array; sw: number; sh: number; w: number; h: number; rot: number; hdr: '' | 'hlg' | 'pq'; deep: boolean; space: VideoColorSpaceInit }
@@ -101,7 +101,7 @@ export class VideoHost {
       if (s.vid !== v || !s.src || s.src.dead) { if (s.src?.dead && s.vid === v) continue; s.src?.close(); s.vid = v; s.sig = ''; const S = s, id = it.c.media!; s.src = new Source(v, this.H.read, () => this.paint(S), e => this.H.fail(id, e)) }
       // o som tem relógio próprio: a imagem acompanha o som do clipe para a fala não descolar
       let t = it.t; const m = it.media;
-      if (playing && it.show && m && !m.paused && m.readyState > 2) { const d = m.currentTime - it.t; if (Math.abs(d) < .25) s.off += (d - s.off) * .08; t += s.off } else s.off = 0;
+      if (playing && it.show && m && !m.paused && m.readyState > 2) { const d = m.currentTime - it.t; if (Math.abs(d) < .25 * Math.max(1, rate(it.c))) s.off += (d - s.off) * .08; t += s.off } else s.off = 0;
       s.src.want(Math.max(0, t), playing); this.paint(s);
     }
   }

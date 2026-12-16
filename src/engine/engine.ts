@@ -6,7 +6,7 @@ import { Node, Reel, Pose, Ease, flip, powIn, powOut, steps } from './anim';
 import {
   Clip, Project, Xf, EF, XF, FILTERS, SHAPES, raw, compose, rgba, usesFilter, polyClip, fillText,
   set3D, topOf, Hom, flat, span, marked,
-  BASE, MASKK, isMedia, trackMeta, shapePath, byId, FONTS_GOOGLE, FONTQ,
+  BASE, MASKK, isMedia, trackMeta, shapePath, byId, FONTS_GOOGLE, FONTQ, rate, srcAt,
 } from './model';
 import { pathD } from './path';
 import { gain, Rig } from './audio';
@@ -350,7 +350,7 @@ export class Engine {
       const c = e.c; if (!e.cv || !(c.type === 'video' || (e.img && isGraded(c))) || marked(this.P, c, 'off')) continue;
       const [a, b] = span(c), show = t >= a && t < b; if (!show && !(this.playing && a < b && t < a && t > a - .6)) continue; // abre o próximo clipe um pouco antes
       const o = show ? this.world(c) : null, lt = Math.max(0, Math.max(t, a) - c.start); let s = Math.abs(o?.scale || 1); for (let u = show ? c.up : undefined; u; u = u.up) s *= Math.abs(this.world(u)?.scale || 1);
-      L.push({ c, cv: e.cv, media: e.media, img: c.type === 'image' ? e.img : undefined, t: (c.srcIn || 0) + lt, lt, show, w: (o?.w || c.p.w) * s, h: (o?.h || c.p.h) * s, after: () => copyGhosts(e) });
+      L.push({ c, cv: e.cv, media: e.media, img: c.type === 'image' ? e.img : undefined, t: srcAt(c, lt), lt, show, w: (o?.w || c.p.w) * s, h: (o?.h || c.p.h) * s, after: () => copyGhosts(e) });
     }
     host.sync(L, this.playing);
   }
@@ -400,12 +400,12 @@ export class Engine {
       const m = e.media; if (!m) continue;
       const c = e.c, [a, b] = span(c), on = t >= a && t < b;
       if (!on) { if (!m.paused) m.pause(); continue }
-      const target = (c.srcIn || 0) + t - c.start;
+      const target = srcAt(c, t - c.start), sp = rate(c); if (m.playbackRate !== sp) m.playbackRate = sp; m.preservesPitch = !c.p.vari;
       const vol = marked(this.P, c, 'mute') ? 0 : Math.max(0, gain(c, t)), off = !vol;
       if (!this.opts.rig?.sync(m, c, vol, playing)) { m.muted = off; m.volume = Math.min(1, vol) }
       if (playing) {
         if (m.paused) { m.currentTime = target; m.play().catch(e => { if (e.name !== 'AbortError') note(e, 'AUD-004') }) } // AbortError: pausou antes de começar
-        else if (Math.abs(m.currentTime - target) > .25) m.currentTime = target;
+        else if (Math.abs(m.currentTime - target) > .25 * Math.max(1, sp)) m.currentTime = target;
       } else { if (!m.paused) m.pause(); if (Math.abs(m.currentTime - target) > .03) m.currentTime = target }
     }
   }

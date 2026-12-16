@@ -1,7 +1,7 @@
 // Tratamento de som: equalizador e compressor. O mesmo grafo Web Audio roda na prévia (ao vivo)
 // e na exportação (OfflineAudioContext), então o que se ouve no editor é o que sai no arquivo.
 import type { Clip } from './model';
-import { kv, EQ_DEF, COMP_DEF } from './model';
+import { kv, EQ_DEF, COMP_DEF, rate, srcAt } from './model';
 import { note } from '../errors';
 
 export const RATE = 48000;
@@ -117,19 +117,22 @@ export class Rig {
 /**
  * Processa o som de um clipe inteiro. getPcm devolve estéreo intercalado a 48 kHz; put recebe o resultado em ordem.
  * Vai em blocos de 5 minutos; cada bloco começa 3 s antes para os filtros e o compressor já chegarem estabilizados.
+ * Com velocidade, o ajuste de tempo não cai igual em dois blocos: 20 ms de passagem entre um e outro evitam o estalo.
  */
-export async function bake(c: Clip, getPcm: (at: number, dur: number) => Promise<Float32Array>, put: (b: Float32Array) => Promise<unknown>) {
-  const N = Math.round(c.dur * RATE), BLOCK = 300 * RATE, PRE = 3 * RATE;
+export async function bake(c: Clip, getPcm: (at: number, dur: number, speed: number, vari: boolean) => Promise<Float32Array>, put: (b: Float32Array) => Promise<unknown>) {
+  const N = Math.round(c.dur * RATE), BLOCK = 300 * RATE, PRE = 3 * RATE, X = rate(c) === 1 ? 0 : RATE / 50; let tail: Float32Array | null = null;
   for (let s = 0; s < N; s += BLOCK) {
-    const n = Math.min(BLOCK, N - s), pre = Math.min(s, PRE), len = n + pre, t0 = (s - pre) / RATE;
+    const n = Math.min(BLOCK, N - s), pre = Math.min(s, PRE), more = Math.min(X, N - s - n), len = n + pre + more, t0 = (s - pre) / RATE;
     const ctx = new OfflineAudioContext(2, len, RATE); await loadWorklet(ctx);
-    const pcm = await getPcm((c.srcIn || 0) + t0, len / RATE), buf = ctx.createBuffer(2, len, RATE);
+    const pcm = await getPcm(srcAt(c, t0), len / RATE, rate(c), !!c.p.vari), buf = ctx.createBuffer(2, len, RATE);
     for (let ch = 0; ch < 2; ch++) { const d = buf.getChannelData(ch), m = Math.min(len, pcm.length >> 1); for (let i = 0; i < m; i++) d[i] = pcm[i * 2 + ch] }
     const src = ctx.createBufferSource(); src.buffer = buf;
     const C = new Chain(ctx, src, ctx.destination, false); C.set(c.p);
     { const k = Math.max(2, Math.round(len / RATE * 200) + 1), cv = new Float32Array(k); for (let i = 0; i < k; i++) cv[i] = gain(c, c.start + t0 + i / (k - 1) * len / RATE); C.out.gain.setValueCurveAtTime(cv, 0, len / RATE) }
     src.start(); const r = await ctx.startRendering(), a = r.getChannelData(0), b = r.getChannelData(1), o = new Float32Array(n * 2);
     for (let i = 0; i < n; i++) { o[i * 2] = a[i + pre]; o[i * 2 + 1] = b[i + pre] }
+    if (tail) for (let i = 0; i < Math.min(tail.length, o.length); i++) { const u = (i >> 1) / (tail.length >> 1); o[i] = tail[i] * (1 - u) + o[i] * u }
+    tail = more ? new Float32Array(more * 2) : null; if (tail) for (let i = 0; i < more; i++) { tail[i * 2] = a[i + pre + n]; tail[i * 2 + 1] = b[i + pre + n] }
     await put(o);
   }
 }
