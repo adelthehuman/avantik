@@ -1,6 +1,6 @@
 # Avantik
 
-Editor de vídeo e animação para Mac (Electron + TypeScript), com o objetivo de substituir o CapCut. Leia o `README.md` para saber o que cada recurso faz.
+Editor de vídeo e animação para Mac (Electron + TypeScript), com o objetivo de substituir o CapCut. Leia o `docs/MANUAL.md` para saber o que cada recurso faz. O `README.md` é a apresentação do projeto no GitHub, em inglês: só entra nele o que já funciona, e o que falta fica em "Coming next".
 
 ## Comandos
 
@@ -15,16 +15,21 @@ Não há testes automáticos no repositório. `EDITOR_TEST=1` abre a janela sem 
 
 - `src/main`: processo principal. `main.ts` (janela, menus, arquivos, exportação, salvamento automático), `media.ts` (ffmpeg, proxies, HDR), `pipe.ts` (leitura de quadros em outra linha de execução), `preload.ts` (ponte `window.api`)
 - `src/engine`: motor, usado igual na prévia e na exportação. `model.ts` (projeto, clipes, curvas), `anim.ts` (animação), `engine.ts` (monta o DOM), `motion.ts` (motion blur e máscaras), `grade.ts` (cor, LUT e HDR na placa de vídeo), `audio.ts` (EQ e compressor)
-- `src/editor`: interface. `app.ts` (timeline, painéis, atalhos, arquivos), `player.ts` (vídeo em tempo real), `shapes.ts`, `fonts.ts`, `sound.ts`
+- `src/editor`: interface. `app.ts` (timeline, painéis, atalhos, arquivos), `player.ts` (vídeo em tempo real), `shapes.ts`, `fonts.ts`, `sound.ts`, `nest.ts` (aninhados: juntar, abrir, desfazer), `faults.ts` (erros na tela)
+- `src/mcp`: conexão com o Claude. `spec.ts` (ferramentas e limites das propriedades), `bridge.ts` (ponte stdio, vira `dist/mcp.js` e roda fora do Electron); `src/main/mcp.ts` (soquete) e `src/editor/mcp.ts` (executa no projeto aberto)
+- `src/errors.ts`: catálogo de erros; `src/main/log.ts`: registro em arquivo e relatos
 - `src/render/render.ts`: página escondida que desenha os quadros da exportação
 
 ## Regras
 
-- Interface em inglês; comentários, README e commits em português.
+- Interface em inglês; comentários, manual e commits em português; `README.md` em inglês.
 - Prévia e exportação têm de sair idênticas: não crie um caminho de desenho só para uma delas.
 - O valor de uma animação depende só do instante. A exportação desenha trechos em paralelo, em janelas separadas.
 - As cópias do motion blur usam `matrix()` plana. `matrix3d` cria camadas enormes, esgota a memória de vídeo e apaga a interface.
 - FFmpeg: o app leva o seu (`ffmpeg/build.sh`, LGPL). Nada que dependa de parte GPL pode ser obrigatório; x264 e x265 só pelo ffmpeg do sistema (`softFFmpeg`). `AVANTIK_FFMPEG=sistema` ou `=embutido` força um dos dois nos testes.
+- Erros: sempre `AvantikError`, com código de `src/errors.ts`. Um código publicado não muda de sentido nem é reaproveitado. No processo principal, canais só por `handle()` (`log.ts`); na interface, `api` de `faults.ts` e `showError` (interrompe), `tellError` (avisa) ou `note` (só registra). `catch` vazio só com o motivo num comentário. Nome de arquivo vai em `about`, nunca em `detail`.
+- MCP: desligado por padrão. Toda mudança passa por `edit()`: tudo ou nada, um passo do desfazer, pista trancada recusada. Propriedade nova no modelo entra também em `GROUPS` (`src/mcp/spec.ts`). Pedido inválido é `Refuse`, com o que fazer; `AvantikError` só para defeito. Só devolver caminho dos arquivos que o próprio pedido gravou. Caminhos são conferidos em `paths()` (`src/main/mcp.ts`): nada é substituído sem `overwrite`, e mídia do projeto, nunca.
+- Aninhados: o conteúdo fica em `P.nests`; motor, som e exportação só veem `flat(P)`, com os clipes de dentro já no tempo de fora (`up`, `span()`, `gain()`, `marked()`). `flat` roda uma vez só: abrir duas vezes o mesmo projeto duplica os tempos. No editor, `P` é a timeline aberta; para salvar, exportar ou procurar no projeto todo, use `nst.whole()` e `nst.seqs()`, e para trocar de projeto, `nst.load()`. Limite de 3 níveis (`NEST_MAX`).
 - Curvas: uma tabela só (`EF`, em `model.ts`), para imagem, som e cor.
 - Não volte a usar o GSAP: a licença dele restringe editores visuais de animação. Confira a licença antes de adicionar qualquer dependência.
 - `projects/` tem trabalho pessoal e fica fora do Git, menos `relogio-laptop-controle`, que o `pack.mjs` embute como exemplo. Nunca sobrescreva os projetos de lá; teste com cópias.
