@@ -22,7 +22,7 @@ Não há testes automáticos no repositório. `EDITOR_TEST=1` abre a janela sem 
 
 ## Regras
 
-- Interface em inglês; comentários, manual e commits em português; `README.md` em inglês.
+- Interface em inglês; comentários, manual e commits em português; `README.md` em inglês, com a tradução em `README.pt-BR.md`: mudou um, mude o outro.
 - Prévia e exportação têm de sair idênticas: não crie um caminho de desenho só para uma delas.
 - O valor de uma animação depende só do instante. A exportação desenha trechos em paralelo, em janelas separadas.
 - As cópias do motion blur usam `matrix()` plana. `matrix3d` cria camadas enormes, esgota a memória de vídeo e apaga a interface.
@@ -31,5 +31,5 @@ Não há testes automáticos no repositório. `EDITOR_TEST=1` abre a janela sem 
 - MCP: desligado por padrão. Toda mudança passa por `edit()`: tudo ou nada, um passo do desfazer, pista trancada recusada. Propriedade nova no modelo entra também em `GROUPS` (`src/mcp/spec.ts`). Pedido inválido é `Refuse`, com o que fazer; `AvantikError` só para defeito. Só devolver caminho dos arquivos que o próprio pedido gravou. Caminhos são conferidos em `paths()` (`src/main/mcp.ts`): nada é substituído sem `overwrite`, e mídia do projeto, nunca.
 - Aninhados: o conteúdo fica em `P.nests`; motor, som e exportação só veem `flat(P)`, com os clipes de dentro já no tempo de fora (`up`, `span()`, `gain()`, `marked()`). `flat` roda uma vez só: abrir duas vezes o mesmo projeto duplica os tempos. No editor, `P` é a timeline aberta; para salvar, exportar ou procurar no projeto todo, use `nst.whole()` e `nst.seqs()`, e para trocar de projeto, `nst.load()`. Limite de 3 níveis (`NEST_MAX`).
 - Curvas: uma tabela só (`EF`, em `model.ts`), para imagem, som e cor.
-- Não volte a usar o GSAP: a licença dele restringe editores visuais de animação. Confira a licença antes de adicionar qualquer dependência.
+- Não volte a usar o GSAP: a licença dele restringe editores visuais de animação. O Avantik é GPL-3.0: confira se a licença é compatível antes de adicionar qualquer dependência.
 - `projects/` tem trabalho pessoal e fica fora do Git, menos `relogio-laptop-controle`, que o `pack.mjs` embute como exemplo. Nunca sobrescreva os projetos de lá; teste com cópias.

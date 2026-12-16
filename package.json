@@ -5,6 +5,7 @@
   "description": "Editor de vídeo e motion graphics para Mac",
   "main": "dist/main.js",
   "private": true,
+  "license": "GPL-3.0-only",
   "scripts": {
     "build": "node build.mjs",
     "typecheck": "tsc --noEmit",

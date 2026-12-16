@@ -1,6 +1,8 @@
 # Avantik
 
-**The video editor where humans and AI edit together.**
+**English** · [Português](README.pt-BR.md)
+
+**The open-source video editor where humans and AI edit together.**
 
 Avantik is a Mac editor for people who want CapCut's speed with After Effects-style animation, without subscriptions, locked project files or telemetry.
 
@@ -35,7 +37,7 @@ Don't like AI? Cool. The connection is off until you turn it on, and Avantik is 
 
 ## Your files are yours
 
-Projects are open JSON. No account, no telemetry, no update that can lock you out of your own work. If you connect Claude, what it reads from your project, frames and captions included, goes to your own Claude account.
+Avantik is free software and projects are open JSON. No account, no telemetry, no update that can lock you out of your own work. If you connect Claude, what it reads from your project, frames and captions included, goes to your own Claude account.
 
 ## Build it
 
@@ -51,6 +53,10 @@ npm run app        # creates Avantik.app in this folder
 To connect Claude, open **File › Claude Connection…**, turn it on and copy the command it shows.
 
 The full manual, with every feature and command, is in [docs/MANUAL.md](docs/MANUAL.md) (in Portuguese).
+
+## License
+
+Copyright © 2026 Adel The Human. Avantik is free software under the [GNU General Public License v3.0](LICENSE): you can use, study, change and share it, and versions you distribute must stay under the same license, with their source code. The FFmpeg that ships inside the app is a separate program under the LGPL.
 
 ## Status
 

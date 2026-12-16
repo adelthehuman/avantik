@@ -1,0 +1,63 @@
+# Avantik
+
+[English](README.md) · **Português**
+
+**O editor de vídeo de código aberto em que pessoas e IA editam juntas.**
+
+O Avantik é um editor para Mac, para quem quer a rapidez do CapCut com animação no estilo do After Effects, sem assinatura, sem arquivos de projeto trancados e sem telemetria.
+
+Corte um reel em minutos. Depois vá mais fundo: keyframes, vínculos (parenting), nulos, 3D, máscaras, motion blur, timelines aninhadas, camadas de efeitos, cor com LUTs. Tudo numa timeline só, sem ficar indo e voltando entre programas.
+
+## Dois editores, uma timeline
+
+O Claude pode trabalhar dentro do seu projeto aberto, pelo servidor MCP que já vem no Avantik. Selecione um título, diga "faça girar mais rápido na entrada" e veja mudar na hora. Ele corta, anima, legenda, importa, salva e exporta, e olha quadros de verdade para conferir o próprio trabalho. Toda edição da IA entra no mesmo histórico que as suas: ⌘Z desfaz.
+
+Não gosta de IA? Sem problema. A conexão fica desligada até você ligar, e o Avantik é um editor completo sozinho. A IA é a coeditora; quem dirige é você.
+
+## O que ele já faz
+
+- Timeline com várias pistas, cortes que fecham o espaço, divisão, ímã e 200 passos de desfazer
+- Keyframes, animações prontas, vínculos, nulos e 3D com câmera
+- Timelines aninhadas, com até 3 níveis
+- Formas, caneta, importação de SVG e qualquer fonte instalada no Mac
+- Máscaras, motion blur, modos de mesclagem e camadas de efeitos (separação RGB, brilho, grão, vinheta)
+- Cor com LUTs `.cube`, e vídeo HDR (HLG/PQ) convertido para cor padrão em tempo real
+- Equalizador e compressor, idênticos na prévia e na exportação
+- Versões a partir de uma planilha CSV, como os modelos com dados do After Effects
+- Exportação rápida, em paralelo e pelo chip do Mac: H.264, HEVC, ProRes, e ProRes 4444 com transparência
+- Exportação de legendas em `.srt` e `.txt`
+- Conexão com o Claude (MCP), com aviso de estado na barra de cima
+- Salvamento automático com recuperação após queda, e erros claros, com código e registro local
+
+## O que vem por aí
+
+- 🤝 Painel da IA coeditora dentro do app, com marcadores de foco e predefinições compartilhadas
+- 🎙️ Ferramentas locais, sem gastar tokens: legendas automáticas, corte de silêncios, detecção de batidas, volume, limpeza de voz
+- 🐧 Versões para Windows e Linux
+
+## Seus arquivos são seus
+
+O Avantik é software livre, e os projetos são JSON aberto. Sem conta, sem telemetria, sem atualização que tranque você fora do próprio trabalho. Se você conectar o Claude, o que ele lê do projeto, inclusive quadros e legendas, vai para a sua conta do Claude.
+
+## Como instalar
+
+Você precisa de um Mac com Apple Silicon, [Node.js](https://nodejs.org) e as ferramentas de linha de comando do Xcode. Ainda não há uma versão pronta para baixar.
+
+```bash
+npm install
+brew install libvpx opus dav1d
+ffmpeg/build.sh    # compila o FFmpeg que vai dentro do app (cerca de um minuto)
+npm run app        # gera o Avantik.app nesta pasta
+```
+
+Para conectar o Claude, abra **File › Claude Connection…**, ligue e copie o comando que aparece.
+
+O manual completo, com todos os recursos e comandos, está em [docs/MANUAL.md](docs/MANUAL.md).
+
+## Licença
+
+Copyright © 2026 Adel The Human. O Avantik é software livre sob a [GNU General Public License v3.0](LICENSE): você pode usar, estudar, mudar e compartilhar, e as versões que você distribuir precisam continuar sob a mesma licença, com o código-fonte. O FFmpeg que vai dentro do app é um programa separado, sob a LGPL.
+
+## Estado
+
+Pré-alfa. Usado todo dia em trabalho real para clientes, mas mudando rápido. Faça cópias dos seus projetos.
