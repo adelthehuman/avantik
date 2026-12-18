@@ -9,6 +9,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
+import { promisify } from 'node:util';
 import { AvantikError, note } from '../errors';
 import { FFMPEG, ffError, probe, Info, image } from './media';
 
@@ -99,7 +100,10 @@ export function matteInfo(file: string, quality: string): { fps: number; w: numb
   const o = openFile(p); return o ? { fps: o.fps, w: o.w, h: o.h, segs: segInfo(o) } : null;
 }
 
-export function matteFrame(file: string, quality: string, t: number): { w: number; h: number; data: Uint8Array } | null {
+const inflate = promisify(zlib.inflate);
+const readAt = (fd: number, n: number, at: number) => new Promise<Buffer>((res, rej) => { const b = Buffer.alloc(n); fs.read(fd, b, 0, n, at, (e, got) => e ? rej(e) : got === n ? res(b) : rej(new Error('short read'))) });
+/** um quadro da máscara. Lê e descompacta fora da linha principal: na reprodução são 2 ou 3 por quadro de vídeo, e o processo principal tem de seguir livre */
+export async function matteFrame(file: string, quality: string, t: number): Promise<{ w: number; h: number; data: Uint8Array } | null> {
   if (process.platform !== 'darwin' || (quality !== 'fast' && quality !== 'balanced' && quality !== 'accurate')) return null;
   const p = pathFor(file, quality); if (!p || !fs.existsSync(p)) return null;
   const o = openFile(p); if (!o) return null;
@@ -111,13 +115,11 @@ export function matteFrame(file: string, quality: string, t: number): { w: numbe
   try {
     const start = seg.base + seg.index[i], end = i + 1 < seg.n ? seg.base + seg.index[i + 1] : seg.end;
     if (end < start || end > o.size) return null;
-    const z = Buffer.alloc(end - start);
-    if (fs.readSync(o.fd, z, 0, z.length, start) !== z.length) return null;
-    const px = zlib.inflateSync(z);
+    const px = await inflate(await readAt(o.fd, end - start, start));
     if (px.length !== o.w * o.h) return null;
     lru.set(key, px); while (lru.size > 48) lru.delete(lru.keys().next().value!);
     return { w: o.w, h: o.h, data: px };
-  } catch { forget(p); return null } // leitura falhou: da próxima vez abre de novo, ou segue sem máscara
+  } catch { if (opens.get(p) === o) forget(p); return null } // leitura falhou (ou o arquivo foi trocado no meio): da próxima vez abre de novo, ou segue sem máscara
 }
 
 /** apaga máscaras sem uso há 30 dias e restos de gerações interrompidas */

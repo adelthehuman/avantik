@@ -10,7 +10,7 @@ Cut a reel in minutes. Then go deeper: keyframes, parenting, nulls, 3D, masks, m
 
 ## Two editors, one timeline
 
-Claude can work inside your open project, through Avantik's built-in MCP server. Select a title, say "make it spin in faster", and watch it change live. It can cut across every track at once, change speed, animate, caption, import, save and export, and look at real frames to check its own work. Every AI edit shares your undo history: ⌘Z takes it back.
+Claude can work inside your open project, through Avantik's built-in MCP server. Select a title, say "make it spin in faster", and watch it change live. It can cut across every track at once, change speed, animate, cut out the person, draw free shapes and masks, transcribe captions on your Mac, import, save and export, and look at real frames to check its own work. Every AI edit shares your undo history: ⌘Z takes it back.
 
 Don't like AI? Cool. The connection is off until you turn it on, and Avantik is a complete editor on its own. The AI is the co-editor; you're the director.
 
@@ -36,6 +36,7 @@ Don't like AI? Cool. The connection is off until you turn it on, and Avantik is 
 - Caption export to `.srt` and `.txt`
 - Local Whisper captions: phrases timed from word timings, transcribed on your Mac with Metal acceleration
 - A captions list that follows the timeline: edit in place, ⌘Enter for a second line, Enter to split a caption at the word Whisper heard
+- Caption tracks that always stay in front of every other track, one button to give every caption the position and scale of the one you placed, and an ALL CAPS toggle that keeps the original text
 - Interface in English or Brazilian Portuguese, three interface sizes, and one place to see and clear caches and downloaded models
 - Claude connection (MCP), with a status indicator in the top bar. One call can change many clips or write a whole animation
 - Autosave with crash recovery, and clear error messages with codes and local logs
@@ -65,7 +66,7 @@ To connect Claude, open **File › Claude Connection…**, turn it on and copy t
 
 ## Local Whisper captions
 
-Click **Whisper captions**, or choose **File › Generate Captions with Whisper…**, to transcribe a video clip on the timeline. Avantik groups Whisper's word timings into short phrases and adds one editable text clip per phrase, following the clip's in-point and speed. If the clip has **Isolate voice** on, Whisper hears only the voice. The **Captions** list, on the left bar, shows them in timeline order to edit, split or delete. **Export captions** saves them as SRT.
+Click **Whisper captions**, or choose **File › Generate Captions with Whisper…**, to transcribe a video clip on the timeline. Avantik groups Whisper's word timings into short phrases and adds one editable text clip per phrase on a caption track, following the clip's in-point and speed. If the clip has **Isolate voice** on, Whisper hears only the voice. The **Captions** list, on the left bar, shows them in timeline order to edit, split or delete. **Export captions** saves them as SRT.
 
 On first use, Avantik builds [whisper.cpp](https://github.com/ggml-org/whisper.cpp) v1.9.6 with Metal and downloads the multilingual `large-v3-turbo-q5_0` model (about 550 MB), checking its hash. If CMake is missing, it downloads the official macOS build (about 90 MB) and checks its SHA-256. Git and the Xcode Command Line Tools must be installed. Everything stays in `~/Library/Application Support/Avantik/Whisper`, and the audio never leaves your Mac. Word timing comes from whisper.cpp's DTW alignment, which stays steady over background music. Review the captions before delivery: the model can still mishear a word.
 

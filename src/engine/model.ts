@@ -23,7 +23,7 @@ export interface Media { kind: 'image' | 'video' | 'audio'; name: string; path?:
 export interface FontRef { family: string; path?: string; url?: string }
 export interface DataSet { cols: string[]; rows: string[][]; row: number; name?: string }
 /** estado de uma pista: nome, visuais ocultos, som mudo, travada, e como a pista de vídeo aparece na timeline */
-export interface TrackMeta { name?: string; off?: boolean; mute?: boolean; lock?: boolean; view?: 'film' | 'wave' }
+export interface TrackMeta { name?: string; off?: boolean; mute?: boolean; lock?: boolean; view?: 'film' | 'wave'; /** pista de legenda: fica sempre acima das outras pistas de imagem (capsUp) */ cap?: boolean }
 export interface Project {
   /** tracks/vt: pistas de vídeo (a de índice maior fica na frente). atracks/at: pistas de áudio, com numeração própria. */
   atracks: number; vt: TrackMeta[]; at: TrackMeta[];
@@ -141,7 +141,7 @@ export const BASE: Record<string, any> = {
   /** recorte da mídia: fração cortada de cada lado (0 a 0,9). Não é keyframe */ crL: 0, crT: 0, crR: 0, crB: 0,
   /** recorte de pessoa, em vídeo ou foto: ligado, e a qualidade da máscara já gerada. Não é keyframe */ cut: false, cutQ: '',
   vol: 1, fi: 0, fo: 0, mute: false, /** o tom muda junto com a velocidade */ vari: false,
-  /** voz separada pelo Mac: '' deixa o som como está, 'isolate' fica só a voz, 'remove' tira a voz. Não é keyframe */ voice: '', ...FX_DEF, ...GRADE_DEF, ...LAYER_DEF, ital: false, ...MASK_DEF,
+  /** voz separada pelo Mac: '' deixa o som como está, 'isolate' fica só a voz, 'remove' tira a voz. Não é keyframe */ voice: '', ...FX_DEF, ...GRADE_DEF, ...LAYER_DEF, ital: false, /** texto em maiúsculas só na tela: o texto guardado não muda */ upper: false, ...MASK_DEF,
   /** motion blur: ligado, e o obturador (1 = 180°) */ mb: false, mbA: 1,
   /** tremor: no clipe, soma na posição e na rotação; na camada de efeito, vai para os elementos das pistas de baixo. skI, skS, skX, skY e skR aceitam keyframe */
   skOn: false, skI: 0, skS: 8, skX: 1, skY: 1, skR: 0, skSeed: 1, skSm: 0,
@@ -173,6 +173,7 @@ export const cleanName = (s: string) => String(s || '').replace(/[\\/:*?"<>|]/g,
 /** limites da velocidade. Fora deles o navegador não garante o som da prévia */
 export const SPEED = [.25, 4] as const;
 /** qualidades da máscara de pessoa. Cada uma tem o seu arquivo */ export const CUT_Q = ['fast', 'balanced', 'accurate'] as const;
+export type CutQ = typeof CUT_Q[number];
 export const rate = (c: Clip) => c.speed || 1;
 /** instante da mídia que aparece lt segundos depois do começo do clipe */
 export const srcAt = (c: Clip, lt: number) => (c.srcIn || 0) + lt * rate(c);
@@ -240,6 +241,17 @@ const normClips = (L: any[]): Clip[] => (L || []).map((c: any) => {
   if (tr) o.trans = tr; else delete o.trans; return o;
 });
 /** completa campos que projetos antigos não têm */
+/** leva as pistas de legenda para cima de todas as outras pistas de imagem, sem mudar a ordem entre elas. true se mudou algo.
+ *  Assim prévia e exportação, que desenham pela ordem das pistas, põem a legenda na frente sem caminho próprio */
+export function capsUp(S: { tracks: number; vt: TrackMeta[]; clips: Clip[] }): boolean {
+  const n = S.tracks, M = S.vt, cap = (i: number) => !!M[i]?.cap; let bad = false, seen = false;
+  for (let i = 0; i < n; i++) { if (cap(i)) seen = true; else if (seen) { bad = true; break } }
+  if (!bad) return false;
+  const order = [...Array(n).keys()].filter(i => !cap(i)).concat([...Array(n).keys()].filter(cap)), to = new Map(order.map((from, i) => [from, i]));
+  const old = M.slice(); for (let i = 0; i < n; i++) M[i] = old[order[i]] || {}; M.length = Math.min(M.length, n);
+  for (const c of S.clips) if (!isA(c)) c.track = to.get(c.track) ?? c.track;
+  return true;
+}
 export function normProject(raw: any): Project {
   const pr = raw.proj ? raw.proj : raw;
   const media = { ...(raw.media || {}), ...(pr.media || {}) };
@@ -251,6 +263,7 @@ export function normProject(raw: any): Project {
   };
   for (const [id, q] of Object.entries<any>(pr.nests || {})) P.nests[id] = { W: q.W || P.W, H: q.H || P.H, tracks: q.tracks || 1, atracks: q.atracks || 1, vt: q.vt || [], at: q.at || [], clips: normClips(q.clips) };
   if (pr.open?.length) P.open = pr.open;
+  for (const S of [P, ...Object.values(P.nests)]) capsUp(S);
   for (const m of Object.values(P.media)) { delete (m as any).img; delete (m as any).play }
   const metas = [...P.vt, ...P.at, ...Object.values(P.nests).flatMap(q => [...q.vt, ...q.at])];
   for (const m of metas) if (m && m.view && m.view !== 'film' && m.view !== 'wave') delete m.view;
