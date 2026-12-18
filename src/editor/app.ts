@@ -1621,8 +1621,8 @@ async function whisperCaptions() {
   const form = document.createElement('div'); form.className = 'f w';
   const l1 = document.createElement('label'); l1.textContent = 'Video clip'; form.append(l1, sourceSel);
   const l2 = document.createElement('label'); l2.textContent = 'Spoken language'; form.append(l2, language);
-  const privacy = document.createElement('p'); privacy.className = 'hint'; privacy.textContent = 'Audio is transcribed on this Mac and is never uploaded. Whisper word timings are grouped into readable, editable caption phrases. The first setup downloads the engine and a roughly 550 MB model.'; form.append(privacy);
-  dialog('Generate captions', [form], [['Cancel', closeDlg], ['Continue', () => { const c = vids[+sourceSel.value], lang = language.value; onCloseDlg = null; closeDlg(); void runWhisper(c, lang) }, true]]);
+  const privacy = document.createElement('p'); privacy.className = 'hint'; privacy.textContent = 'Audio is transcribed on this Mac and is never uploaded. Whisper word timings are grouped into readable, editable caption phrases. The first setup downloads the engine and a roughly 550 MB model.'; // fora da grade do formulário, na largura toda
+  dialog('Generate captions', [form, privacy], [['Cancel', closeDlg], ['Continue', () => { const c = vids[+sourceSel.value], lang = language.value; onCloseDlg = null; closeDlg(); void runWhisper(c, lang) }, true]]);
 }
 function whisperProgressDialog(title: string, initial: string) {
   const p = document.createElement('p'); p.setAttribute('role', 'status'); p.textContent = initial;
