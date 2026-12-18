@@ -43,6 +43,7 @@ export const CATALOG = {
   'AUD-003': ['The compressor did not start', 'The preview plays without the compressor.', 'Reopen the project to hear it.'],
   'AUD-004': ['The sound did not play', 'A clip could not play its sound in the preview.', 'Check the sound output in System Settings > Sound, then pause and play again.'],
   'AUD-005': ['The sound could not be mixed', 'The export stopped while preparing the sound.', 'Mute the audio clips one at a time to find the one that fails, then convert it to WAV.'],
+  'AUD-006': ['The voice could not be separated', 'Avantik could not isolate or remove the voice in this clip, so it plays with its original sound.', 'Turn Voice off and on again. Separating the voice works on a Mac with macOS 13 or later.'],
 
   'IMP-001': ['The LUT could not be used', 'The .cube file is incomplete or is not a 3D LUT.', 'Export the LUT again as a 3D .cube file with 33 or 65 points.'],
   'IMP-002': ['LUT not found', 'A LUT used in this project is no longer in its folder.', 'Put the .cube file back, or pick another LUT under Effects > Color and LUT.'],

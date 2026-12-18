@@ -1,0 +1,67 @@
+// Settings: língua da interface, tamanho da interface, caches e modelos baixados.
+// Língua e tamanho ficam no localStorage; os caches e os modelos são pastas nos dados do app, medidas e apagadas pelo processo principal.
+import { api, showError } from './faults';
+
+/** fator de zoom da janela inteira para cada tamanho da interface */
+export const SIZES: Record<string, [string, number]> = { small: ['Small', .9], normal: ['Normal', 1], large: ['Large', 1.15] };
+export const uiSize = () => { const s = localStorage.getItem('uiSize') || 'normal'; return SIZES[s] ? s : 'normal' };
+export const applySize = () => api.setZoom(SIZES[uiSize()][1]);
+export const LANGS: Record<string, string> = { en: 'English', 'pt-BR': 'Português (Brasil)' };
+export const uiLang = () => { const l = localStorage.getItem('lang') || 'en'; return LANGS[l] ? l : 'en' };
+
+interface Ctx {
+  dialog(title: string, body: (Node | string)[], btns: [string, () => void, boolean?][]): void;
+  closeDlg(): void; toast(s: string): void;
+  /** a língua mudou: traduz a janela e o menu */ lang(l: string): void;
+  /** uma parte foi apagada: a interface esquece o que apontava para lá */ cleared(kind: string): void;
+}
+type Store = 'previews' | 'voice' | 'masks' | 'model' | 'engine';
+const STORES: [Store, string, string][] = [
+  ['previews', 'Preview copies', 'Light copies and extracted sound used to play the timeline. They are made again when you play.'],
+  ['voice', 'Voice isolation', 'Separated voice and background sound. Made again when a clip with Voice on needs them.'],
+  ['masks', 'Person masks', 'Background removal masks. Clips with Person turned on lose the cutout until you make the mask again.'],
+];
+const MODELS: [Store, string, string][] = [
+  ['model', 'Whisper model', 'large-v3-turbo, used for Whisper captions. Downloaded again the next time you generate captions.'],
+  ['engine', 'Whisper engine', 'whisper.cpp built for this Mac, and CMake if it was downloaded. Built again the next time you generate captions.'],
+];
+const size = (n: number) => n >= 1e9 ? (n / 1e9).toFixed(1) + ' GB' : n >= 1e6 ? Math.round(n / 1e6) + ' MB' : n > 0 ? '< 1 MB' : 'Empty';
+const el = (tag: string, cls = '', text = '') => { const e = document.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e };
+
+export function openSettings(X: Ctx) {
+  const pick = (label: string, id: string, opts: Record<string, string>, v: string, on: (v: string) => void) => {
+    const f = el('div', 'f w'), l = el('label', '', label), s = el('select') as HTMLSelectElement; l.setAttribute('for', id); s.id = id;
+    for (const [k, t] of Object.entries(opts)) { const o = el('option', '', t) as HTMLOptionElement; o.value = k; if (k === v) o.selected = true; s.append(o) }
+    s.onchange = () => on(s.value); f.append(l, s); return f;
+  };
+  const lang = pick('Language', 'setlang', LANGS, uiLang(), v => { localStorage.setItem('lang', v); X.lang(v) });
+  // o nome da língua aparece nela mesma: quem não lê inglês acha a sua
+  for (const o of lang.querySelectorAll('option')) o.setAttribute('translate', 'no');
+  const sz = pick('Interface size', 'setsize', Object.fromEntries(Object.entries(SIZES).map(([k, v]) => [k, v[0]])), uiSize(), v => { localStorage.setItem('uiSize', v); applySize() });
+  const rows = (list: [Store, string, string][]) => {
+    const box = el('div', 'stores');
+    for (const [k, name, hint] of list) {
+      const r = el('div', 'store'), txt = el('div'), amt = el('span', 'amt', '…'), b = el('button', '', k === 'model' || k === 'engine' ? 'Delete' : 'Clear') as HTMLButtonElement;
+      txt.append(el('b', '', name), el('p', 'hint', hint)); r.append(txt, amt, b); r.dataset.store = k; box.append(r);
+      b.onclick = async () => {
+        b.disabled = true;
+        try {
+          const res: { busy: boolean } = await api.clearStore(k);
+          if (res.busy) X.toast(k === 'model' || k === 'engine' ? 'Wait for Whisper to finish' : 'Wait for the export to finish');
+          else { X.cleared(k); X.toast(`Cleared: ${name}`) }
+        } catch (e) { showError(e, 'APP-008') }
+        await measure();
+      };
+    }
+    return box;
+  };
+  const caches = rows(STORES), models = rows(MODELS);
+  const measure = async () => {
+    try {
+      const s: Record<Store, number> = await api.storage();
+      for (const r of [...caches.children, ...models.children] as HTMLElement[]) { const n = s[r.dataset.store as Store] || 0; r.querySelector('.amt')!.textContent = size(n); (r.querySelector('button') as HTMLButtonElement).disabled = !n }
+    } catch (e) { showError(e, 'APP-008') }
+  };
+  X.dialog('Settings', [lang, sz, el('h3', 'sett', 'Storage'), caches, el('h3', 'sett', 'Downloaded models'), models], [['Close', X.closeDlg, true]]);
+  void measure();
+}

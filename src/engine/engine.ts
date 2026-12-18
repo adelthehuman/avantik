@@ -68,12 +68,14 @@ export type Entry = { c: Clip; V: HTMLElement; G?: HTMLElement; /** animações 
   /** 3D: pv = câmera da árvore (só no clipe do topo), K = escala em profundidade, X = camadas da espessura */ pv?: HTMLElement; K?: HTMLElement; X?: HTMLElement;
   /** posição do clipe em qualquer instante, para motion blur e máscaras */ pt?: Pose;
   /** motion blur: amostras, ou filtro quando não dá para copiar */ gh?: { g: HTMLElement; L: HTMLElement[] }; bf?: { el: HTMLElement; was: string };
-  /** peças da máscara */ mk?: { m: Element; bg: Element; bl: Element; sh: Element; f: Element; sig: string } };
+  /** peças da máscara */ mk?: { m: Element; bg: Element; bl: Element; sh: Element; f: Element; sig: string };
+  /** som à parte do quadro: vídeo que toca num elemento de vídeo (com transparência) e tem a voz separada */ snd?: HTMLMediaElement };
 
 export interface EngineOpts { mediaUrl: (id: string) => string | null; row?: number; editor?: boolean;
   /** prévia em tempo real: vídeos e fotos com ajuste de cor vão para canvas */ video?: VideoHost;
   /** processador de som da prévia */ rig?: Rig;
   /** imagem mostrada enquanto o vídeo não está pronto */ poster?: (id: string) => string | null;
+  /** som com a voz separada (só a voz, ou sem ela), quando o arquivo já está pronto */ voiceUrl?: (c: Clip) => string | null;
   /** na exportação o vídeo é um canvas que recebe os quadros do arquivo original */ canvas?: boolean }
 
 function googleFontsHref(families: string[]) {
@@ -107,8 +109,8 @@ export class Engine {
   /** reconstrói tudo (carregar, desfazer, mudança de estrutura) */
   build(src: Project) {
     this.src = src; const P = this.P = flat(src);
-    for (const e of this.els.values()) e.media?.pause();
-    const oldMedia = new Map([...this.els.values()].filter(e => e.media).map(e => [e.c.id, e.media!]));
+    for (const e of this.els.values()) { e.media?.pause(); e.snd?.pause() }
+    const oldMedia = new Map([...this.els.values()].filter(e => e.media).map(e => [e.c.id, e.media!])), oldSnd = new Map([...this.els.values()].filter(e => e.snd).map(e => [e.c.id, e.snd!]));
     const oldCv = new Map([...this.els.values()].filter(e => e.cv).map(e => [e.c.id, e]));
     this.els.clear(); this.d3 = set3D(P); this.sig = this.sig3(P); this.pose = needsPose(P);
     this.root.innerHTML = '';
@@ -131,7 +133,7 @@ export class Engine {
         if (d3) { K = div('hf-sp hf-sz', Gr); if (ext) X = div('hf-sp', K); K.append(V); if (kids.length) { Q = div('hf-sp', K); if (ext) Q.style.transform = `translateZ(${c.p.th / 2}px)` } } else Gr.append(V);
       } else host.append(V);
       const e: Entry = { c, V, G: Gr, sub: new Reel(), kids: kids.length > 0, pv, K, X, trn: trn || undefined };
-      if (c.type === 'video' || c.type === 'audio') e.media = oldMedia.get(c.id);
+      if (c.type === 'video' || c.type === 'audio') { e.media = oldMedia.get(c.id); e.snd = oldSnd.get(c.id) }
       const was = oldCv.get(c.id); if (was && isMedia(c)) { e.cv = was.cv; e.img = was.img }
       this.els.set(c.id, e);
       this.style(e);
@@ -140,7 +142,7 @@ export class Engine {
     };
     for (const c of P.clips.filter(c => !c.up && !byId(P, c.parent)).sort(ord)) add(c, this.root);
     this.arm();
-    if (this.opts.rig) for (const [id, m] of oldMedia) if (this.els.get(id)?.media !== m) this.opts.rig.drop(m);
+    if (this.opts.rig) { for (const [id, m] of oldMedia) if (this.els.get(id)?.media !== m) this.opts.rig.drop(m); for (const [id, m] of oldSnd) if (this.els.get(id)?.snd !== m) this.opts.rig.drop(m) }
     this.render(this.t);
   }
   /** o que muda a estrutura 3D e exige reconstruir */
@@ -210,7 +212,8 @@ export class Engine {
       V.innerHTML = ''; V.append(span);
       V.style.fontFamily = `"${p.font}", system-ui, sans-serif`; V.style.fontWeight = String(p.weight); V.style.fontStyle = p.ital ? 'italic' : '';
     } else if (isMedia(c) || c.type === 'audio') {
-      const url = this.opts.mediaUrl(c.media || '');
+      const url = this.opts.mediaUrl(c.media || ''), vurl = this.opts.voiceUrl?.(c) || null;
+      const load = (m: HTMLMediaElement, u: string | null) => { if (u ? m.getAttribute('src') !== u : m.hasAttribute('src')) { if (u) m.src = u; else { m.removeAttribute('src'); m.load() } } };
       // foto com cor, ou com recorte de pessoa, vai para o canvas. Sem isso a máscara não tem onde furar
       const host = this.opts.video, gi = c.type === 'image' && (isGraded(c) || !!c.p.cut) && (host || this.opts.canvas);
       // a mídia inteira fica maior que a caixa quando há recorte; .frm esconde o que passa. A sombra continua no clipe
@@ -223,7 +226,12 @@ export class Engine {
         const cv = canvas(), tag = host.rt(c.media) || !url ? 'AUDIO' : 'VIDEO';
         if (e.media && e.media.tagName !== tag) { e.media.pause(); this.opts.rig?.drop(e.media); e.media = undefined }
         if (!e.media) { e.media = document.createElement(tag) as HTMLMediaElement; e.media.preload = 'auto' }
-        if (url ? e.media.getAttribute('src') !== url : e.media.hasAttribute('src')) { if (url) e.media.src = url; else { e.media.removeAttribute('src'); e.media.load() } }
+        // com o quadro vindo da placa, o elemento só toca som e recebe direto o arquivo da voz. No elemento de vídeo, o som vai num elemento à parte
+        load(e.media, tag === 'AUDIO' && vurl || url);
+        const own = tag === 'VIDEO' && vurl;
+        if (own && !e.snd) { e.snd = document.createElement('audio'); e.snd.preload = 'auto' }
+        if (!own && e.snd) { e.snd.pause(); this.opts.rig?.drop(e.snd); e.snd = undefined }
+        if (e.snd) load(e.snd, vurl);
         const ps = this.opts.poster?.(c.media || ''); if (ps && !cv.dataset.on) cv.style.background = `url("${ps}") 0 0 / 100% 100% no-repeat`;
       } else if (c.type === 'image') {
         const f = frame(); let im = f.querySelector('img');
@@ -234,7 +242,7 @@ export class Engine {
       } else if (this.opts.canvas) { /* o som da exportação é mixado pelo ffmpeg */
       } else {
         if (!e.media) { e.media = document.createElement('audio'); e.media.preload = 'auto' }
-        if (url ? e.media.getAttribute('src') !== url : e.media.hasAttribute('src')) { if (url) e.media.src = url; else { e.media.removeAttribute('src'); e.media.load() } }
+        load(e.media, vurl || url);
         if (e.media.parentElement !== V) { V.innerHTML = ''; V.append(e.media) }
       }
     } else if (c.type === 'fx') {
@@ -459,25 +467,30 @@ export class Engine {
   syncMedia(t: number, playing: boolean) {
     this.playing = playing;
     for (const e of this.els.values()) {
-      const m = e.media; if (!m) continue;
-      const c = e.c, [a, b] = span(c), on = t >= a && t < b, rv = fxOn(c.p).rv, muted = marked(this.P, c, 'mute');
-      if (!on) {
-        if (!m.paused) m.pause();
-        // o clipe acabou, mas a sala continua: o elemento entra em silêncio e o ganho de saída fica no volume, sem o fade.
-        // um salto grande esvazia a sala; atravessar o fim do clipe, quadro a quadro, não
-        if (rv) this.opts.rig?.sync(m, c, muted || !playing ? 0 : Math.max(0, gainHold(c, Math.max(t, a))), playing, 0, playing && Math.abs(t - this.t) > .35);
-        continue;
-      }
-      const target = srcAt(c, t - c.start), sp = rate(c) * (playing ? this.playAt : 1); if (m.playbackRate !== sp) m.playbackRate = sp; m.preservesPitch = !c.p.vari;
-      const vol = muted ? 0 : Math.max(0, rv ? gainHold(c, t) : gain(c, t)), pre = rv ? fadeAt(c, t - c.start) : 1, off = !vol;
-      const jump = playing && !m.paused && Math.abs(m.currentTime - target) > .3 * Math.max(1, sp);
-      // false: o elemento ainda toca sozinho, com o volume limitado a 1. true: o ganho do grafo é o dono do volume
-      if (!this.opts.rig?.sync(m, c, vol, playing, pre, jump)) { m.muted = off; m.volume = Math.min(1, vol) }
-      if (playing) {
-        if (m.paused) { m.currentTime = target; m.play().catch(e => { if (e.name !== 'AbortError') note(e, 'AUD-004') }) } // AbortError: pausou antes de começar
-        else if (Math.abs(m.currentTime - target) > .25 * Math.max(1, sp)) m.currentTime = target; // sp já inclui a velocidade da prévia
-      } else { if (!m.paused) m.pause(); if (Math.abs(m.currentTime - target) > .03) m.currentTime = target }
+      // com o som à parte, o elemento de vídeo só acompanha o tempo, mudo
+      if (e.snd && e.media) { this.drive(e, e.media, t, playing, true); this.drive(e, e.snd, t, playing, false) }
+      else if (e.media) this.drive(e, e.media, t, playing, false);
     }
+  }
+  private drive(e: Entry, m: HTMLMediaElement, t: number, playing: boolean, quiet: boolean) {
+    const c = e.c, [a, b] = span(c), on = t >= a && t < b, rv = fxOn(c.p).rv, muted = marked(this.P, c, 'mute');
+    if (!on) {
+      if (!m.paused) m.pause();
+      // o clipe acabou, mas a sala continua: o elemento entra em silêncio e o ganho de saída fica no volume, sem o fade.
+      // um salto grande esvazia a sala; atravessar o fim do clipe, quadro a quadro, não
+      if (rv && !quiet) this.opts.rig?.sync(m, c, muted || !playing ? 0 : Math.max(0, gainHold(c, Math.max(t, a))), playing, 0, playing && Math.abs(t - this.t) > .35);
+      return;
+    }
+    const target = srcAt(c, t - c.start), sp = rate(c) * (playing ? this.playAt : 1); if (m.playbackRate !== sp) m.playbackRate = sp; m.preservesPitch = !c.p.vari;
+    const vol = muted ? 0 : Math.max(0, rv ? gainHold(c, t) : gain(c, t)), pre = rv ? fadeAt(c, t - c.start) : 1, off = !vol;
+    const jump = playing && !m.paused && Math.abs(m.currentTime - target) > .3 * Math.max(1, sp);
+    // false: o elemento ainda toca sozinho, com o volume limitado a 1. true: o ganho do grafo é o dono do volume
+    if (quiet) m.muted = true;
+    else if (!this.opts.rig?.sync(m, c, vol, playing, pre, jump)) { m.muted = off; m.volume = Math.min(1, vol) }
+    if (playing) {
+      if (m.paused) { m.currentTime = target; m.play().catch(e => { if (e.name !== 'AbortError') note(e, 'AUD-004') }) } // AbortError: pausou antes de começar
+      else if (Math.abs(m.currentTime - target) > .25 * Math.max(1, sp)) m.currentTime = target; // sp já inclui a velocidade da prévia
+    } else { if (!m.paused) m.pause(); if (Math.abs(m.currentTime - target) > .03) m.currentTime = target }
   }
   /** clipes desenhados em canvas no tempo t (exportação) */
   canvases(t: number) {

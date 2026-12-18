@@ -136,6 +136,15 @@ async function transcribe(file: string, language: string) {
   finally { child = null; fs.rmSync(temp, { recursive: true, force: true }); progress('') }
 }
 
+/** o que o Whisper guarda no disco: o modelo e o motor (whisper.cpp compilado, mais o CMake baixado se faltou) */
+export const whisperParts = () => ({ model: model(), engine: [source(), path.join(home(), 'tools')] });
+/** apaga o modelo ou o motor. Recusa enquanto o Whisper trabalha */
+export function removeWhisper(part: 'model' | 'engine') {
+  if (child) return false;
+  if (part === 'model') fs.rmSync(model(), { force: true }); else for (const d of whisperParts().engine) fs.rmSync(d, { recursive: true, force: true });
+  return true;
+}
+
 export function initWhisper(getWindow: () => BrowserWindow | null) {
   win = getWindow;
   handle('whisperStatus', 'WHI-001', status);

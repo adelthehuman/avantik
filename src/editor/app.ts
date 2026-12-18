@@ -7,6 +7,9 @@ import {
 } from '../engine/model';
 import { Rig, FX_PRESETS } from '../engine/audio';
 import { makeSound, eqHTML, compHTML } from './sound';
+import { openSettings, applySize, uiLang } from './settings';
+import { setLanguage, tr } from './i18n';
+import { makeCaptions } from './captions';
 import { parseCube, Cube } from '../engine/grade';
 import { VideoHost, Vid, config } from './player';
 import * as fonts from './fonts';
@@ -108,7 +111,7 @@ function paintVu() {
   el.setAttribute('aria-valuetext', text);
 }
 setInterval(paintVu, 50);
-const eng = new Engine(root, { editor: true, rig, video: vhost, poster: id => ready[id]?.poster || null, mediaUrl: id => P.media[id]?.path ? ready[id]?.url || null : P.media[id]?.url || null });
+const eng = new Engine(root, { editor: true, rig, video: vhost, voiceUrl, poster: id => ready[id]?.poster || null, mediaUrl: id => P.media[id]?.path ? ready[id]?.url || null : P.media[id]?.url || null });
 
 /** máscaras de pessoa já pedidas. A chave é o arquivo e a qualidade; o quadro vem pelo tempo da mídia */
 type MaskPx = { w: number; h: number; px: Uint8Array; i: number };
@@ -481,7 +484,7 @@ function addClips(list: Clip[], to: At | null = null) {
 const addClip = (c: Clip, to: At | null = null) => addClips([c], to);
 /** separa o som de um vídeo num clipe próprio na pista de áudio */
 function detachAudio(c: Clip) {
-  const b = mk('audio', { name: 'Audio from ' + c.name, media: c.media, start: c.start, dur: c.dur, vol: c.p.vol, fi: c.p.fi, fo: c.p.fo, kf: c.kf.vol ? { vol: clone(c.kf.vol) } : {}, ...Object.fromEntries(FXK.map(k => [k, c.p[k]])) }, P.W, P.H);
+  const b = mk('audio', { name: 'Audio from ' + c.name, media: c.media, start: c.start, dur: c.dur, vol: c.p.vol, fi: c.p.fi, fo: c.p.fo, voice: c.p.voice, kf: c.kf.vol ? { vol: clone(c.kf.vol) } : {}, ...Object.fromEntries(FXK.map(k => [k, c.p[k]])) }, P.W, P.H);
   b.srcIn = c.srcIn; if (c.speed) b.speed = c.speed; b.p.vari = c.p.vari; b.track = freeTrack(b.start, b.dur, b.id, true); c.p.mute = true; P.clips.push(b); sel = b.id; eng.build(P); commit(); renderAll();
 }
 function delTrack(au: boolean, i: number) {
@@ -503,15 +506,18 @@ function dupTrack(au: boolean, i: number) {
 }
 const clone = (o: any) => JSON.parse(JSON.stringify(o));
 const shiftKf = (kf: Record<string, Key[]>, d: number) => { for (const a of Object.values(kf)) for (const q of a) q.t = f3(q.t + d); return kf };
+/** divide um clipe no instante `at` da timeline: ele fica com o começo e o clipe novo, já no projeto, com o resto */
+function cutOne(c: Clip, at: number) {
+  const lt = at - c.start, b: Clip = clone(c); b.id = uid(); b.start = c.start + lt; b.dur = c.dur - lt; b.srcIn = srcAt(c, lt); shiftKf(b.kf, -lt); b.inA = { k: 'none', d: b.inA.d }; b.p.fi = 0; delete b.trans;
+  if (c.words) { const mid = (w: [string, number, number]) => (w[1] + w[2]) / 2; c.words = c.words.filter(w => mid(w) < lt); b.words = b.words!.filter(w => mid(w) >= lt).map(([s, a, e]) => [s, a - lt, e - lt]) }
+  c.dur = lt; c.outA = { k: 'none', d: c.outA.d }; c.p.fo = 0; P.clips.push(b); return b;
+}
 /** `all`: todos os clipes embaixo da playhead, selecionados ou não */
 function split(at = t, all = false) {
   const in_ = (all ? P.clips : picks()).filter(c => at - c.start > 1e-3 && at - c.start < c.dur - 1e-3), L = in_.filter(c => !locked(c));
   if (!L.length) { toast(in_.length ? 'That track is locked' : all ? 'Put the playhead inside a clip' : 'Select a clip and put the playhead inside it'); return }
   const main = sel, N: Clip[] = [];
-  for (const c of L) {
-    const lt = at - c.start, b = clone(c); b.id = uid(); b.start = c.start + lt; b.dur = c.dur - lt; b.srcIn = srcAt(c, lt); shiftKf(b.kf, -lt); b.inA = { k: 'none', d: b.inA.d }; b.p.fi = 0; delete b.trans;
-    c.dur = lt; c.outA = { k: 'none', d: c.outA.d }; c.p.fo = 0; P.clips.push(b); N.push(b); if (c.id === main) sel = b.id;
-  }
+  for (const c of L) { const b = cutOne(c, at); N.push(b); if (c.id === main) sel = b.id }
   if (!N.some(b => b.id === sel)) sel = N[0].id; multi = new Set(N.map(b => b.id)); eng.build(P); commit(); renderAll();
 }
 /** Q corta do início do clipe até a playhead; W, da playhead até o fim. O vídeo principal fecha o buraco e leva as outras pistas junto, como no Premiere. */
@@ -577,7 +583,7 @@ function del(ripple: boolean) {
 function select(id: string | null) { selectMany(id ? [id] : []) }
 function selectMany(ids: string[], main: string | null = ids[ids.length - 1] || null) {
   sel = main; multi = new Set(ids); if (maskEd !== main) maskEd = null; if (cropEd !== main) cropEd = null; if (shapes.editingId() && (ids.length !== 1 || shapes.editingId() !== main)) shapes.stop();
-  renderInsp(); for (const el of $$('.tc')) el.classList.toggle('sel', isSel(el.dataset.id!)); updOverlay(); graph.sync();
+  renderInsp(); for (const el of $$('.tc')) el.classList.toggle('sel', isSel(el.dataset.id!)); updOverlay(); graph.sync(); caps.sync();
 }
 /** ⇧ ou ⌘ + clique: põe ou tira um clipe da seleção */
 function toggleSel(c: Clip) { const L = picks().map(o => o.id); if (L.includes(c.id)) selectMany(L.filter(i => i !== c.id)); else selectMany([...L, c.id]) }
@@ -586,7 +592,7 @@ function toggleSel(c: Clip) { const L = picks().map(o => o.id); if (L.includes(c
 const fmt = (v: number) => { const f = Math.floor(v * P.fps + 1e-6), s = Math.floor(f / P.fps), m = Math.floor(s / 60); return `${String(m).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}.${String(f % P.fps).padStart(2, '0')}` };
 const timeText = (v: number) => fmt(v) + ' / ' + fmt(total(P)) + (playRate !== 1 ? ` · ${playRate}×` : '');
 function setTime(v: number) { t = v; updPH(); $('#time').textContent = timeText(t); if (!playing) eng.syncMedia(t, false); reqDraw(); syncInsp(); graph.sync() }
-function updPH() { $('#ph').style.left = LAB + t * pps + 'px'; $('#phm').style.left = t * pps + 'px' }
+function updPH() { $('#ph').style.left = LAB + t * pps + 'px'; $('#phm').style.left = t * pps + 'px'; caps.sync() }
 function follow() { const S = $('#tl'), x = LAB + t * pps; if (x > S.scrollLeft + S.clientWidth - 40 || x < S.scrollLeft + LAB) S.scrollLeft = Math.max(0, x - LAB - 40) }
 /** A prévia anda de quadro em quadro do projeto: a 24 quadros/s a imagem muda 24 vezes por segundo, como no arquivo exportado. L durante a reprodução dobra o relógio e o som. */
 function play() {
@@ -597,7 +603,7 @@ function play() {
     if (t >= T) { if (($('#loop') as HTMLInputElement).checked) t = 0; else { t = T; pause() } }
     // a folga deixa a troca de quadro longe do instante em que a tela atualiza; em cima dele, o ritmo oscilaria (telas de 60 e 120 Hz)
     const q = playing ? Math.min(Math.floor(t * P.fps + .3125), Math.max(0, Math.ceil(T * P.fps - 1e-4) - 1)) : Math.round(t * P.fps);
-    if (q !== shown) { shown = q; const ft = q / P.fps; eng.syncMedia(t, playing); eng.render(ft); updOverlay(); $('#ph').style.left = LAB + ft * pps + 'px'; $('#phm').style.left = ft * pps + 'px'; $('#time').textContent = timeText(ft); follow(); graph.pulse() }
+    if (q !== shown) { shown = q; const ft = q / P.fps; eng.syncMedia(t, playing); eng.render(ft); updOverlay(); $('#ph').style.left = LAB + ft * pps + 'px'; $('#phm').style.left = ft * pps + 'px'; $('#time').textContent = timeText(ft); follow(); graph.pulse(); caps.sync() }
     sound.draw(); if (playing) requestAnimationFrame(step); else syncInsp();
   };
   requestAnimationFrame(step);
@@ -1000,6 +1006,7 @@ function renderInsp() {
   T.fx = h; h = '';
   if (au || ne || c.type === 'video') h += sec('Audio', `${num('vol', 'Volume %', 1, 100)}${num('fi', 'Fade in (s)', .1, 1, false)}${num('fo', 'Fade out (s)', .1, 1, false)}
     ${au ? '' : `<label class="f w"><span>Muted</span><input type="checkbox" data-p="mute"${c.p.mute ? ' checked' : ''}></label>`}${c.type === 'video' ? '<div class="acts"><button id="idet">Detach audio</button></div>' : ''}${ne ? '<p class="hint">Applies to everything that plays inside the nest.</p>' : ''}`, openSecs.has('Audio'));
+  if ((au || c.type === 'video') && api.isMac()) h += sec('Voice', sel_('voice', 'Voice', { '': 'Original sound', isolate: 'Isolate voice', remove: 'Remove voice' }, c.p.voice || '') + '<p class="hint" id="vstat"></p>', openSecs.has('Voice'));
   if (au || c.type === 'video') {
     h += sec('Equalizer', `<div class="f w"><label for="fxp">Preset</label><select id="fxp" data-fxp>${opt({ '': 'Choose…', ...Object.fromEntries(Object.entries(FX_PRESETS).map(([k, v]) => [k, v[0]])) }, '')}</select></div>` + chk('eqOn', 'On') + eqHTML, openSecs.has('Equalizer'));
     h += sec('Compressor', chk('cOn', 'On') + compHTML + num('cT', 'Threshold (dB)', 1, 1, false) + num('cR', 'Ratio (x:1)', .5, 1, false) + num('cA', 'Attack (ms)', 1, 1, false) + num('cL', 'Release (ms)', 10, 1, false) + num('cK', 'Knee (dB)', 1, 1, false) + num('cM', 'Gain (dB)', .5, 1, false)
@@ -1033,7 +1040,7 @@ function renderInsp() {
   const at = c.id + on; if (I.dataset.at !== at) { I.dataset.at = at; I.scrollTop = 0 }
   const sh = $('#shon') as HTMLInputElement | null; if (sh) sh.onchange = () => { c.p.shA = sh.checked ? .7 : 0; eng.touch(c); commit(); renderInsp(); draw() };
   if (cutRun?.id === c.id) { const b = $('#cutgo'); if (b) b.textContent = `Making mask… ${cutRun.pct}%` }
-  armCut(c); syncInsp(); sound.draw();
+  armCut(c); syncInsp(); sound.draw(); voiceHint();
 }
 /** liga o checkbox só quando a máscara desta qualidade já existe */
 function armCut(c: Clip) {
@@ -1087,7 +1094,7 @@ function fillMattes() {
     }).catch((e: unknown) => { if (n !== cutGen) return; fillKey = ''; fillFail = key; cutRun = null; showError(e, 'MED-010', g.file.split('/').pop()); if (cur()?.id === g.id) renderInsp() });
   }
 }
-const sound = makeSound({ cur, rig, media: c => eng.els.get(c.id)?.media, playing: () => playing, commit, change: () => { eng.syncMedia(t, playing); syncInsp() } });
+const sound = makeSound({ cur, rig, media: c => { const e = eng.els.get(c.id); return e?.snd || e?.media }, playing: () => playing, commit, change: () => { eng.syncMedia(t, playing); syncInsp() } });
 const FXK = Object.keys(FX_DEF);
 /** predefinições das camadas de efeitos: nome e valores */
 const LAYERS: Record<string, [string, Record<string, any>, string]> = {
@@ -1195,7 +1202,9 @@ $('#insp').addEventListener('input', e => {
     if (p === 'n0' || p === 'n1') { const a = +c.p.n0, b = +c.p.n1; if (b < a) c.p.nWay = 'down'; else if (b > a) c.p.nWay = 'up' }
     if (p === 'nEase') { if (v === 'bezier') { if (!Array.isArray(c.p.nBz) || c.p.nBz.length !== 4) c.p.nBz = [0.42, 0, 0.58, 1] } else delete c.p.nBz }
     if ((p === 'nDot' || p === 'nThou') && c.p.nThou && c.p.nThou === c.p.nDot) { c.p.nThou = ''; toast('Pick a thousands separator different from the decimal mark.') }
+    if (p === 'voice' && c.media) voiceFail.delete(c.media); // escolher de novo é pedir outra tentativa
     if (p in FX_DEF || ['vol', 'fi', 'fo', 'mute', 'vari'].includes(p)) { eng.syncMedia(t, playing); sound.draw() } else eng.touch(c);
+    if (p === 'voice') { eng.syncMedia(t, playing); voiceHint() }
     updOverlay(); syncInsp(); graph.pulse();
   } else if (el.dataset.c === 'name') { c.name = el.value; const n = $(`.tc[data-id="${c.id}"] .nm`); if (n) n.textContent = (c.parent ? '↳ ' : '') + c.name }
 });
@@ -1329,6 +1338,50 @@ async function realtime(id: string, epoch = mediaEpoch) {
 function snd(id: string, file: string, epoch = mediaEpoch) {
   api.sound(file).then((f: string | null) => { if (clearing || epoch !== mediaEpoch || !ready[id]?.vid) return; if (f) { ready[id].url = api.fileUrl(f); rebuilt(id) } }).catch((e: unknown) => { if (clearing || epoch !== mediaEpoch) return; const x = AvantikError.from(e, 'AUD-001'); x.about = P.media[id]?.name; tellError(x) });
 }
+/** voz separada, por mídia: os dois arquivos prontos, o andamento do que está sendo feito e o que falhou (só tenta de novo quando a pessoa muda a voz) */
+const voiced: Record<string, { voice: string; rest: string }> = {}, voicing: Record<string, Promise<{ voice: string; rest: string }>> = {}, voicePct: Record<string, number> = {}, voiceFail = new Set<string>();
+const voiceOn = (c: Clip) => (c.type === 'audio' || c.type === 'video') && (c.p.voice === 'isolate' || c.p.voice === 'remove');
+/** o som que a prévia toca no clipe. Enquanto a separação não fica pronta, toca o original */
+function voiceUrl(c: Clip) {
+  if (!voiceOn(c) || !c.media || !P.media[c.media]?.path) return null;
+  const v = voiced[c.media]; if (v) return api.fileUrl(c.p.voice === 'isolate' ? v.voice : v.rest);
+  if (!voiceFail.has(c.media)) needVoice(c.media).catch(() => { /* o erro já apareceu em needVoice */ });
+  return null;
+}
+function needVoice(id: string): Promise<{ voice: string; rest: string }> {
+  if (voiced[id]) return Promise.resolve(voiced[id]);
+  const file = P.media[id]?.path; if (!file) return Promise.reject(new AvantikError('AUD-006', 'no file'));
+  if (!voicing[id]) {
+    const epoch = mediaEpoch; voicePct[id] = 0; voiceHint();
+    voicing[id] = api.voice(file).then((v: { voice: string; rest: string }) => { if (epoch === mediaEpoch) { voiced[id] = v; rebuilt(id); eng.syncMedia(t, playing) } return v }, (e: unknown) => {
+      if (epoch === mediaEpoch) { voiceFail.add(id); const x = AvantikError.from(e, 'AUD-006'); x.about = P.media[id]?.name; tellError(x) }
+      throw e;
+    }).finally(() => { delete voicing[id]; delete voicePct[id]; voiceHint() });
+  }
+  return voicing[id];
+}
+api.onVoiceProgress((file: string, n: number) => { for (const id of Object.keys(voicing)) if (P.media[id]?.path === file) voicePct[id] = n; voiceHint() });
+/** a linha de estado da seção Voice */
+function voiceHint() {
+  const H = $('#vstat') as HTMLElement | null, c = cur(); if (!H || !c) return;
+  const id = c.media || '', s = id in voicePct ? `Separating the voice on this Mac… ${Math.round(voicePct[id] * 100)}%`
+    : voiceFail.has(id) && voiceOn(c) ? 'The voice could not be separated. The clip plays with its original sound.'
+    : 'Separated on this Mac by Apple voice isolation, the first time it is used on a file. Captions from Whisper hear only the voice when Isolate voice is on.';
+  const T = tr(s); if (H.textContent !== T) H.textContent = T; // já na língua da tela: comparar com o inglês reescreveria a cada vez
+}
+/** uma parte do disco foi apagada (Clear Cache ou Settings): esquece o que apontava para lá e prepara de novo o que a timeline usa */
+function forgetStore(kind: string) {
+  if (kind === 'masks') { cutGen++; fillKey = ''; fillFail = ''; cutRun = null; dropMatte(); eng.build(P); renderAll() }
+  if (kind === 'voice') { mediaEpoch++; for (const id of Object.keys(voiced)) delete voiced[id]; voiceFail.clear(); eng.build(P); renderInsp() }
+  if (kind === 'previews') {
+    mediaEpoch++;
+    for (const R of [ready, peaks, films, pics] as Record<string, unknown>[]) for (const id of Object.keys(R)) delete R[id];
+    poolSig = ''; for (const id of Object.keys(P.media)) loadMedia(id);
+    eng.build(P); renderAll();
+  }
+}
+/** troca a língua da interface: a janela agora, o menu do Mac pelo processo principal */
+function setLang(l: string) { setLanguage(l); api.setLang(l).catch((e: unknown) => note(e, 'APP-004')) }
 /** cópia leve em segundo plano, para formatos que a placa não decodifica */
 async function proxy(id: string, force = false, epoch = mediaEpoch) {
   const m = P.media[id], R = ready[id]; if (!m?.path || !R || clearing || epoch !== mediaEpoch) return; R.real = false;
@@ -1378,7 +1431,13 @@ async function useMedia(id: string, to: At | null = null, at: number[] | null = 
 
 /* ---------- janela de mídias ---------- */
 const pics: Record<string, string> = {}; let poolOn = localStorage.getItem('pool') !== '0', poolK = 'all', poolQ = '', poolSig = '';
-function showPool(on = !poolOn) { poolOn = on; document.body.classList.toggle('poolon', on); $('#bmedia').setAttribute('aria-pressed', String(on)); savePrefs(); if (P) { poolSig = ''; if (lib.isProject()) renderPool(); else lib.refresh(); layout() } }
+/** a coluna da esquerda mostra a mídia ou as legendas, nunca as duas */
+let capOn = false;
+function showCaps(on = !capOn) {
+  capOn = on; if (on && poolOn) { poolOn = false; document.body.classList.toggle('poolon', false); $('#bmedia').setAttribute('aria-pressed', 'false'); savePrefs() }
+  document.body.classList.toggle('capon', on); $('#bcaps').setAttribute('aria-pressed', String(on)); if (P) { caps.render(true); layout() }
+}
+function showPool(on = !poolOn) { if (on && capOn) { capOn = false; document.body.classList.toggle('capon', false); $('#bcaps').setAttribute('aria-pressed', 'false') } poolOn = on; document.body.classList.toggle('poolon', on); $('#bmedia').setAttribute('aria-pressed', String(on)); savePrefs(); if (P) { poolSig = ''; if (lib.isProject()) renderPool(); else lib.refresh(); layout() } }
 const mmss = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 const ICA = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.800" stroke-linecap="round"><path d="M3 12h2M7 8v8M11 5v14M15 9v6M19 7v10"/></svg>';
 function renderPool() {
@@ -1440,6 +1499,16 @@ async function importFont() {
 /** chamado pelo processo principal, que tem permissão para listar as fontes */
 (window as any).__fonts = () => fonts.load().then(() => { if (cur()?.type === 'text') renderInsp(); return fonts.system.size });
 $('#bmedia').onclick = () => showPool();
+$('#bcaps').onclick = () => showCaps(); $('#capc').onclick = () => showCaps(false);
+const caps = makeCaptions({
+  P: () => P, t: () => t, sel: () => sel, esc,
+  go: c => { if (playing) pause(); select(c.id); setTime(c.start); follow() },
+  touched: c => { eng.touch(c); updOverlay(); syncInsp() },
+  commit: () => commit(), toast, locked,
+  cut: (c, at) => cutOne(c, at),
+  remove: c => { if (playing) pause(); sel = c.id; multi = new Set([c.id]); del(false) },
+  rebuilt: n => { sel = n.id; multi = new Set([n.id]); eng.build(P); commit(); renderAll(); setTime(n.start) },
+});
 const dragAu = (e: DragEvent) => { const L = [...(e.dataTransfer?.items || [])].filter(i => i.kind === 'file'); return !!L.length && L.every(i => i.type.startsWith('audio/')) };
 addEventListener('dragover', e => { e.preventDefault(); const on = overTL(e), op = overPool(e); $('#pool').classList.toggle('over', op); $('#drop').hidden = on || op; if (on) aim(e.clientX, e.clientY, dragAu(e), 3); else mark(null) });
 addEventListener('dragleave', e => { if (!e.relatedTarget) { $('#drop').hidden = true; mark(null) } });
@@ -1624,10 +1693,12 @@ async function whisperCaptions() {
   const privacy = document.createElement('p'); privacy.className = 'hint'; privacy.textContent = 'Audio is transcribed on this Mac and is never uploaded. Whisper word timings are grouped into readable, editable caption phrases. The first setup downloads the engine and a roughly 550 MB model.'; // fora da grade do formulário, na largura toda
   dialog('Generate captions', [form, privacy], [['Cancel', closeDlg], ['Continue', () => { const c = vids[+sourceSel.value], lang = language.value; onCloseDlg = null; closeDlg(); void runWhisper(c, lang) }, true]]);
 }
+/** a pessoa cancelou: vale também para o que vem antes do Whisper, como a separação da voz */
+let whisperStopped = false;
 function whisperProgressDialog(title: string, initial: string) {
-  const p = document.createElement('p'); p.setAttribute('role', 'status'); p.textContent = initial;
-  const stop = () => { onCloseDlg = null; void api.whisperCancel().catch(() => { /* já tinha acabado */ }); closeDlg() };
-  onCloseDlg = () => { onCloseDlg = null; void api.whisperCancel().catch(() => { /* já tinha acabado */ }) };
+  const p = document.createElement('p'); p.setAttribute('role', 'status'); p.textContent = initial; whisperStopped = false;
+  const stop = () => { onCloseDlg = null; whisperStopped = true; void api.whisperCancel().catch(() => { /* já tinha acabado */ }); closeDlg() };
+  onCloseDlg = () => { onCloseDlg = null; whisperStopped = true; void api.whisperCancel().catch(() => { /* já tinha acabado */ }) };
   dialog(title, [p], [['Cancel', stop]]); api.onWhisperProgress((s: string) => { p.textContent = s || initial });
   return () => { onCloseDlg = null; closeDlg() };
 }
@@ -1646,15 +1717,18 @@ async function runWhisper(c: Clip, lang: string) {
   } catch (e) { showError(e, 'WHI-001') }
 }
 async function transcribeWords(c: Clip, lang: string) {
-  const done = whisperProgressDialog('Transcribing locally', 'Preparing audio…');
+  const iso = c.p.voice === 'isolate', done = whisperProgressDialog('Transcribing locally', iso ? 'Isolating the voice…' : 'Preparing audio…');
   try {
-    const result = await api.whisperTranscribe(P.media[c.media!].path, lang);
+    // com a voz isolada no clipe, o Whisper ouve o mesmo arquivo que a prévia e a exportação: só a voz, no mesmo tempo do original
+    const file = iso ? (await needVoice(c.media!)).voice : P.media[c.media!].path;
+    if (whisperStopped) return; // cancelou enquanto a voz era separada; a separação fica pronta para a prévia
+    const result = await api.whisperTranscribe(file, lang);
     done();
     const F = P.fps, lower = c.start, upper = c.start + c.dur, at = (s: number) => c.start + (s - (c.srcIn || 0)) / rate(c); // tempo da mídia → timeline, com a velocidade do clipe
     const words = (result.words || []).map((w: any) => ({ text: String(w.text).trim(), a: Math.max(lower, at(w.start)), b: Math.min(upper, at(w.end)) })).filter((w: any) => w.text && w.b > w.a);
     const size = clamp(Math.round(P.H * .054), 34, 82), maxChars = Math.min(40, Math.max(22, Math.floor(P.W / (size * .58))));
-    const groups: { text: string; a: number; b: number }[] = []; let line: typeof words = [];
-    const flush = () => { if (line.length) { groups.push({ text: line.map(w => w.text).join(' '), a: line[0].a, b: line[line.length - 1].b }); line = [] } };
+    const groups: { text: string; a: number; b: number; w: typeof words }[] = []; let line: typeof words = [];
+    const flush = () => { if (line.length) { groups.push({ text: line.map(w => w.text).join(' '), a: line[0].a, b: line[line.length - 1].b, w: line }); line = [] } };
     for (const w of words) {
       const prev = line[line.length - 1], current = line.map(q => q.text).join(' ');
       const pause = prev ? w.a - prev.b : 0, sentence = !!prev && (/[.!?…]$/.test(prev.text) || /^\p{Lu}/u.test(w.text));
@@ -1667,13 +1741,14 @@ async function transcribeWords(c: Clip, lang: string) {
       if (groups[i].text.trim().split(/\s+/).length > 1) { i++; continue }
       if (i === groups.length - 1 && /^\p{Lu}/u.test(groups[i].text)) { i++; continue }
       const left = groups[i - 1], here = groups[i], right = groups[i + 1];
-      if (left && left.text.length + 1 + here.text.length <= maxChars && here.b - left.a <= 3.8) { left.text += ' ' + here.text; left.b = here.b; groups.splice(i, 1); continue }
-      if (right && here.text.length + 1 + right.text.length <= maxChars && right.b - here.a <= 3.8) { right.text = here.text + ' ' + right.text; right.a = here.a; groups.splice(i, 1); continue }
+      if (left && left.text.length + 1 + here.text.length <= maxChars && here.b - left.a <= 3.8) { left.text += ' ' + here.text; left.b = here.b; left.w = [...left.w, ...here.w]; groups.splice(i, 1); continue }
+      if (right && here.text.length + 1 + right.text.length <= maxChars && right.b - here.a <= 3.8) { right.text = here.text + ' ' + right.text; right.a = here.a; right.w = [...here.w, ...right.w]; groups.splice(i, 1); continue }
       i++;
     }
     const clips: Clip[] = groups.map(g => {
       const a = Math.round(g.a * F), b = Math.max(a + 1, Math.round(g.b * F));
-      return mk('text', { name: 'Whisper caption', start: a / F, dur: (b - a) / F, x: P.W / 2, y: P.H * .84, w: P.W * .94, h: P.H * .17, text: g.text, font: 'Inter', size, weight: 800, fill: '#ffffff', align: 'center', shX: 0, shY: 4, shB: 12, shC: '#000000', shA: .88 }, P.W, P.H);
+      const q0 = mk('text', { name: 'Whisper caption', start: a / F, dur: (b - a) / F, x: P.W / 2, y: P.H * .84, w: P.W * .94, h: P.H * .17, text: g.text, font: 'Inter', size, weight: 800, fill: '#ffffff', align: 'center', shX: 0, shY: 4, shB: 12, shC: '#000000', shA: .88 }, P.W, P.H);
+      q0.words = g.w.map(w => [w.text, +(w.a - a / F).toFixed(3), +(w.b - a / F).toFixed(3)]); return q0;
     });
     if (!clips.length) { toast('No speech was detected inside this clip'); return }
     for (const q of clips) { q.track = topTrack(q); P.clips.push(q) }
@@ -1775,7 +1850,7 @@ function expOpts(soft: boolean): ExpOpts {
 }
 
 /* ---------- ligações gerais ---------- */
-function renderAll() { crumbs(); renderTL(); renderInsp(); if (lib.isProject()) renderPool(); else lib.refresh(); graph.sync(); draw(); $('#pinfo').textContent = `${P.W}×${P.H} · ${P.fps} fps` }
+function renderAll() { crumbs(); renderTL(); renderInsp(); caps.render(); if (lib.isProject()) renderPool(); else lib.refresh(); graph.sync(); draw(); $('#pinfo').textContent = `${P.W}×${P.H} · ${P.fps} fps` }
 const popfx = $('#popfx');
 popfx.innerHTML = `<h4>Effect layer</h4><p class="hint">Changes everything on the tracks below it. Click to add on top, or drag onto the timeline.</p><div class="fxs">${Object.entries(LAYERS).map(([k, [n, , f]]) => `<button data-lay="${k}"><i style="filter:${f}"></i>${esc(n)}</button>`).join('')}</div>`;
 $('#bfx').onclick = () => { popfx.hidden = !popfx.hidden; popfx.style.top = Math.min($('#bfx').getBoundingClientRect().top, innerHeight - popfx.offsetHeight - 12) + 'px' };
@@ -1790,7 +1865,7 @@ let lay = localStorage.getItem('layout') || 'auto', pvw = +(localStorage.getItem
 function layout() {
   const side = lay === 'side' || (lay === 'auto' && P.H > P.W), B = document.body, b = $('#blay'); B.classList.toggle('side', side); b.setAttribute('aria-pressed', String(side));
   b.title = side ? 'Move the preview above the timeline' : 'Move the preview to the side, at full window height'; b.setAttribute('aria-label', b.title);
-  if (side) { const h = innerHeight - $('#top').offsetHeight - 32, w = pvw || Math.round(h * P.W / P.H) + 32; B.style.setProperty('--pvw', clamp(w, 220, Math.max(240, innerWidth - (poolOn ? 800 : 560))) + 'px') }
+  if (side) { const h = innerHeight - $('#top').offsetHeight - 32, w = pvw || Math.round(h * P.W / P.H) + 32; B.style.setProperty('--pvw', clamp(w, 220, Math.max(240, innerWidth - (poolOn || capOn ? 800 : 560))) + 'px') }
 }
 $('#blay').onclick = () => { lay = document.body.classList.contains('side') ? 'top' : 'side'; layout(); savePrefs(); fit(); renderTL() };
 $('#grip').onpointerdown = e => { e.preventDefault(); const mv = (ev: PointerEvent) => { pvw = Math.round(innerWidth - ev.clientX); layout() }, up = () => { removeEventListener('pointermove', mv); removeEventListener('pointerup', up); savePrefs() }; addEventListener('pointermove', mv); addEventListener('pointerup', up) };
@@ -1859,16 +1934,7 @@ api.onMenu(async (cmd: string) => {
           if (r?.busy) { busy = true; toast('Wait for the export to finish'); return }
         } catch (e) { failed = true; showError(e, 'APP-008') }
         finally {
-          if (!busy) {
-            cutGen++; fillKey = ''; fillFail = ''; cutRun = null; mediaEpoch++; dropMatte();
-            for (const id of Object.keys(ready)) delete ready[id];
-            for (const id of Object.keys(peaks)) delete peaks[id];
-            for (const id of Object.keys(films)) delete films[id];
-            for (const id of Object.keys(pics)) delete pics[id];
-            poolSig = '';
-            for (const id of Object.keys(P.media)) loadMedia(id);
-            eng.build(P); renderAll(); if (!failed) toast('Cache cleared');
-          }
+          if (!busy) { forgetStore('masks'); forgetStore('previews'); if (!failed) toast('Cache cleared') }
           clearing = false;
         }
       }, true],
@@ -1887,6 +1953,8 @@ api.onMenu(async (cmd: string) => {
   if (cmd === 'favorites') { showPool(true); lib.show('favorites'); return }
   if (cmd === 'presets') { showPool(true); lib.show('presets'); return }
   if (cmd === 'report') return reportBug();
+  if (cmd === 'captions') return showCaps();
+  if (cmd === 'settings') return openSettings({ dialog, closeDlg, toast, lang: setLang, cleared: k => { if (playing) pause(); forgetStore(k) } });
   if (cmd === 'mcp') return mcp.manage().catch(e => showError(e, 'MCP-001'));
   if (cmd === 'svg') return importSVG();
   if (cmd === 'csv') return importCSV();
@@ -2132,6 +2200,8 @@ const lib = makeAssets({
 });
 // abertura normal: projeto vazio, sem mexer na sessão, nas cópias nem nos recentes.
 // queda: o registro some ao ser lido, e a próxima abertura oferece o que não foi salvo.
+// tamanho e língua da interface antes de abrir o projeto, para a janela já aparecer como a pessoa deixou
+applySize(); setLang(uiLang());
 (async () => {
   try {
     let w: any = null; try { w = await api.workspaceGet() } catch (e) { note(e, 'APP-004') }

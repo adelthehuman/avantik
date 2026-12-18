@@ -8,7 +8,9 @@ import { crc32 } from 'node:zlib';
 import { AvantikError, note, open as unwrap, privateWords } from '../errors';
 import { handle, hide, report, showLogs, startLog } from './log';
 import { initMcp } from './mcp';
-import { initWhisper } from './whisper';
+import { initWhisper, whisperParts, removeWhisper } from './whisper';
+import { PT } from '../i18n/pt';
+import { voices, heard, cleanVoices, emptyVoices, voiceDir } from './voice';
 import { initLibrary } from './library';
 import { FFMPEG, ffError, softFFmpeg, probe, playable, poster, thumbs, image, cleanCache, emptyCache, Frames, Pipe, pcm, stereo, tempo, track, sound, readAt, hdrLut } from './media';
 import { buildMatte, cancelMatte, cleanMattes, emptyMattes, matteFrame, matteInfo } from './matte';
@@ -55,9 +57,20 @@ function createWindow() {
 
 const send = (cmd: string) => win?.webContents.send('menu', cmd);
 const NAME = 'Avantik';
+/** língua da interface, que a janela avisa ao abrir e quando muda no Settings */
+let lang = 'en';
+handle('setLang', 'APP-004', (_e, l: string) => { lang = l === 'pt-BR' ? 'pt-BR' : 'en'; buildMenu() }, true);
+/** troca os rótulos do menu pelo dicionário da interface. Os que levam o nome do app vêm por padrão */
+function localize(items: Electron.MenuItemConstructorOptions[]): Electron.MenuItemConstructorOptions[] {
+  if (lang !== 'pt-BR') return items;
+  // itens que o macOS monta sozinho, sem rótulo nosso
+  const roles: Record<string, string> = { reload: 'Recarregar', toggleDevTools: 'Ferramentas do desenvolvedor', togglefullscreen: 'Tela cheia', windowMenu: 'Janela', minimize: 'Minimizar', zoom: 'Zoom', front: 'Trazer tudo para a frente' };
+  const named: Record<string, string> = { ['About ' + NAME]: 'Sobre o ' + NAME, ['Hide ' + NAME]: 'Ocultar ' + NAME, ['Quit ' + NAME]: 'Encerrar ' + NAME };
+  return items.map(i => ({ ...i, ...(i.label ? { label: named[i.label] ?? PT[i.label] ?? i.label } : i.role && roles[i.role] ? { label: roles[i.role] } : {}), ...(Array.isArray(i.submenu) ? { submenu: localize(i.submenu as Electron.MenuItemConstructorOptions[]) } : {}) }));
+}
 function buildMenu() {
   const T: Electron.MenuItemConstructorOptions[] = [
-    { label: NAME, submenu: [{ role: 'about', label: 'About ' + NAME }, { type: 'separator' }, { role: 'services', label: 'Services' }, { type: 'separator' }, { role: 'hide', label: 'Hide ' + NAME }, { role: 'hideOthers', label: 'Hide Others' }, { role: 'unhide', label: 'Show All' }, { type: 'separator' }, { role: 'quit', label: 'Quit ' + NAME }] },
+    { label: NAME, submenu: [{ role: 'about', label: 'About ' + NAME }, { type: 'separator' }, { label: 'Settings…', accelerator: 'CmdOrCtrl+,', click: () => send('settings') }, { type: 'separator' }, { role: 'services', label: 'Services' }, { type: 'separator' }, { role: 'hide', label: 'Hide ' + NAME }, { role: 'hideOthers', label: 'Hide Others' }, { role: 'unhide', label: 'Show All' }, { type: 'separator' }, { role: 'quit', label: 'Quit ' + NAME }] },
     { label: 'File', submenu: [
       { label: 'New Project', accelerator: 'CmdOrCtrl+N', click: () => send('new') },
       { label: 'Open…', accelerator: 'CmdOrCtrl+O', click: () => send('open') },
@@ -95,11 +108,11 @@ function buildMenu() {
       { label: 'Nest Clips', accelerator: 'Alt+G', click: () => send('nest') },
       { label: 'Unnest', accelerator: 'Alt+Shift+G', click: () => send('unnest') },
     ] },
-    { label: 'View', submenu: [{ role: 'reload' }, { role: 'toggleDevTools' }, { type: 'separator' }, { role: 'togglefullscreen' }] },
-    { role: 'windowMenu' },
+    { label: 'View', submenu: [{ label: 'Captions', accelerator: 'Shift+CmdOrCtrl+T', click: () => send('captions') }, { type: 'separator' }, { role: 'reload' }, { role: 'toggleDevTools' }, { type: 'separator' }, { role: 'togglefullscreen' }] },
+    { role: 'windowMenu', submenu: [{ role: 'minimize' }, { role: 'zoom' }, { type: 'separator' }, { role: 'front' }] },
     { role: 'help', label: 'Help', submenu: [{ label: 'Report a Bug…', click: () => send('report') }, { label: 'Show Log Files', click: () => showLogs().catch(e => note(e, 'APP-007')) }] },
   ];
-  Menu.setApplicationMenu(Menu.buildFromTemplate(T));
+  Menu.setApplicationMenu(Menu.buildFromTemplate(localize(T)));
 }
 
 // ---------- abrir projeto pelo Finder ou pelo Terminal ----------
@@ -274,10 +287,32 @@ handle('matteInfo', 'MED-010', (_e, file: string, q: string) => matteInfo(file, 
 handle('matteFrame', 'MED-010', (_e, file: string, q: string, t: number) => matteFrame(file, q, t), true);
 handle('finishQuit', 'APP-004', () => { allowClose = true; if (win && !win.isDestroyed()) win.close(); else app.quit(); return true }, true);
 handle('clearCache', 'APP-008', () => { if (sessions.size) return { busy: true }; emptyMattes(); emptyCache(); return { busy: false } });
+/** bytes de um arquivo ou de uma pasta inteira; o que não existe conta zero */
+async function du(p: string): Promise<number> {
+  try {
+    const s = await fs.promises.stat(p); if (!s.isDirectory()) return s.size;
+    let n = 0; for (const d of await fs.promises.readdir(p, { withFileTypes: true, recursive: true })) if (d.isFile()) n += (await fs.promises.stat(path.join(d.parentPath, d.name)).catch(() => ({ size: 0 }))).size;
+    return n;
+  } catch { return 0 } // ainda não existe
+}
+const userDir = (d: string) => path.join(app.getPath('userData'), d);
+/** o que o Settings mostra: cada cache e cada modelo baixado, em bytes */
+handle('storage', 'APP-008', async () => {
+  const W = whisperParts();
+  return { previews: await du(userDir('Proxies')), voice: await du(voiceDir()), masks: await du(userDir('Mattes')), model: await du(W.model), engine: (await Promise.all(W.engine.map(du))).reduce((a, b) => a + b, 0) };
+}, true);
+/** limpa uma parte de cada vez. busy: uma exportação ou o Whisper está usando agora */
+handle('clearStore', 'APP-008', (_e, kind: string) => {
+  if (kind === 'model' || kind === 'engine') return { busy: !removeWhisper(kind) };
+  if (sessions.size) return { busy: true };
+  if (kind === 'previews') emptyCache(); else if (kind === 'voice') emptyVoices(); else if (kind === 'masks') emptyMattes(); else throw new AvantikError('APP-008', 'unknown store');
+  return { busy: false };
+});
 /** dá para codificar sem o chip? */
 handle('softEncode', 'APP-003', () => !!softFFmpeg());
 handle('track', 'MED-006', (_e, file: string) => track(file));
 handle('sound', 'AUD-001', (_e, file: string) => sound(file));
+handle('voice', 'AUD-006', (e, file: string) => voices(file, n => { if (!e.sender.isDestroyed()) e.sender.send('voiceProgress', file, n) }));
 handle('readAt', 'MED-009', (_e, file: string, off: number, len: number) => readAt(file, off, len));
 handle('hdrLut', 'APP-004', (_e, k: 'hlg' | 'pq') => hdrLut(k));
 handle('openLUT', 'IMP-001', async () => { const r = await dialog.showOpenDialog(win!, { filters: [{ name: 'LUT', extensions: ['cube'] }], properties: ['openFile', 'multiSelections'] }); return r.canceled ? [] : r.filePaths });
@@ -470,7 +505,7 @@ export async function renderVideo(json: string, out: string, opts: ExportOpts, p
     for (const [i, c] of aud.entries()) {
       // dentro de um aninhado, só entra o trecho que ele mostra
       const [a, b] = span(c), tail = fxTail(c), cut = a > c.start + 1e-6 || b < c.start + c.dur - 1e-6 || tail > 1e-4 ? `atrim=start=${Math.max(0, a - c.start).toFixed(6)}:duration=${(b - a + tail).toFixed(6)},asetpts=PTS-STARTPTS,` : '';
-      const ms = Math.round(a * 1000), file = P.media[c.media].path;
+      const ms = Math.round(a * 1000), file = await heard(P.media[c.media].path, c.p.voice); // com a voz separada, o arquivo é o que a prévia toca
       if (needsFx(c) || upGain(c)) { // equalizador, compressor, reverberação, distorção ou volume animado: o mesmo grafo da prévia
         const f = path.join(dir, `som-${i}.f32`); fs.writeFileSync(f, ''); sinks.set(wc.id, b => fs.appendFileSync(f, b));
         await page(wc, `window.__bake(${JSON.stringify(c.id)}, ${JSON.stringify(file)})`);
@@ -534,7 +569,7 @@ if (ri >= 0) {
   }).catch(x => { const e = note(x, 'EXP-002', 'error'); console.log(`\n${e.code} ${e.title}${e.about ? ': ' + e.about : ''}\n${e.text} ${e.hint}${e.detail ? '\n' + e.detail : ''}`); app.exit(1) });
   app.on('window-all-closed', () => { });
 } else {
-  app.whenReady().then(() => { startLog(); startRun(); try { cleanCache(); cleanMattes() } catch (e) { note(e, 'APP-008') } initLibrary(); buildMenu(); createWindow(); initMcp(() => win, stillOf, projectsDir); initWhisper(() => win) });
+  app.whenReady().then(() => { startLog(); startRun(); try { cleanCache(); cleanMattes(); cleanVoices() } catch (e) { note(e, 'APP-008') } initLibrary(); buildMenu(); createWindow(); initMcp(() => win, stillOf, projectsDir); initWhisper(() => win) });
   app.on('window-all-closed', () => app.quit());
   app.on('activate', () => { if (!win) createWindow() });
 }

@@ -1,5 +1,5 @@
 // Ponte segura entre a interface (renderer) e o sistema (main).
-import { contextBridge, ipcRenderer, webUtils } from 'electron';
+import { contextBridge, ipcRenderer, webFrame, webUtils } from 'electron';
 import { pathToFileURL } from 'node:url';
 
 const api = {
@@ -35,6 +35,13 @@ const api = {
   frame: (id: string, i: number) => ipcRenderer.invoke('frame', id, i),
   onPrepare: (cb: (name: string, pct: number) => void) => ipcRenderer.on('prepareProgress', (_e, n, p) => cb(n, p)),
   /** legendas pelo Whisper, no próprio Mac */
+  voice: (p: string) => ipcRenderer.invoke('voice', p),
+  storage: () => ipcRenderer.invoke('storage'),
+  clearStore: (kind: string) => ipcRenderer.invoke('clearStore', kind),
+  setLang: (lang: string) => ipcRenderer.invoke('setLang', lang),
+  /** tamanho da interface: 1 é o normal */
+  setZoom: (f: number) => webFrame.setZoomFactor(f),
+  onVoiceProgress: (cb: (file: string, n: number) => void) => { ipcRenderer.removeAllListeners('voiceProgress'); ipcRenderer.on('voiceProgress', (_e, f, n) => cb(f, n)) },
   whisperStatus: () => ipcRenderer.invoke('whisperStatus'),
   whisperSetup: () => ipcRenderer.invoke('whisperSetup'),
   whisperTranscribe: (file: string, language: string) => ipcRenderer.invoke('whisperTranscribe', file, language),

@@ -30,10 +30,13 @@ Don't like AI? Cool. The connection is off until you turn it on, and Avantik is 
 - Transitions across a cut: slide in four directions, zoom in, zoom out
 - Color grading with `.cube` LUTs, and HDR footage (HLG/PQ) converted to standard color in real time
 - EQ, compressor, reverb and distortion, identical in preview and export, with a mix level meter
+- Voice isolation on the Mac, with Apple's on-device model: keep only the voice, or remove it and keep the music and ambience
 - CSV-driven versions, like data-driven After Effects templates
 - Fast parallel export with hardware encoding: H.264, HEVC, ProRes, and ProRes 4444 with alpha
 - Caption export to `.srt` and `.txt`
 - Local Whisper captions: phrases timed from word timings, transcribed on your Mac with Metal acceleration
+- A captions list that follows the timeline: edit in place, ⌘Enter for a second line, Enter to split a caption at the word Whisper heard
+- Interface in English or Brazilian Portuguese, three interface sizes, and one place to see and clear caches and downloaded models
 - Claude connection (MCP), with a status indicator in the top bar. One call can change many clips or write a whole animation
 - Autosave with crash recovery, and clear error messages with codes and local logs
 
@@ -62,7 +65,7 @@ To connect Claude, open **File › Claude Connection…**, turn it on and copy t
 
 ## Local Whisper captions
 
-Click **Whisper captions**, or choose **File › Generate Captions with Whisper…**, to transcribe a video clip on the timeline. Avantik groups Whisper's word timings into short phrases and adds one editable text clip per phrase, following the clip's in-point and speed. **Export captions** saves them as SRT.
+Click **Whisper captions**, or choose **File › Generate Captions with Whisper…**, to transcribe a video clip on the timeline. Avantik groups Whisper's word timings into short phrases and adds one editable text clip per phrase, following the clip's in-point and speed. If the clip has **Isolate voice** on, Whisper hears only the voice. The **Captions** list, on the left bar, shows them in timeline order to edit, split or delete. **Export captions** saves them as SRT.
 
 On first use, Avantik builds [whisper.cpp](https://github.com/ggml-org/whisper.cpp) v1.9.6 with Metal and downloads the multilingual `large-v3-turbo-q5_0` model (about 550 MB), checking its hash. If CMake is missing, it downloads the official macOS build (about 90 MB) and checks its SHA-256. Git and the Xcode Command Line Tools must be installed. Everything stays in `~/Library/Application Support/Avantik/Whisper`, and the audio never leaves your Mac. Word timing comes from whisper.cpp's DTW alignment, which stays steady over background music. Review the captions before delivery: the model can still mishear a word.
 
