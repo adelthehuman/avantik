@@ -1608,6 +1608,80 @@ function exportCaptions() {
   const show = () => { pre.textContent = srt() }; S.onchange = show; show();
   dialog('Export captions', [box, pre], [['Cancel', closeDlg], ['Save .txt', () => go('txt', txt())], ['Save .srt', () => go('srt', srt()), true]]);
 }
+/** transcreve no próprio Mac o som de um vídeo da timeline e põe um texto por frase, nos tempos da fala */
+async function whisperCaptions() {
+  const vids = P.clips.filter(c => c.type === 'video' && c.media && P.media[c.media]?.path);
+  if (!vids.length) { toast('Add a video clip with audio to the timeline first'); return }
+  const chosen = cur(), startAt = Math.max(0, vids.indexOf(chosen as Clip));
+  const sourceSel = document.createElement('select');
+  vids.forEach((c, i) => { const o = document.createElement('option'); o.value = String(i); o.textContent = `${P.media[c.media!].name} · ${f3(c.start)}s`; sourceSel.append(o) });
+  sourceSel.value = String(startAt);
+  const language = document.createElement('select');
+  for (const [v, label] of [['auto', 'Detect automatically'], ['en', 'English'], ['pt', 'Portuguese'], ['es', 'Spanish'], ['fr', 'French'], ['de', 'German'], ['it', 'Italian'], ['ja', 'Japanese'], ['ko', 'Korean'], ['zh', 'Chinese'], ['ru', 'Russian']]) { const o = document.createElement('option'); o.value = v; o.textContent = label; language.append(o) }
+  const form = document.createElement('div'); form.className = 'f w';
+  const l1 = document.createElement('label'); l1.textContent = 'Video clip'; form.append(l1, sourceSel);
+  const l2 = document.createElement('label'); l2.textContent = 'Spoken language'; form.append(l2, language);
+  const privacy = document.createElement('p'); privacy.className = 'hint'; privacy.textContent = 'Audio is transcribed on this Mac and is never uploaded. Whisper word timings are grouped into readable, editable caption phrases. The first setup downloads the engine and a roughly 550 MB model.'; form.append(privacy);
+  dialog('Generate captions', [form], [['Cancel', closeDlg], ['Continue', () => { const c = vids[+sourceSel.value], lang = language.value; onCloseDlg = null; closeDlg(); void runWhisper(c, lang) }, true]]);
+}
+function whisperProgressDialog(title: string, initial: string) {
+  const p = document.createElement('p'); p.setAttribute('role', 'status'); p.textContent = initial;
+  const stop = () => { onCloseDlg = null; void api.whisperCancel().catch(() => { /* já tinha acabado */ }); closeDlg() };
+  onCloseDlg = () => { onCloseDlg = null; void api.whisperCancel().catch(() => { /* já tinha acabado */ }) };
+  dialog(title, [p], [['Cancel', stop]]); api.onWhisperProgress((s: string) => { p.textContent = s || initial });
+  return () => { onCloseDlg = null; closeDlg() };
+}
+const whisperWasCancelled = (e: any) => /cancel/i.test(`${e?.detail || ''} ${e?.message || ''}`);
+async function runWhisper(c: Clip, lang: string) {
+  try {
+    const s = await api.whisperStatus();
+    if (!s.ready) {
+      const info = document.createElement('p'); info.textContent = `${s.modelName}. The audio stays on this Mac. Setup builds whisper.cpp with Metal acceleration, then downloads the model once.`;
+      dialog('Set up local Whisper?', [info], [['Cancel', closeDlg], ['Set up Whisper', () => {
+        const done = whisperProgressDialog('Setting up Whisper', 'Preparing the local engine…');
+        void api.whisperSetup().then(async () => { done(); await transcribeWords(c, lang) }).catch(e => { done(); if (!whisperWasCancelled(e)) showError(e, 'WHI-001') });
+      }, true]]); return;
+    }
+    await transcribeWords(c, lang);
+  } catch (e) { showError(e, 'WHI-001') }
+}
+async function transcribeWords(c: Clip, lang: string) {
+  const done = whisperProgressDialog('Transcribing locally', 'Preparing audio…');
+  try {
+    const result = await api.whisperTranscribe(P.media[c.media!].path, lang);
+    done();
+    const F = P.fps, lower = c.start, upper = c.start + c.dur, at = (s: number) => c.start + (s - (c.srcIn || 0)) / rate(c); // tempo da mídia → timeline, com a velocidade do clipe
+    const words = (result.words || []).map((w: any) => ({ text: String(w.text).trim(), a: Math.max(lower, at(w.start)), b: Math.min(upper, at(w.end)) })).filter((w: any) => w.text && w.b > w.a);
+    const size = clamp(Math.round(P.H * .054), 34, 82), maxChars = Math.min(40, Math.max(22, Math.floor(P.W / (size * .58))));
+    const groups: { text: string; a: number; b: number }[] = []; let line: typeof words = [];
+    const flush = () => { if (line.length) { groups.push({ text: line.map(w => w.text).join(' '), a: line[0].a, b: line[line.length - 1].b }); line = [] } };
+    for (const w of words) {
+      const prev = line[line.length - 1], current = line.map(q => q.text).join(' ');
+      const pause = prev ? w.a - prev.b : 0, sentence = !!prev && (/[.!?…]$/.test(prev.text) || /^\p{Lu}/u.test(w.text));
+      if (prev && (sentence || pause > .48 || line.length >= 6 || current.length + 1 + w.text.length > maxChars || w.b - line[0].a > 3.1)) flush();
+      line.push(w);
+    }
+    flush();
+    // não deixa uma palavra sozinha numa legenda; nome próprio no fim pode ficar
+    for (let i = 0; i < groups.length;) {
+      if (groups[i].text.trim().split(/\s+/).length > 1) { i++; continue }
+      if (i === groups.length - 1 && /^\p{Lu}/u.test(groups[i].text)) { i++; continue }
+      const left = groups[i - 1], here = groups[i], right = groups[i + 1];
+      if (left && left.text.length + 1 + here.text.length <= maxChars && here.b - left.a <= 3.8) { left.text += ' ' + here.text; left.b = here.b; groups.splice(i, 1); continue }
+      if (right && here.text.length + 1 + right.text.length <= maxChars && right.b - here.a <= 3.8) { right.text = here.text + ' ' + right.text; right.a = here.a; groups.splice(i, 1); continue }
+      i++;
+    }
+    const clips: Clip[] = groups.map(g => {
+      const a = Math.round(g.a * F), b = Math.max(a + 1, Math.round(g.b * F));
+      return mk('text', { name: 'Whisper caption', start: a / F, dur: (b - a) / F, x: P.W / 2, y: P.H * .84, w: P.W * .94, h: P.H * .17, text: g.text, font: 'Inter', size, weight: 800, fill: '#ffffff', align: 'center', shX: 0, shY: 4, shB: 12, shC: '#000000', shA: .88 }, P.W, P.H);
+    });
+    if (!clips.length) { toast('No speech was detected inside this clip'); return }
+    for (const q of clips) { q.track = topTrack(q); P.clips.push(q) }
+    sel = clips[0].id; eng.build(P); commit(); renderAll(); setTime(clips[0].start); toast(`Added ${clips.length} caption entries`);
+  } catch (e) {
+    done(); if (!whisperWasCancelled(e)) showError(e, 'WHI-002');
+  }
+}
 /** os textos do projeto inteiro, pista por pista (também as de dentro dos aninhados), com os tempos do vídeo final. A pista com mais textos vem primeiro */
 function captions(): { name: string; n: number; txt: string; srt: string }[] {
   const R = nst.whole(), by = new Map<string, { name: string; L: { a: number; b: number; s: string[] }[] }>();
@@ -1758,6 +1832,7 @@ rec.onkeydown = e => {
 };
 addEventListener('pointerdown', e => { if (!rec.hidden && !(e.target as HTMLElement).closest('#recents,#brec')) showRec(false) }, true);
 $('#bopen').onclick = open; $('#bsave').onclick = () => save(); $('#bname').onclick = () => promptName('Rename project'); $('#bcap').onclick = exportCaptions; $('#bvid').onclick = exportVideo;
+$('#bwhis').onclick = () => whisperCaptions();
 /** digitando num campo? Num slider, só as setas são dele */
 const inField = (k = '') => { const a = document.activeElement as HTMLInputElement | null; return !!a?.closest?.('input,textarea,select') && (a.type !== 'range' || /^(Arrow|Home|End|Page)/.test(k)) };
 const openPending = async () => { let r: any; try { r = await api.pending() } catch (e) { showError(e, 'PRJ-003'); return false } if (!r) return false; if (await canClose()) await openText(r.text, r.path); return true };
@@ -1818,6 +1893,7 @@ api.onMenu(async (cmd: string) => {
   if (cmd === 'font') return importFont();
   if (cmd === 'exportVideo') return exportVideo();
   if (cmd === 'exportCaptions') return exportCaptions();
+  if (cmd === 'whisper') return whisperCaptions();
   if (cmd === 'dup') return dup();
   if ((cmd === 'copyAttrs' || cmd === 'pasteAttrs') && !inField()) return cmd === 'copyAttrs' ? board.copyAttrs() : board.pasteAttrs();
   if ((cmd === 'nest' || cmd === 'unnest') && !inField()) return void (cmd === 'nest' ? nestSel() : unnestSel());

@@ -2,7 +2,7 @@
 // Código = área + número. Um código publicado nunca muda de sentido nem é reaproveitado: ele aparece em relatos antigos.
 // A mensagem diz o que aconteceu, a dica diz o que fazer. Nada aqui cita arquivos nem conteúdo do projeto.
 
-export const AREAS = { APP: 'App', PRJ: 'Project', MED: 'Media', AUD: 'Audio', IMP: 'Import', EXP: 'Export', MCP: 'Claude connection' };
+export const AREAS = { APP: 'App', PRJ: 'Project', MED: 'Media', AUD: 'Audio', IMP: 'Import', EXP: 'Export', MCP: 'Claude connection', WHI: 'Whisper captions' };
 /** [título, mensagem, dica] */
 export const CATALOG = {
   'APP-001': ['Something went wrong', 'Avantik hit an unexpected problem.', 'Save your project and try again. If it keeps happening, use Report bug.'],
@@ -66,6 +66,10 @@ export const CATALOG = {
 
   'MCP-001': ['The Claude connection did not start', 'Avantik could not open the local connection for Claude.', 'Close other Avantik windows and turn it on again in File > Claude Connection.'],
   'MCP-002': ['A request from Claude failed', 'Avantik could not do what Claude asked. The project was left as it was.', 'Ask Claude to try again in smaller steps.'],
+
+  'WHI-001': ['Whisper setup failed', 'Avantik could not prepare its local Whisper engine.', 'Check your internet connection and available disk space. Avantik downloads CMake automatically if needed; Git and the Xcode Command Line Tools must be installed.'],
+  'WHI-002': ['Whisper could not transcribe this clip', 'The local Whisper engine could not read or transcribe the selected media.', 'Check that the media has an audio track and try again.'],
+  'WHI-003': ['Whisper model download failed', 'Avantik could not download or verify the local transcription model.', 'Check your internet connection and available disk space, then try again.'],
 } as const satisfies Record<string, readonly [string, string, string]>;
 export type Code = keyof typeof CATALOG;
 /** o erro do sistema diz mais que o lugar onde aconteceu: arquivo que sumiu, sem permissão, disco cheio */

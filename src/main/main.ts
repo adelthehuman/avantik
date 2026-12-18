@@ -8,6 +8,7 @@ import { crc32 } from 'node:zlib';
 import { AvantikError, note, open as unwrap, privateWords } from '../errors';
 import { handle, hide, report, showLogs, startLog } from './log';
 import { initMcp } from './mcp';
+import { initWhisper } from './whisper';
 import { initLibrary } from './library';
 import { FFMPEG, ffError, softFFmpeg, probe, playable, poster, thumbs, image, cleanCache, emptyCache, Frames, Pipe, pcm, stereo, tempo, track, sound, readAt, hdrLut } from './media';
 import { buildMatte, cancelMatte, cleanMattes, emptyMattes, matteFrame, matteInfo } from './matte';
@@ -77,6 +78,7 @@ function buildMenu() {
       { type: 'separator' },
       { label: 'Export Video…', accelerator: 'CmdOrCtrl+E', click: () => send('exportVideo') },
       { label: 'Export Captions (.txt, .srt)…', click: () => send('exportCaptions') },
+      { label: 'Generate Captions with Whisper…', click: () => send('whisper') },
       { type: 'separator' },
       { label: 'Claude Connection…', click: () => send('mcp') },
       { type: 'separator' },
@@ -532,7 +534,7 @@ if (ri >= 0) {
   }).catch(x => { const e = note(x, 'EXP-002', 'error'); console.log(`\n${e.code} ${e.title}${e.about ? ': ' + e.about : ''}\n${e.text} ${e.hint}${e.detail ? '\n' + e.detail : ''}`); app.exit(1) });
   app.on('window-all-closed', () => { });
 } else {
-  app.whenReady().then(() => { startLog(); startRun(); try { cleanCache(); cleanMattes() } catch (e) { note(e, 'APP-008') } initLibrary(); buildMenu(); createWindow(); initMcp(() => win, stillOf, projectsDir) });
+  app.whenReady().then(() => { startLog(); startRun(); try { cleanCache(); cleanMattes() } catch (e) { note(e, 'APP-008') } initLibrary(); buildMenu(); createWindow(); initMcp(() => win, stillOf, projectsDir); initWhisper(() => win) });
   app.on('window-all-closed', () => app.quit());
   app.on('activate', () => { if (!win) createWindow() });
 }

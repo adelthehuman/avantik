@@ -34,6 +34,12 @@ const api = {
   image: (p: string) => ipcRenderer.invoke('image', p),
   frame: (id: string, i: number) => ipcRenderer.invoke('frame', id, i),
   onPrepare: (cb: (name: string, pct: number) => void) => ipcRenderer.on('prepareProgress', (_e, n, p) => cb(n, p)),
+  /** legendas pelo Whisper, no próprio Mac */
+  whisperStatus: () => ipcRenderer.invoke('whisperStatus'),
+  whisperSetup: () => ipcRenderer.invoke('whisperSetup'),
+  whisperTranscribe: (file: string, language: string) => ipcRenderer.invoke('whisperTranscribe', file, language),
+  whisperCancel: () => ipcRenderer.invoke('whisperCancel'),
+  onWhisperProgress: (cb: (s: string) => void) => { ipcRenderer.removeAllListeners('whisperProgress'); ipcRenderer.on('whisperProgress', (_e, s) => cb(s)) },
   /** máscara de pessoa, só no Mac. O arquivo fica nos dados do app, não no projeto */
   matteBuild: (file: string, quality: string, spans: { a: number; b: number }[]) => ipcRenderer.invoke('matteBuild', file, quality, spans),
   matteCancel: () => ipcRenderer.invoke('matteCancel'),

@@ -33,13 +33,14 @@ Don't like AI? Cool. The connection is off until you turn it on, and Avantik is 
 - CSV-driven versions, like data-driven After Effects templates
 - Fast parallel export with hardware encoding: H.264, HEVC, ProRes, and ProRes 4444 with alpha
 - Caption export to `.srt` and `.txt`
+- Local Whisper captions: phrases timed from word timings, transcribed on your Mac with Metal acceleration
 - Claude connection (MCP), with a status indicator in the top bar. One call can change many clips or write a whole animation
 - Autosave with crash recovery, and clear error messages with codes and local logs
 
 ## Coming next
 
 - 🤝 An AI co-editor panel inside the app, with focus markers and shared presets
-- 🎙️ Local, token-free tools: auto-captions, silence cuts, beat detection, loudness, voice cleanup
+- 🎙️ More local, token-free tools: silence cuts, beat detection, loudness, voice cleanup
 - 🐧 Windows and Linux builds
 
 ## Your files are yours
@@ -58,6 +59,12 @@ npm run app        # creates Avantik.app in this folder
 ```
 
 To connect Claude, open **File › Claude Connection…**, turn it on and copy the command it shows.
+
+## Local Whisper captions
+
+Click **Whisper captions**, or choose **File › Generate Captions with Whisper…**, to transcribe a video clip on the timeline. Avantik groups Whisper's word timings into short phrases and adds one editable text clip per phrase, following the clip's in-point and speed. **Export captions** saves them as SRT.
+
+On first use, Avantik builds [whisper.cpp](https://github.com/ggml-org/whisper.cpp) v1.9.6 with Metal and downloads the multilingual `large-v3-turbo-q5_0` model (about 550 MB), checking its hash. If CMake is missing, it downloads the official macOS build (about 90 MB) and checks its SHA-256. Git and the Xcode Command Line Tools must be installed. Everything stays in `~/Library/Application Support/Avantik/Whisper`, and the audio never leaves your Mac. Word timing uses whisper.cpp's experimental per-word output, so review the captions before delivery.
 
 The full manual, with every feature and command, is in [docs/MANUAL.md](docs/MANUAL.md) (in Portuguese).
 
