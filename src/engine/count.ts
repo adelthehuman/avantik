@@ -1,6 +1,7 @@
 // Contador numérico e tremor procedural. Puro: a prévia e a exportação chamam as mesmas funções.
 // O valor depende só do instante, nunca de Math.random nem do caminho até o quadro.
 import { Bez, Clip, Project, SHAPES, Xf, byId, clamp, compose, easeFn, inv, kv, liveSpan, marked, normBez } from './model';
+import { bez, segs, Sub } from './path';
 
 const LIM = 1e12;
 const BZ: Bez = [0.42, 0, 0.58, 1];
@@ -147,12 +148,23 @@ function placeOf(P: Project, c: Clip, t: number): Xf {
   }
   return xf || { x: 0, y: 0, rot: 0, scale: 1 };
 }
-/** o centro cai dentro da área da camada (retângulo ou elipse), já com o giro e a escala dela */
+/** o centro cai dentro da área da camada (retângulo ou elipse) e da máscara dela, já com o giro e a escala */
 function underLayer(P: Project, fx: Clip, x: number, y: number, t: number): boolean {
   const lt = t - fx.start, w = Math.max(1, numAt(kv(fx, 'w', lt), 1)), h = Math.max(1, numAt(kv(fx, 'h', lt), 1));
   const [lx, ly] = inv(placeOf(P, fx, t), x, y), hx = w / 2, hy = h / 2;
-  if (fx.p.area === 'ellipse') return (lx / hx) ** 2 + (ly / hy) ** 2 <= 1 + 1e-6;
-  return Math.abs(lx) <= hx + 1e-6 && Math.abs(ly) <= hy + 1e-6;
+  if (fx.p.area === 'ellipse' ? (lx / hx) ** 2 + (ly / hy) ** 2 > 1 + 1e-6 : Math.abs(lx) > hx + 1e-6 || Math.abs(ly) > hy + 1e-6) return false;
+  return !fx.p.mask || inMask(fx, lx, ly, w, h, lt) !== !!fx.p.mInv;
+}
+/** o ponto, relativo ao centro da camada, cai dentro da forma da máscara. A borda suave não conta: vale a linha do desenho */
+function inMask(c: Clip, x: number, y: number, w: number, h: number, lt: number): boolean {
+  const v = (k: string) => numAt(kv(c, k, lt), 0), a = -v('mRot') * Math.PI / 180, C = Math.cos(a), S = Math.sin(a), dx = x - v('mX') / 100 * w, dy = y - v('mY') / 100 * h;
+  const px = dx * C - dy * S, py = dx * S + dy * C, bw = Math.max(.01, v('mW') / 100 * w), bh = Math.max(.01, v('mH') / 100 * h);
+  if (c.p.mask === 'ellipse') return (px / bw * 2) ** 2 + (py / bh * 2) ** 2 <= 1 + 1e-6;
+  if (c.p.mask !== 'path') { const r = Math.max(0, Math.min(v('mRad'), bw / 2, bh / 2)), qx = Math.abs(px) - bw / 2 + r, qy = Math.abs(py) - bh / 2 + r; return Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) + Math.min(Math.max(qx, qy), 0) <= r + 1e-6 }
+  // desenho: conta quantas bordas há à direita do ponto (par ou ímpar, como o evenodd da máscara)
+  const ux = px / bw + .5, uy = py / bh + .5; let on = false;
+  for (const s0 of (c.p.mPath || []) as Sub[]) { const s = { ...s0, c: true }; for (const [i, j] of segs(s)) { let p = bez(s.p[i], s.p[j], 0); for (let k = 1; k <= 24; k++) { const q = bez(s.p[i], s.p[j], k / 24); if (p[1] > uy !== q[1] > uy && ux < p[0] + (uy - p[1]) / (q[1] - p[1]) * (q[0] - p[0])) on = !on; p = q } } }
+  return on;
 }
 /**
  * Tremor das camadas de efeito acima deste clipe. A camada em si não se move: o deslocamento vai para os

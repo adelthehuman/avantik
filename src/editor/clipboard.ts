@@ -46,12 +46,13 @@ export function makeClipboard(X: Ctx) {
   /** guarda a aparência do clipe principal, como está na playhead */
   function copyAttrs() {
     const c = X.cur(); if (!c) { X.toast('Select a clip to copy its look'); return } const lt = X.t() - c.start, p: Record<string, any> = {};
-    for (const k in rulesFor(c.type)) if (!OWN.has(k)) p[k] = ANIM.includes(k) ? kv(c, k, lt) : c.p[k]; look = clone({ type: c.type, p, inA: c.inA, outA: c.outA }); X.toast('Look copied: effects, colors, sound and animations');
+    for (const k in rulesFor(c.type)) if (!OWN.has(k)) p[k] = ANIM.includes(k) ? kv(c, k, lt) : c.p[k]; if (p.mask === 'path') p.mPath = c.p.mPath; look = clone({ type: c.type, p, inA: c.inA, outA: c.outA }); X.toast('Look copied: effects, colors, sound and animations');
   }
   function pasteAttrs() {
     const L = X.picks().filter(c => !X.locked(c)), from = look; if (!from) { X.toast('Copy the look of a clip first (⇧⌘C)'); return } if (!L.length) { X.toast(X.picks().length ? 'That track is locked' : 'Select the clips that get the look'); return }
     for (const c of L) {
       for (const k in rulesFor(c.type)) if (k in from.p && from.p[k] !== undefined && !c.kf[k]?.length && !(k === 'lut' && from.p[k] && !X.P().luts[from.p[k]])) c.p[k] = from.p[k];
+      if (c.p.mask === 'path' && from.p.mPath && 'mask' in rulesFor(c.type)) c.p.mPath = clone(from.p.mPath); // o desenho vai junto com o tipo
       if (!isA(c) && from.type !== 'audio') for (const k of ['inA', 'outA'] as const) if (from[k].k !== 'type' || c.type === 'text') c[k] = { ...from[k] };
     }
     X.done(L.map(c => c.id)); X.toast(`Look applied to ${many(L.length)}`);

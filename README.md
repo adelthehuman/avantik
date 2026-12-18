@@ -25,7 +25,7 @@ Don't like AI? Cool. The connection is off until you turn it on, and Avantik is 
 - Nested timelines, up to 3 levels deep, that you can save as reusable presets
 - Favorite and recent media that follow you across projects, with one search for everything
 - Shapes, a pen tool, SVG import and any font installed on your Mac
-- Masks, motion blur, blend modes and effect layers (RGB split, glow, grain, vignette)
+- Masks, motion blur, blend modes and effect layers (RGB split, glow, grain, vignette), with animated masks on the layers too
 - Crop, and person cutout on video and photos (on-device, with Apple's Vision)
 - Transitions across a cut: slide in four directions, zoom in, zoom out
 - Color grading with `.cube` LUTs, and HDR footage (HLG/PQ) converted to standard color in real time

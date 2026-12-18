@@ -43,6 +43,7 @@ export const PT: Record<string, string> = {
   // ---------- inspetor ----------
   'Controls': 'Controles', 'Name': 'Nome', 'Transform': 'Transformar', 'Fill': 'Preenchimento', 'Shadow': 'Sombra', 'In and out animation': 'Animação de entrada e saída',
   'Person': 'Pessoa', 'Color and LUT': 'Cor e LUT', 'Equalizer': 'Equalizador', 'Compressor': 'Compressor', 'Reverb': 'Reverberação', 'Distortion': 'Distorção',
+  'The effects change only what is inside the shape.': 'Os efeitos mudam só o que está dentro da forma.', 'Cover the layer': 'Cobrir a camada',
   'Layer effects': 'Efeitos da camada', 'Area': 'Área', 'Mask': 'Máscara', 'Transition': 'Transição', 'Speed': 'Velocidade', 'Speed (x)': 'Velocidade (x)',
   'Start (s)': 'Início (s)', 'Duration (s)': 'Duração (s)', 'Start time (s)': 'Início (s)', 'Keyframe': 'Keyframe', 'Double-click to reset': 'Clique duplo para redefinir',
   'Add a keyframe at the playhead': 'Adicionar keyframe no cursor', 'Keyframe at the playhead': 'Keyframe no cursor', 'Edit curve': 'Editar curva',

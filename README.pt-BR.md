@@ -25,7 +25,7 @@ Não gosta de IA? Sem problema. A conexão fica desligada até você ligar, e o 
 - Timelines aninhadas, com até 3 níveis, que podem virar presets reutilizáveis
 - Mídias favoritas e recentes que acompanham você entre projetos, com uma busca para tudo
 - Formas, caneta, importação de SVG e qualquer fonte instalada no Mac
-- Máscaras, motion blur, modos de mesclagem e camadas de efeitos (separação RGB, brilho, grão, vinheta)
+- Máscaras, motion blur, modos de mesclagem e camadas de efeitos (separação RGB, brilho, grão, vinheta), com máscara animada também nas camadas
 - Recorte, e recorte de pessoa em vídeo e foto (no próprio Mac, com o Vision da Apple)
 - Transições no corte: deslizar nas quatro direções, zoom in e zoom out
 - Cor com LUTs `.cube`, e vídeo HDR (HLG/PQ) convertido para cor padrão em tempo real
