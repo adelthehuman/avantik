@@ -10,7 +10,7 @@ Corte um reel em minutos. Depois vá mais fundo: keyframes, vínculos (parenting
 
 ## Dois editores, uma timeline
 
-O Claude pode trabalhar dentro do seu projeto aberto, pelo servidor MCP que já vem no Avantik. Selecione um título, diga "faça girar mais rápido na entrada" e veja mudar na hora. Ele corta em todas as pistas de uma vez, muda a velocidade, anima, legenda, importa, salva e exporta, e olha quadros de verdade para conferir o próprio trabalho. Toda edição da IA entra no mesmo histórico que as suas: ⌘Z desfaz.
+O Claude pode trabalhar dentro do seu projeto aberto, pelo servidor MCP que já vem no Avantik. Selecione um título, diga "faça girar mais rápido na entrada" e veja mudar na hora. Ele corta em todas as pistas de uma vez, muda a velocidade, anima, recorta a pessoa, desenha formas livres e máscaras, transcreve legendas no seu Mac, importa, salva e exporta, e olha quadros de verdade para conferir o próprio trabalho. Toda edição da IA entra no mesmo histórico que as suas: ⌘Z desfaz.
 
 Não gosta de IA? Sem problema. A conexão fica desligada até você ligar, e o Avantik é um editor completo sozinho. A IA é a coeditora; quem dirige é você.
 
@@ -25,7 +25,8 @@ Não gosta de IA? Sem problema. A conexão fica desligada até você ligar, e o 
 - Timelines aninhadas, com até 3 níveis, que podem virar presets reutilizáveis
 - Mídias favoritas e recentes que acompanham você entre projetos, com uma busca para tudo
 - Formas, caneta, importação de SVG e qualquer fonte instalada no Mac
-- Máscaras, motion blur, modos de mesclagem e camadas de efeitos (separação RGB, brilho, grão, vinheta)
+- Máscaras, motion blur, modos de mesclagem e camadas de efeitos (separação RGB, brilho, grão, vinheta), com máscara animada também nas camadas
+- Rastreamento de rosto e objeto no Mac, sem internet: a máscara acompanha, e dá para desfocar um rosto em movimento
 - Recorte, e recorte de pessoa em vídeo e foto (no próprio Mac, com o Vision da Apple)
 - Transições no corte: deslizar nas quatro direções, zoom in e zoom out
 - Cor com LUTs `.cube`, e vídeo HDR (HLG/PQ) convertido para cor padrão em tempo real
@@ -36,6 +37,7 @@ Não gosta de IA? Sem problema. A conexão fica desligada até você ligar, e o 
 - Exportação de legendas em `.srt` e `.txt`
 - Legendas pelo Whisper, no próprio Mac: frases montadas a partir do tempo de cada palavra, com aceleração Metal
 - Lista de legendas que acompanha a timeline: edição ali mesmo, ⌘Enter para a segunda linha, Enter para dividir a legenda na palavra que o Whisper ouviu
+- Pistas de legenda que ficam sempre na frente de todas as outras, um botão que dá a todas as legendas a posição e a escala da que você ajustou, e um botão de TUDO MAIÚSCULO que guarda o texto original
 - Interface em inglês ou português do Brasil, três tamanhos de interface e um lugar só para ver e limpar caches e modelos baixados
 - Conexão com o Claude (MCP), com aviso de estado na barra de cima. Uma chamada muda vários clipes ou grava uma animação inteira
 - Salvamento automático com recuperação após queda, e erros claros, com código e registro local
@@ -65,7 +67,7 @@ Para conectar o Claude, abra **File › Claude Connection…**, ligue e copie o 
 
 ## Legendas pelo Whisper, no próprio Mac
 
-Clique em **Whisper captions**, ou escolha **File › Generate Captions with Whisper…**, para transcrever um clipe de vídeo da timeline. O Avantik junta os tempos de cada palavra em frases curtas e põe um texto editável por frase, seguindo o ponto de entrada e a velocidade do clipe. Se o clipe estiver com **Isolate voice**, o Whisper ouve só a voz. A lista **Captions**, na barra da esquerda, mostra as legendas na ordem da timeline para editar, dividir ou apagar. **Export captions** salva em SRT.
+Clique em **Whisper captions**, ou escolha **File › Generate Captions with Whisper…**, para transcrever um clipe de vídeo da timeline. O Avantik junta os tempos de cada palavra em frases curtas e põe um texto editável por frase numa pista de legenda, seguindo o ponto de entrada e a velocidade do clipe. Se o clipe estiver com **Isolate voice**, o Whisper ouve só a voz. A lista **Captions**, na barra da esquerda, mostra as legendas na ordem da timeline para editar, dividir ou apagar. **Export captions** salva em SRT.
 
 Na primeira vez, o Avantik compila o [whisper.cpp](https://github.com/ggml-org/whisper.cpp) v1.9.6 com Metal e baixa o modelo multilíngue `large-v3-turbo-q5_0` (cerca de 550 MB), conferindo o hash. Se faltar o CMake, ele baixa a versão oficial para macOS (cerca de 90 MB) e confere o SHA-256. É preciso ter o Git e as ferramentas de linha de comando do Xcode. Tudo fica em `~/Library/Application Support/Avantik/Whisper`, e o áudio não sai do Mac. O tempo de cada palavra vem do alinhamento DTW do whisper.cpp, que se mantém estável com música de fundo. Revise as legendas antes de entregar: o modelo ainda pode ouvir uma palavra errado.
 

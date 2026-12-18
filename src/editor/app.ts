@@ -3,7 +3,7 @@ import { Engine } from '../engine/engine';
 import {
   Clip, Project, Key, ANIM, BASE, FX_DEF, GRADE_DEF, LAYER_DEF, TYPES, PRESETS, EASES, SHAPES,
   isA, trackMeta, TrackMeta, mk, normProject, kv, raw, total, byId, isDesc, isMedia, isVisual, topOf, flat, span, NEST_MAX, homAp, homInv, homMul, compose, inv, clamp, f3, r2, uid, parseCSV, align, onFrame, rate, SPEED, srcAt, TRANS,
-  COLOR, setEase, cleanName,
+  COLOR, setEase, cleanName, CutQ, capsUp,
 } from '../engine/model';
 import { Rig, FX_PRESETS } from '../engine/audio';
 import { makeSound, eqHTML, compHTML } from './sound';
@@ -14,6 +14,7 @@ import { parseCube, Cube } from '../engine/grade';
 import { VideoHost, Vid, config } from './player';
 import * as fonts from './fonts';
 import { maskBox, usesBlur } from '../engine/motion';
+import { Box, follow as followFace, keysFor, maskBoxIn, Plan, Seen, shared, startAt, steady, tilted, TRACKED, under as videoUnder } from '../engine/track';
 import { aimCounter, canShake, countText, shakeOffset } from '../engine/count';
 import { normPath, parsePath, mapPath, Sub } from '../engine/path';
 import { makeShapes, libIcon, LIB } from './shapes';
@@ -168,10 +169,13 @@ const vis = (T: number) => P.clips.filter(c => T >= c.start && T < c.start + c.d
 const snap = () => nst.snap();
 /** tempo no quadro, sem o arredondamento de f3: ele abriria um quadro preto entre dois clipes */
 const ft = (v: number) => onFrame(v, P.fps);
-function commit() { nst.prune(); if (nst.seqs().map(q => align(q.clips, P.fps)).includes(true)) eng.build(P); const s = snap(); if (s === last) return; hist.push(last); if (hist.length > 200) hist.shift(); fut = []; last = s; dirty = true; autosave(); updBtns(); updMB(); renderPool(); fillMattes() }
+function commit() { nst.prune(); if ([...nst.seqs().map(q => align(q.clips, P.fps)), ...nst.seqs().map(q => capsUp(q as any))].includes(true)) eng.build(P); const s = snap(); if (s === last) return; hist.push(last); trimHist(); fut = []; last = s; dirty = true; autosave(); updBtns(); updMB(); renderPool(); fillMattes() }
 function restore(s: string) { nst.load(normProject(JSON.parse(s))); if (sel && !cur()) sel = null; t = Math.min(t, total(P)); eng.build(P); fit(); renderAll(); autosave(); updBtns() }
+/** o desfazer guarda o projeto inteiro a cada passo: até 200 passos, e menos quando o projeto é grande, sem passar de HIST_CHARS letras (sempre os 20 últimos) */
+const HIST_CHARS = 48e6;
+function trimHist() { let n = 0; for (const h of hist) n += h.length; while (hist.length > 20 && (hist.length > 200 || n > HIST_CHARS)) n -= hist.shift()!.length }
 function undo() { if (!hist.length) return; fut.push(last); last = hist.pop()!; restore(last) }
-function redo() { if (!fut.length) return; hist.push(last); last = fut.pop()!; restore(last) }
+function redo() { if (!fut.length) return; hist.push(last); trimHist(); last = fut.pop()!; restore(last) }
 /** nome do arquivo, sem a pasta e sem .json */
 function stemOf(p: string) { return (p.split('/').pop() || '').replace(/(\.anim)?\.json$/i, '') || 'Untitled' }
 function updBtns() {
@@ -187,8 +191,15 @@ function restoreName() {
 /** botão de motion blur: age na seleção ou, sem seleção, em tudo o que aparece na tela */
 const mbAble = (c: Clip) => isVisual(c) && c.type !== 'fx', mbSet = () => { const S = picks().filter(mbAble); return S.length ? S : (nst.seqs().flatMap(q => q.clips)).filter(mbAble) };
 function updMB() { const b = $('#bmb'), L = mbSet(), S = picks().filter(mbAble).length, on = !!L.length && L.every(usesBlur); b.setAttribute('aria-pressed', String(on)); (b as HTMLButtonElement).disabled = !L.length; b.title = `Motion blur ${on ? 'on' : 'off'} for ${S ? (S > 1 ? `the ${S} selected clips` : 'the selected clip') : 'the whole project'}: click to turn it ${on ? 'off' : 'on'}` }
-function autosave() { try { localStorage.setItem(KEY, JSON.stringify({ file, name: projName, dirty, at: Date.now(), proj: JSON.parse(last) })) } catch (e) { if (!sessWarn) { sessWarn = true; tellError(e, 'PRJ-007') } } }
-let sessWarn = false; // um aviso basta: isto roda a cada mudança
+/** a sessão (para voltar depois de uma queda) é gravada no máximo a cada 0,8 s, e na hora ao fechar a janela.
+ *  O projeto entra como o texto que o histórico já tem, sem ler e escrever de novo */
+let sessT = 0, sessWarn = false; // um aviso basta: isto roda a cada mudança
+function autosave() { if (!sessT) sessT = window.setTimeout(saveSession, 800) }
+function saveSession() {
+  if (sessT) { clearTimeout(sessT); sessT = 0 } if (!last) return;
+  try { localStorage.setItem(KEY, `{"file":${JSON.stringify(file)},"name":${JSON.stringify(projName)},"dirty":${dirty},"at":${Date.now()},"proj":${last}}`) } catch (e) { if (!sessWarn) { sessWarn = true; tellError(e, 'PRJ-007') } }
+}
+addEventListener('pagehide', saveSession); addEventListener('beforeunload', saveSession);
 
 /* ---------- palco ---------- */
 function fit() {
@@ -448,6 +459,35 @@ function insertTrack(at: number, au = false) {
   for (const o of P.clips) if (isA(o) === au && o.track >= at) o.track++;
   const M = metas(au); while (M.length < nTracks(au)) M.push({}); M.splice(at, 0, {}); if (au) P.atracks++; else P.tracks++;
 }
+/** cria uma pista de legenda, acima de todas. Devolve o índice (a ordem final vem de capsUp no commit) */
+function newCapTrack(): number { const M = metas(false); while (M.length < P.tracks) M.push({}); const n = P.vt.filter(m => m?.cap).length; M[P.tracks] = { cap: true, name: n ? `Captions ${n + 1}` : 'Captions' }; return P.tracks++ }
+/** a pista de legenda onde cabem todos estes clipes sem sobrepor; sem nenhuma livre, cria uma. Só muda o projeto */
+function capTrack(L: Clip[]): number {
+  for (let i = P.tracks - 1; i >= 0; i--) { const m = P.vt[i]; if (!m?.cap || m.lock) continue; if (L.every(c => !overlap(i, c.start, c.dur, c.id))) return i }
+  return newCapTrack();
+}
+/** as outras legendas da pista do clipe: textos que não são contador */
+const capMates = (c: Clip) => P.clips.filter(o => o !== c && o.type === 'text' && !o.p.num && o.track === c.track && !isA(o));
+/** leva posição e escala deste texto para as outras legendas da pista. Quem tem animação nessas propriedades mantém a animação, deslocada */
+function matchCaptions(c: Clip) {
+  if (lockMsg(c)) return; const L = capMates(c).filter(o => (o.parent || null) === (c.parent || null)), skipped = capMates(c).length - L.length; if (!L.length) { toast('There are no other captions on this track'); return }
+  const lt = clamp(t - c.start, 0, c.dur);
+  for (const k of ['x', 'y', 'scale']) {
+    const v = c.kf[k]?.length ? kv(c, k, lt) : c.p[k];
+    for (const o of L) {
+      const ks = o.kf[k]; if (!ks?.length) { o.p[k] = v; continue }
+      const ref = kv(o, k, o.dur / 2);
+      if (k === 'scale') { const f = ref ? v / ref : 1; for (const q of ks) q.v *= f } else for (const q of ks) q.v += v - ref;
+    }
+  }
+  eng.build(P); commit(); renderTL(); draw(); toast(`Position and scale applied to ${L.length} captions` + (skipped ? ` (${skipped} with another parent left as they were)` : ''));
+}
+/** maiúsculas em todas as legendas da pista. O texto guardado não muda: desligar volta ao que era */
+function upperCaptions(track: number, on: boolean) {
+  const L = P.clips.filter(o => o.type === 'text' && !o.p.num && o.track === track && !isA(o)); if (!L.length) return;
+  if (metas(false)[track]?.lock) { toast('That track is locked'); return }
+  for (const o of L) { o.p.upper = on; eng.touch(o) } commit(); renderInsp(); draw(); caps.render(true); toast(on ? 'Captions in uppercase' : 'Captions as typed');
+}
 /** tira uma pista vazia, sem redesenhar */
 function cutTrack(i: number, au: boolean) { for (const o of P.clips) if (isA(o) === au && o.track > i) o.track--; metas(au).splice(i, 1); if (au) P.atracks--; else P.tracks-- }
 /** leva a pista inteira (clipes, nome, trava) para o vão escolhido */
@@ -483,9 +523,11 @@ function addClips(list: Clip[], to: At | null = null) {
 }
 const addClip = (c: Clip, to: At | null = null) => addClips([c], to);
 /** separa o som de um vídeo num clipe próprio na pista de áudio */
-function detachAudio(c: Clip) {
+function detachAudio(c: Clip) { sel = splitAudio(c).id; eng.build(P); commit(); renderAll() }
+/** tira o som do vídeo para um clipe de áudio logo abaixo, com volume, efeitos e voz. Só muda o projeto */
+function splitAudio(c: Clip): Clip {
   const b = mk('audio', { name: 'Audio from ' + c.name, media: c.media, start: c.start, dur: c.dur, vol: c.p.vol, fi: c.p.fi, fo: c.p.fo, voice: c.p.voice, kf: c.kf.vol ? { vol: clone(c.kf.vol) } : {}, ...Object.fromEntries(FXK.map(k => [k, c.p[k]])) }, P.W, P.H);
-  b.srcIn = c.srcIn; if (c.speed) b.speed = c.speed; b.p.vari = c.p.vari; b.track = freeTrack(b.start, b.dur, b.id, true); c.p.mute = true; P.clips.push(b); sel = b.id; eng.build(P); commit(); renderAll();
+  b.srcIn = c.srcIn; if (c.speed) b.speed = c.speed; b.p.vari = c.p.vari; b.track = freeTrack(b.start, b.dur, b.id, true); c.p.mute = true; P.clips.push(b); return b;
 }
 function delTrack(au: boolean, i: number) {
   if (nTracks(au) < 2 || P.clips.some(o => isA(o) === au && o.track === i)) return;
@@ -659,7 +701,7 @@ function trackRow(au: boolean, i: number) {
   const viewL = m.view === 'film' ? 'Thumbs' : m.view === 'wave' ? 'Wave' : 'Both';
   const viewT = m.view === 'film' ? 'Thumbnails. Click for waveform' : m.view === 'wave' ? 'Waveform. Click for both' : 'Thumbnails and waveform. Click for thumbnails';
   const viewB = au ? '' : `<button data-view title="${viewT}" aria-label="Display of ${id}: ${viewL}">${viewL}</button>`;
-  return `<div class="row ${au ? 'au' : 'vi'}${m.off || (au && m.mute) ? ' dim' : ''}${m.lock ? ' lk' : ''}" data-tr="${i}" data-au="${au ? 1 : ''}"><div class="lab"><i class="gripd" aria-hidden="true"></i><span class="tn" title="Drag to reorder. Double-click to rename">${esc(m.name || id)}</span>${viewB}${!cl.length && nTracks(au) > 1 ? `<button data-tg="del" title="Remove empty track" aria-label="Remove track ${id}">×</button>` : ''}${snd ? b('mute', m.mute, m.mute ? TI.mute : TI.snd, m.mute ? 'Unmute track' : 'Mute track') : ''}${au ? '' : b('off', m.off, m.off ? TI.eyeOff : TI.eye, m.off ? 'Show track' : 'Hide track')}${b('lock', m.lock, m.lock ? TI.lock : TI.open, m.lock ? 'Unlock track' : 'Lock track')}</div><div class="lane">${cl.map(clipHTML).join('')}</div></div>`;
+  return `<div class="row ${au ? 'au' : 'vi'}${m.off || (au && m.mute) ? ' dim' : ''}${m.lock ? ' lk' : ''}${m.cap ? ' capt' : ''}" data-tr="${i}" data-au="${au ? 1 : ''}"><div class="lab"><i class="gripd" aria-hidden="true"></i>${m.cap ? '<b class="ccb" title="Caption track: always in front of the other tracks">CC</b>' : ''}<span class="tn" title="Drag to reorder. Double-click to rename">${esc(m.name || id)}</span>${viewB}${!cl.length && nTracks(au) > 1 ? `<button data-tg="del" title="Remove empty track" aria-label="Remove track ${id}">×</button>` : ''}${snd ? b('mute', m.mute, m.mute ? TI.mute : TI.snd, m.mute ? 'Unmute track' : 'Mute track') : ''}${au ? '' : b('off', m.off, m.off ? TI.eyeOff : TI.eye, m.off ? 'Show track' : 'Hide track')}${b('lock', m.lock, m.lock ? TI.lock : TI.open, m.lock ? 'Unlock track' : 'Lock track')}</div><div class="lane">${cl.map(clipHTML).join('')}</div></div>`;
 }
 function renderTL() {
   const view = Math.max(100, $('#tl').clientWidth - LAB), span = Math.max(total(P) + 4, view / pps);
@@ -667,7 +709,7 @@ function renderTL() {
   const step = pps >= 60 ? 1 : pps >= 28 ? 2 : pps >= 12 ? 5 : pps >= 6 ? 10 : 30; let h = '';
   for (let s = 0; s <= span + 1e-6; s += step / 4) { const major = Math.abs(s / step - Math.round(s / step)) < 1e-6; h += `<div class="tk${major ? ' s' : ''}" style="left:${s * pps}px">${major ? `<span>${s < 60 ? s + 's' : Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0')}</span>` : ''}</div>` }
   $('#tks').innerHTML = h;
-  let r = `<div class="row add"><div class="lab"><button data-add-tr="">+ Video track</button></div></div>`;
+  let r = `<div class="row add"><div class="lab"><button data-add-tr="">+ Video track</button><button data-add-tr="cap" title="Captions on this track stay in front of everything">+ Caption track</button></div></div>`;
   for (let i = P.tracks - 1; i >= 0; i--) r += trackRow(false, i);
   for (let i = 0; i < P.atracks; i++) r += trackRow(true, i);
   applyTrackH();
@@ -686,7 +728,7 @@ $('#rows').addEventListener('pointerdown', e => {
   const tg = e.target as HTMLElement;
   const ad = tg.closest('[data-add-tr]') as HTMLElement | null, bt = tg.closest('[data-tg]') as HTMLElement | null;
   if (e.button || (tg as any).isContentEditable || tg.tagName === 'INPUT') return;
-  if (ad) { if (ad.dataset.addTr) P.atracks++; else P.tracks++; commit(); renderTL(); return }
+  if (ad) { if (ad.dataset.addTr === 'cap') newCapTrack(); else if (ad.dataset.addTr) P.atracks++; else P.tracks++; commit(); renderTL(); return }
   const vw = tg.closest('[data-view]') as HTMLElement | null;
   if (vw) {
     const R = vw.closest('.row') as HTMLElement, i = +R.dataset.tr!, m: TrackMeta = metas(!!R.dataset.au)[i] || (metas(!!R.dataset.au)[i] = {});
@@ -965,7 +1007,8 @@ function renderInsp() {
   if (tx) h += sec('Text', `<textarea id="i_text" data-p="text" aria-label="Text"></textarea><p class="hint">Use {{column}} to pull values from the CSV spreadsheet.</p>
     <div class="f w"><label for="i_font">Font</label><button id="i_font" class="fontb" aria-haspopup="listbox"><span>${esc(c.p.font)}</span></button></div>
     <div class="f w"><label for="i_weight">Weight</label><select id="i_weight" data-p="weight">${Object.entries(fonts.weights(c.p.font, c.p.weight)).map(([k, l]) => `<option value="${+k}"${+k === c.p.weight ? ' selected' : ''}>${l}</option>`).join('')}</select></div>
-    ${chk('ital', 'Italic')}
+    ${chk('ital', 'Italic')}${chk('upper', 'Uppercase')}
+    ${capMates(c).length ? `<div class="acts sm"><button id="capfit" title="The other captions on this track take this position and scale">Match all captions</button><button id="capup" aria-pressed="${[c, ...capMates(c)].every(o => o.p.upper)}" title="Uppercase on every caption of this track">ALL CAPS</button></div>` : ''}
     ${sel_('align', 'Alignment', { left: 'Left', center: 'Center', right: 'Right' }, c.p.align)}
     ${num('ls', 'Spacing')}${num('lh', 'Line height %', 1, 100, false)}`, openSecs.has('Text'));
   if (tx) h += sec('Counter', counterBody(c), openSecs.has('Counter'));
@@ -985,12 +1028,14 @@ function renderInsp() {
     <div class="acts sm"><button id="cutgo" title="Click again to cancel">Make mask</button></div>
     <label class="f w"><span>Show only the person</span><input type="checkbox" id="cuton" disabled></label>
     <p class="hint">${c.type === 'image' ? 'Mac only. Pick a quality, then make one mask for this picture. Lengthening the clip does not build it again. Avantik stores a small mask, not a second picture. Fast is the quickest. Accurate keeps more hair and is slower. Preview and export use the same mask.' : 'Mac only. Pick a quality, then make the mask for the part of the file this clip uses. Extending the clip builds the new part. Avantik stores a small mask, not a second video. Fast is the quickest. Accurate keeps more hair and is slower. Preview and export use the same mask.'}</p>`, openSecs.has('Person'));
-  if (!au && !lay && !nu) {
+  if (!au && !nu) {
     const K = c.p.mask, lib = K === 'path' ? LIB.findIndex(l => JSON.stringify(normPath(parsePath(l[1])).path) === JSON.stringify(c.p.mPath)) : -1, v = lib >= 0 ? 'lib:' + lib : K;
-    h += sec('Motion blur', chk('mb', 'On') + num('mbA', 'Amount %', 5, 100, false) + '<p class="hint">Blurs this clip while it moves, turns or changes size. 100% is a 180° camera shutter.</p>', openSecs.has('Motion blur'));
-    if (canShake(c.type)) h += sec('Shake', shakeBody(c), openSecs.has('Shake'));
+    if (!lay) h += sec('Motion blur', chk('mb', 'On') + num('mbA', 'Amount %', 5, 100, false) + '<p class="hint">Blurs this clip while it moves, turns or changes size. 100% is a 180° camera shutter.</p>', openSecs.has('Motion blur'));
+    if (!lay && canShake(c.type)) h += sec('Shake', shakeBody(c), openSecs.has('Shake'));
+    const trk = c.type === 'text' || c.type === 'nest' || !api.isMac() ? '' : trackRun?.id === c.id ? `<div class="acts sm"><button id="trkstop" title="Click to cancel">Tracking… ${trackRun.pct}%</button></div>`
+      : `<div class="acts sm"><button data-trk="face">Track face</button>${K ? '<button data-trk="object">Track object</button>' : ''}</div><label class="f w"><span>Mask size follows</span><input type="checkbox" id="trksize"${trackSize ? ' checked' : ''}></label><p class="hint">Moves the mask with the video and writes keyframes. Track face finds the face nearest to the mask. Track object follows what is inside the mask at the playhead.</p>`;
     h += sec('Mask', `<div class="f w"><label for="mkt">Shape</label><select id="mkt" data-mkt>${opt({ '': 'None', rect: 'Rectangle', ellipse: 'Circle', ...(K === 'path' && lib < 0 ? { path: 'Custom' } : {}), draw: 'Draw my own…' }, v)}<optgroup label="Library">${LIB.map((l, i) => `<option value="lib:${i}"${i === lib ? ' selected' : ''}>${esc(l[0])}</option>`).join('')}</optgroup></select></div>`
-      + (K ? `<div class="acts sm" style="margin-top:0"><button id="mked" aria-pressed="${inMask(c)}">Adjust on preview</button>${K === 'path' ? '<button id="mkpt">Edit points</button>' : ''}<button id="mkfit">Cover the clip</button></div>` + num('mX', 'X %') + num('mY', 'Y %') + num('mW', 'Width %') + num('mH', 'Height %') + num('mRot', 'Rotation') + (K === 'rect' ? num('mRad', 'Corners') : '') + num('mFe', 'Feather') + chk('mInv', 'Invert') : '<p class="hint">Shows only the part of the clip inside the shape.</p>'), openSecs.has('Mask'));
+      + (K ? `<div class="acts sm" style="margin-top:0"><button id="mked" aria-pressed="${inMask(c)}">Adjust on preview</button>${K === 'path' ? '<button id="mkpt">Edit points</button>' : ''}<button id="mkfit">${lay ? 'Cover the layer' : 'Cover the clip'}</button></div>` + num('mX', 'X %') + num('mY', 'Y %') + num('mW', 'Width %') + num('mH', 'Height %') + num('mRot', 'Rotation') + (K === 'rect' ? num('mRad', 'Corners') : '') + num('mFe', 'Feather') + chk('mInv', 'Invert') : `<p class="hint">${lay ? 'The effects change only what is inside the shape.' : 'Shows only the part of the clip inside the shape.'}</p>`) + trk, openSecs.has('Mask'));
   }
   if (!au && !lay) {
     const top = topOf(P, c), child = top !== c;
@@ -1074,6 +1119,51 @@ function covers(info: MaskInfo, a: number, b: number) {
   }
   return t >= b - eps;
 }
+/** gera a máscara de pessoa do trecho que o clipe usa; o botão Make mask e o MCP passam por aqui.
+ *  Não muda o clipe: quem chama liga o recorte. Texto: o motivo de não começar. true: pronta; false: cancelada */
+function makeMask(c: Clip, q: CutQ): Promise<boolean> | string {
+  const m = c.media ? P.media[c.media] : null, photo = c.type === 'image';
+  if (!m?.path) return photo ? 'This clip has no picture' : 'This clip has no video file';
+  const a = photo ? 0 : Math.max(0, c.srcIn || 0), b = photo ? 1 : Math.min(m.dur || 1e9, (c.srcIn || 0) + c.dur * rate(c));
+  if (!photo && !(b > a + 1e-3)) return 'This clip has no video to mask';
+  if (cutRun) { cutGen++; api.matteCancel() } // uma máscara por vez: a que estava sendo feita para
+  const id = c.id, file = m.path, n = ++cutGen; fillKey = ''; fillFail = ''; cutRun = { id, pct: 0 };
+  if (cur()?.id === id) { const g = $('#cutgo'); if (g) g.textContent = 'Making mask… 0%' }
+  return api.matteBuild(file, q, [{ a, b }]).then((r: any) => {
+    if (n !== cutGen) return false; cutRun = null;
+    if (!r || r.cancelled) { if (cur()?.id === id) renderInsp(); return false }
+    dropMatte(file); const info: MaskInfo = { fps: r.fps, segs: r.segs }; matteInfoCache.set(mattePair(file, q), info);
+    if (!photo && !covers(info, a, b)) fillFail = mattePair(file, q) + '\0' + `${a.toFixed(3)}-${b.toFixed(3)}`; // o arquivo acabou antes: não pede o mesmo trecho de novo
+    return true;
+  }, (e: unknown) => { if (n !== cutGen) return false; cutRun = null; if (cur()?.id === id) renderInsp(); throw e });
+}
+let trackRun: { id: string; pct: number; mode: 'face' | 'object' } | null = null, trackGen = 0, trackSize = true;
+export interface TrackOpts { mode: 'face' | 'object'; /** instante da timeline de onde parte */ at: number; resize?: boolean; /** folga em volta do rosto */ pad?: number; /** vídeo a seguir, quando não é o de baixo */ video?: Clip }
+export interface TrackDone { /** grava os keyframes no clipe; texto: por que não deu */ write(): string | null; keys: number; video: string; /** trecho seguido e partes perdidas, em segundos da timeline */ from: number; to: number; lost: [number, number][]; miss: number }
+/** segue um rosto ou o que está dentro da máscara; os botões do painel e o MCP passam por aqui.
+ *  Não muda o clipe: quem chama grava. Texto: o motivo de não começar, ou de não ter achado nada. null: cancelado */
+function trackMask(c: Clip, o: TrackOpts): Promise<TrackDone | string | null> | string {
+  const { mode, at } = o, resize = o.resize ?? true, pad = o.pad ?? 1.5; if (at < c.start - 1e-6 || at >= c.start + c.dur - 1e-6) return 'Put the playhead inside the clip to track';
+  const v = o.video || videoUnder(P, c, at); if (!v || at < v.start - 1e-6 || at >= v.start + v.dur - 1e-6) return 'There is no video under the mask at the playhead';
+  const m = v.media ? P.media[v.media] : null; if (!m?.path) return 'This clip has no video file'; if (v !== c && (tilted(P, v) || tilted(P, c))) return 'Tracking does not work on clips in 3D';
+  const from = mode === 'object' ? c.p.mask ? startAt(P, v, c, at) : null : undefined; if (from === null) return 'Put the mask over the object first';
+  const want = c.p.mask ? maskBoxIn(P, v, c, at) : null, [a, b] = shared(v, c), srcA = srcAt(v, a - v.start), srcB = srcAt(v, b - v.start), seed = srcAt(v, at - v.start), n = ++trackGen, id = c.id, vid = v.id, media = v.media;
+  trackRun = { id, pct: 0, mode }; if (cur()?.id === id) renderInsp();
+  const over = () => { if (n === trackGen) { trackRun = null; if (cur()?.id === id) renderInsp() } };
+  return api.trackMask(m.path, { mode, a: srcA, b: srcB, at: seed, box: from?.box }).then((r: Seen | { cancelled: true }) => {
+    const mine = n === trackGen; over(); if (!mine || 'cancelled' in r) return null;
+    const L = mode === 'face' ? followFace(r.boxes, Math.max(0, Math.min(r.boxes.length - 1, Math.floor(seed * r.fps + 1e-4) - r.i0)), want) : r.boxes.map(q => q[0] || null), S = steady(L); if (!S) return mode === 'face' ? 'No face was found in this part of the video' : 'The object could not be followed from this frame';
+    const plan: Plan = { mode, resize, pad, from }, seen = { fps: r.fps, i0: r.i0, boxes: S as Box[] }, lost: [number, number][] = [], when = (i: number) => clamp(v.start + ((i + r.i0) / r.fps - srcAt(v, 0)) / rate(v), a, b);
+    for (let i = 0; i < L.length; i++) if (!L[i]) { let j = i; while (j < L.length && !L[j]) j++; if (j - i > r.fps * .3) lost.push([f3(when(i)), f3(when(j))]); i = j }
+    const D: TrackDone = { keys: 0, video: vid, from: f3(a), to: f3(b), lost, miss: L.filter(q => !q).length / L.length, write() {
+      const C = byId(P, id), V = byId(P, vid); if (!C || !V || V.media !== media) return 'The clip changed while it was being tracked';
+      const K = keysFor(P, V, C, seen, plan); if (!K.mX?.length) return 'The clip changed while it was being tracked';
+      if (!C.p.mask) { C.p.mask = 'ellipse'; C.p.mPath = null } for (const k of TRACKED) C.kf[k] = K[k]; D.keys = TRACKED.reduce((s, k) => s + K[k].length, 0); return null;
+    } }; return D;
+  }, (e: unknown) => { const mine = n === trackGen; over(); if (!mine) return null; throw e });
+}
+function stopTrack() { trackGen++; trackRun = null; api.trackMaskStop(); renderInsp() }
+api.onTrack((pct: number) => { if (!trackRun) return; trackRun.pct = pct; const b = $('#trkstop'); if (b && cur()?.id === trackRun.id) b.textContent = `Tracking… ${pct}%` });
 /** gera só o que falta quando o clipe passa do trecho que a máscara já tem */
 function fillMattes() {
   if (!api.isMac()) return;
@@ -1168,10 +1258,12 @@ function syncInsp() {
   } else if (secEl.dataset.on) { secEl.dataset.on = ''; secEl.innerHTML = '' }
 }
 $('#insp').addEventListener('toggle', e => { const d = e.target as HTMLDetailsElement; const s = d.querySelector('summary')?.textContent || ''; if (d.open) openSecs.add(s); else openSecs.delete(s); savePrefs() }, true);
-function reformat(W: number, H: number) {
+function reformat(W: number, H: number) { rescale(W, H); eng.build(P); commit(); fit(); renderAll() }
+/** muda o tamanho do quadro e leva junto a posição do que não tem pai. Só muda o projeto: quem chama desenha e guarda */
+function rescale(W: number, H: number) {
   const fx = W / P.W, fy = H / P.H;
   for (const c of P.clips) { if (c.parent) continue; c.p.x *= fx; c.p.y *= fy; if (c.type === 'fx') { c.p.w *= fx; c.p.h *= fy; for (const q of c.kf.w || []) q.v *= fx; for (const q of c.kf.h || []) q.v *= fy } for (const q of c.kf.x || []) q.v *= fx; for (const q of c.kf.y || []) q.v *= fy }
-  P.W = W; P.H = H; eng.build(P); commit(); fit(); renderAll();
+  P.W = W; P.H = H;
 }
 $('#insp').addEventListener('input', e => {
   const el = e.target as HTMLInputElement, c = cur();
@@ -1218,6 +1310,7 @@ $('#insp').addEventListener('change', e => {
   if (el.id === 'pbg' || el.id === 'pcss') { eng.build(P); commit(); return }
   if (el.hasAttribute('data-speed')) { const v = parseFloat(el.value); if (v > 0) speedTo(v); else renderInsp(); return }
   if (!c) return;
+  if (el.id === 'trksize') { trackSize = (el as HTMLInputElement).checked; return }
   if (el.id === 'cutq') return; // a qualidade entra no projeto quando a máscara fica pronta
   if (el.id === 'cuton') {
     if (lockMsg(c)) { el.checked = !!c.p.cut; return }
@@ -1263,24 +1356,28 @@ $('#insp').addEventListener('click', e => {
   const k = tg.closest('.kb') as HTMLElement | null;
   if (tg.id === 'mked') { shapes.stop(); cropEd = null; maskEd = inMask(c) ? null : c.id; renderInsp(); updOverlay(); return }
   if (tg.id === 'crped') { if (inCrop(c)) { cropEd = null; renderInsp(); updOverlay(); return } if (t < c.start || t >= c.start + c.dur) { toast('Put the playhead inside the clip to crop it'); return } shapes.stop(); maskEd = null; cropEd = c.id; renderInsp(); updOverlay(); return }
+  if (tg.id === 'capfit') { matchCaptions(c); return }
+  if (tg.id === 'capup') { upperCaptions(c.track, ![c, ...capMates(c)].every(o => o.p.upper)); return }
   if (tg.id === 'crzero') { c.p.crL = c.p.crT = c.p.crR = c.p.crB = 0; eng.touch(c); commit(); renderInsp(); updOverlay(); return }
   if (tg.id === 'cutgo') {
-    const m = c.media ? P.media[c.media] : null, photo = c.type === 'image';
     if (cutRun) { cutGen++; fillKey = ''; const mine = cutRun.id === c.id; cutRun = null; api.matteCancel(); if (mine) { renderInsp(); return } }
     if (lockMsg(c)) return;
-    if (!m?.path) { toast(photo ? 'This clip has no picture' : 'This clip has no video file'); return }
     const q = ($('#cutq') as HTMLSelectElement).value; if (q !== 'fast' && q !== 'balanced' && q !== 'accurate') return;
-    const a = photo ? 0 : Math.max(0, c.srcIn || 0), b = photo ? 1 : Math.min(m.dur || 1e9, (c.srcIn || 0) + c.dur * rate(c));
-    if (!photo && !(b > a + 1e-3)) { toast('This clip has no video to mask'); return }
-    const id = c.id, n = ++cutGen; fillKey = ''; fillFail = ''; cutRun = { id, pct: 0 }; tg.textContent = 'Making mask… 0%';
-    api.matteBuild(m.path, q, [{ a, b }]).then((r: any) => {
-      if (n !== cutGen) return; cutRun = null;
-      if (!r || r.cancelled) { if (cur()?.id === id) renderInsp(); return }
-      if (!byId(P, id)) return;
-      c.p.cutQ = q; c.p.cut = true; dropMatte(m.path!); const info: MaskInfo = { fps: r.fps, segs: r.segs }; matteInfoCache.set(mattePair(m.path!, q), info);
-      if (!photo && !covers(info, a, b)) fillFail = mattePair(m.path!, q) + '\0' + `${a.toFixed(3)}-${b.toFixed(3)}`; // o arquivo acabou antes: não pede o mesmo trecho de novo
-      eng.touch(c); commit(); vhost.repaint(); if (cur()?.id === id) renderInsp(); else draw(); toast('Person mask ready');
-    }).catch((e: unknown) => { if (n !== cutGen) return; cutRun = null; showError(e, 'MED-010', m.name); if (cur()?.id === id) renderInsp() });
+    const id = c.id, name = c.media ? P.media[c.media]?.name : undefined, run = makeMask(c, q);
+    if (typeof run === 'string') { toast(run); return }
+    run.then(ok => {
+      if (!ok || !byId(P, id)) return;
+      c.p.cutQ = q; c.p.cut = true; eng.touch(c); commit(); vhost.repaint(); if (cur()?.id === id) renderInsp(); else draw(); toast('Person mask ready');
+    }).catch((e: unknown) => showError(e, 'MED-010', name));
+    return;
+  }
+  if (tg.id === 'trkstop') { stopTrack(); return }
+  if (tg.dataset.trk) {
+    if (lockMsg(c)) return; if (playing) pause(); shapes.stop(); const id = c.id, run = trackMask(c, { mode: tg.dataset.trk as 'face' | 'object', at: t, resize: trackSize }); if (typeof run === 'string') { toast(run); return }
+    run.then(r => {
+      if (!r) return; const why = typeof r === 'string' ? r : r.write(); if (why || typeof r === 'string') { toast(why || ''); return }
+      eng.build(P); commit(); renderTL(); if (cur()?.id === id) renderInsp(); draw(); const pct = Math.round(r.miss * 100); toast(`Mask tracked, ${r.keys} keyframes${pct ? `. Lost for ${pct}% of the time` : ''}`);
+    }).catch((e: unknown) => showError(e, 'MED-011'));
     return;
   }
   if (tg.id === 'mkpt') { maskEd = null; cropEd = null; if (t < c.start || t >= c.start + c.dur) return toast('Put the playhead inside the clip to edit its mask'); shapes.editMask(c); return }
@@ -1506,6 +1603,7 @@ const caps = makeCaptions({
   touched: c => { eng.touch(c); updOverlay(); syncInsp() },
   commit: () => commit(), toast, locked,
   cut: (c, at) => cutOne(c, at),
+  upper: (track, on) => upperCaptions(track, on),
   remove: c => { if (playing) pause(); sel = c.id; multi = new Set([c.id]); del(false) },
   rebuilt: n => { sel = n.id; multi = new Set([n.id]); eng.build(P); commit(); renderAll(); setTime(n.start) },
 });
@@ -1719,49 +1817,54 @@ async function runWhisper(c: Clip, lang: string) {
 async function transcribeWords(c: Clip, lang: string) {
   const iso = c.p.voice === 'isolate', done = whisperProgressDialog('Transcribing locally', iso ? 'Isolating the voice…' : 'Preparing audio…');
   try {
-    // com a voz isolada no clipe, o Whisper ouve o mesmo arquivo que a prévia e a exportação: só a voz, no mesmo tempo do original
-    const file = iso ? (await needVoice(c.media!)).voice : P.media[c.media!].path;
-    if (whisperStopped) return; // cancelou enquanto a voz era separada; a separação fica pronta para a prévia
-    const result = await api.whisperTranscribe(file, lang);
-    done();
-    const F = P.fps, lower = c.start, upper = c.start + c.dur, at = (s: number) => c.start + (s - (c.srcIn || 0)) / rate(c); // tempo da mídia → timeline, com a velocidade do clipe
-    const words = (result.words || []).map((w: any) => ({ text: String(w.text).trim(), a: Math.max(lower, at(w.start)), b: Math.min(upper, at(w.end)) })).filter((w: any) => w.text && w.b > w.a);
-    const size = clamp(Math.round(P.H * .054), 34, 82), maxChars = Math.min(40, Math.max(22, Math.floor(P.W / (size * .58))));
-    const groups: { text: string; a: number; b: number; w: typeof words }[] = []; let line: typeof words = [];
-    const flush = () => { if (line.length) { groups.push({ text: line.map(w => w.text).join(' '), a: line[0].a, b: line[line.length - 1].b, w: line }); line = [] } };
-    for (const w of words) {
-      const prev = line[line.length - 1], current = line.map(q => q.text).join(' ');
-      const pause = prev ? w.a - prev.b : 0, sentence = !!prev && (/[.!?…]$/.test(prev.text) || /^\p{Lu}/u.test(w.text));
-      if (prev && (sentence || pause > .48 || line.length >= 6 || current.length + 1 + w.text.length > maxChars || w.b - line[0].a > 3.1)) flush();
-      line.push(w);
-    }
-    flush();
-    // não deixa uma palavra sozinha numa legenda; nome próprio no fim pode ficar
-    for (let i = 0; i < groups.length;) {
-      if (groups[i].text.trim().split(/\s+/).length > 1) { i++; continue }
-      if (i === groups.length - 1 && /^\p{Lu}/u.test(groups[i].text)) { i++; continue }
-      const left = groups[i - 1], here = groups[i], right = groups[i + 1];
-      if (left && left.text.length + 1 + here.text.length <= maxChars && here.b - left.a <= 3.8) { left.text += ' ' + here.text; left.b = here.b; left.w = [...left.w, ...here.w]; groups.splice(i, 1); continue }
-      if (right && here.text.length + 1 + right.text.length <= maxChars && right.b - here.a <= 3.8) { right.text = here.text + ' ' + right.text; right.a = here.a; right.w = [...here.w, ...right.w]; groups.splice(i, 1); continue }
-      i++;
-    }
-    const clips: Clip[] = groups.map(g => {
-      const a = Math.round(g.a * F), b = Math.max(a + 1, Math.round(g.b * F));
-      const q0 = mk('text', { name: 'Whisper caption', start: a / F, dur: (b - a) / F, x: P.W / 2, y: P.H * .84, w: P.W * .94, h: P.H * .17, text: g.text, font: 'Inter', size, weight: 800, fill: '#ffffff', align: 'center', shX: 0, shY: 4, shB: 12, shC: '#000000', shA: .88 }, P.W, P.H);
-      q0.words = g.w.map(w => [w.text, +(w.a - a / F).toFixed(3), +(w.b - a / F).toFixed(3)]); return q0;
-    });
+    const clips = await hearClip(c, lang, () => whisperStopped);
+    done(); if (!clips) return; // cancelou enquanto a voz era separada; a separação fica pronta para a prévia
     if (!clips.length) { toast('No speech was detected inside this clip'); return }
-    for (const q of clips) { q.track = topTrack(q); P.clips.push(q) }
+    const k = capTrack(clips); for (const q of clips) { q.track = k; P.clips.push(q) }
     sel = clips[0].id; eng.build(P); commit(); renderAll(); setTime(clips[0].start); toast(`Added ${clips.length} caption entries`);
   } catch (e) {
     done(); if (!whisperWasCancelled(e)) showError(e, 'WHI-002');
   }
 }
+/** transcreve o som do clipe pelo Whisper e devolve as legendas, sem pô-las no projeto. Usado pelo botão e pelo MCP. null: parou no meio */
+async function hearClip(c: Clip, lang: string, stopped: () => boolean = () => false): Promise<Clip[] | null> {
+  // com a voz isolada no clipe, o Whisper ouve o mesmo arquivo que a prévia e a exportação: só a voz, no mesmo tempo do original
+  const file = c.p.voice === 'isolate' ? (await needVoice(c.media!)).voice : P.media[c.media!].path;
+  if (stopped()) return null;
+  const result = await api.whisperTranscribe(file, lang);
+  const F = P.fps, lower = c.start, upper = c.start + c.dur, at = (s: number) => c.start + (s - (c.srcIn || 0)) / rate(c); // tempo da mídia → timeline, com a velocidade do clipe
+  const words = (result.words || []).map((w: any) => ({ text: String(w.text).trim(), a: Math.max(lower, at(w.start)), b: Math.min(upper, at(w.end)) })).filter((w: any) => w.text && w.b > w.a);
+  const size = clamp(Math.round(P.H * .054), 34, 82), maxChars = Math.min(40, Math.max(22, Math.floor(P.W / (size * .58))));
+  const groups: { text: string; a: number; b: number; w: typeof words }[] = []; let line: typeof words = [];
+  const flush = () => { if (line.length) { groups.push({ text: line.map(w => w.text).join(' '), a: line[0].a, b: line[line.length - 1].b, w: line }); line = [] } };
+  for (const w of words) {
+    const prev = line[line.length - 1], current = line.map(q => q.text).join(' ');
+    const pause = prev ? w.a - prev.b : 0, sentence = !!prev && (/[.!?…]$/.test(prev.text) || /^\p{Lu}/u.test(w.text));
+    if (prev && (sentence || pause > .48 || line.length >= 6 || current.length + 1 + w.text.length > maxChars || w.b - line[0].a > 3.1)) flush();
+    line.push(w);
+  }
+  flush();
+  // não deixa uma palavra sozinha numa legenda; nome próprio no fim pode ficar
+  for (let i = 0; i < groups.length;) {
+    if (groups[i].text.trim().split(/\s+/).length > 1) { i++; continue }
+    if (i === groups.length - 1 && /^\p{Lu}/u.test(groups[i].text)) { i++; continue }
+    const left = groups[i - 1], here = groups[i], right = groups[i + 1];
+    if (left && left.text.length + 1 + here.text.length <= maxChars && here.b - left.a <= 3.8) { left.text += ' ' + here.text; left.b = here.b; left.w = [...left.w, ...here.w]; groups.splice(i, 1); continue }
+    if (right && here.text.length + 1 + right.text.length <= maxChars && right.b - here.a <= 3.8) { right.text = here.text + ' ' + right.text; right.a = here.a; right.w = [...here.w, ...right.w]; groups.splice(i, 1); continue }
+    i++;
+  }
+  const clips: Clip[] = groups.map(g => {
+    const a = Math.round(g.a * F), b = Math.max(a + 1, Math.round(g.b * F));
+    const q0 = mk('text', { name: 'Whisper caption', start: a / F, dur: (b - a) / F, x: P.W / 2, y: P.H * .84, w: P.W * .94, h: P.H * .17, text: g.text, font: 'Inter', size, weight: 800, fill: '#ffffff', align: 'center', shX: 0, shY: 4, shB: 12, shC: '#000000', shA: .88 }, P.W, P.H);
+    q0.words = g.w.map(w => [w.text, +(w.a - a / F).toFixed(3), +(w.b - a / F).toFixed(3)]); return q0;
+  });
+  return clips;
+}
 /** os textos do projeto inteiro, pista por pista (também as de dentro dos aninhados), com os tempos do vídeo final. A pista com mais textos vem primeiro */
 function captions(): { name: string; n: number; txt: string; srt: string }[] {
   const R = nst.whole(), by = new Map<string, { name: string; L: { a: number; b: number; s: string[] }[] }>();
   for (const c of flat(R).clips) {
-    const [a, b] = span(c), s = c.type === 'text' ? String(c.p.text).split('\n').map(q => q.trim()).filter(Boolean) : []; if (!s.length || isCover(c) || b - a < 1e-6) continue;
+    const [a, b] = span(c), s = c.type === 'text' ? String(c.p.upper ? String(c.p.text).toUpperCase() : c.p.text).split('\n').map(q => q.trim()).filter(Boolean) : []; if (!s.length || isCover(c) || b - a < 1e-6) continue;
     const k = (c.up?.id || '') + ':' + c.track, g = by.get(k) || { name: (c.up ? c.up.name + ' › ' : '') + (trackMeta(R, c).name || 'V' + (c.track + 1)), L: [] }; g.L.push({ a, b, s }); by.set(k, g);
   }
   const tc = (s: number) => { const m = Math.round(s * 1000), p = (v: number, n = 2) => String(v).padStart(n, '0'); return `${p(Math.floor(m / 36e5))}:${p(Math.floor(m / 6e4) % 60)}:${p(Math.floor(m / 1000) % 60)},${p(m % 1000, 3)}` };
@@ -2052,6 +2155,7 @@ function trackMenu(e: MouseEvent, au: boolean, i: number) {
     { label: m.lock ? 'Unlock' : 'Lock', run: () => { const q: any = metas(au)[i] || (metas(au)[i] = {}); q.lock = !q.lock; eng.build(P); commit(); renderTL() } },
   ];
   if (snd) items.push({ label: m.mute ? 'Unmute' : 'Mute', run: () => { const q: any = metas(au)[i] || (metas(au)[i] = {}); q.mute = !q.mute; eng.build(P); eng.syncMedia(t, playing); commit(); renderTL(); updOverlay() } });
+  if (!au) items.push({ label: m.cap ? 'Make regular track' : 'Make caption track', run: () => { if (m.lock) return toast('That track is locked'); const q: any = metas(au)[i] || (metas(au)[i] = {}); q.cap = !q.cap; if (!q.cap) delete q.cap; commit(); eng.build(P); renderTL(); draw(); toast(q.cap ? 'Caption track: it stays in front of the other tracks' : 'Regular track') } });
   if (!au) items.push({ label: m.off ? 'Show track' : 'Hide track', run: () => { const q: any = metas(au)[i] || (metas(au)[i] = {}); q.off = !q.off; eng.build(P); commit(); renderTL(); updOverlay() } });
   if (empty && nTracks(au) > 1) items.push('sep', { label: 'Delete track', run: () => delTrack(au, i) });
   openMenu(e.clientX, e.clientY, items);
@@ -2175,6 +2279,8 @@ const mcp = makeMcp({
   reparent, clipOf, split: (ids, at) => { selectMany(ids); split(at); return picks().map(c => c.id) }, del: (ids, ripple) => { selectMany(ids); del(ripple) }, undo, toast, dialog, closeDlg,
   whole: nst.whole, trail: () => nst.depth() ? nst.trail() : [], span: nst.length, shared: c => nst.count(c.nest!), nest: nst.nest, unnest: nst.unnest, detach: nst.detach, openNest, closeNest,
   speedOpts, measure, lut: async p => { cubes[p] = parseCube(await api.readLUT(p)) }, loadMedia, saveTo, captions,
+  mac: () => api.isMac(), trackMask, trackRun: () => trackRun, makeMask, maskRun: () => cutRun,
+  whisperReady: async () => !!(await api.whisperStatus())?.ready, hear: (c, lang) => hearClip(c, lang), rescale: (W, H) => { rescale(W, H); setTimeout(fit) }, splitAudio, capTrack,
   job: () => job, startExport: async (o, out) => { const { hw } = expOpts(await api.softEncode()); return runExport({ size: 0, fps: 0, quality: 'alta', codec: 'h264', ...o, hw }, out) },
 });
 function applyWorkspace(w: any) {

@@ -9,7 +9,7 @@ import type { Entry } from './engine';
 export const FXCHAIN = 'blur(calc(var(--blur)*1px)) brightness(var(--bri)) contrast(var(--con)) saturate(var(--sat)) hue-rotate(calc(var(--hue)*1deg)) grayscale(var(--gry)) var(--shadow,)';
 export const POSE = new Set(['x', 'y', 'rotation', 'scale', 'z', 'rotationX', 'rotationY', 'width', 'height', 'fontSize', '--pp', ...MASKK]);
 const able = (c: Clip) => c.type !== 'null' && c.type !== 'fx' && c.type !== 'audio';
-export const usesMask = (c: Clip) => !!c.p.mask && able(c);
+export const usesMask = (c: Clip) => !!c.p.mask && (able(c) || c.type === 'fx');
 export const usesBlur = (c: Clip) => !!c.p.mb && able(c);
 export const needsPose = (P: Project) => P.clips.some(c => usesMask(c) || usesBlur(c));
 
@@ -134,10 +134,11 @@ export function blur(P: Project, get: Get, d3: Set<string>, e: Entry, t: number)
   copyGhosts(e);
 }
 
-/** cria a máscara do clipe e prende no conteúdo dele (não na moldura: a sombra acompanha o recorte) */
+/** cria a máscara do clipe e prende no conteúdo dele (não na moldura: a sombra acompanha o recorte).
+ *  Na camada de efeito não há conteúdo: o efeito está no fundo da própria moldura, e é ela que leva a máscara */
 export function makeMask(e: Entry) {
   const { c, V } = e, p = c.p, id = 'mk_' + c.id, tag = p.mask === 'ellipse' ? 'ellipse' : p.mask === 'path' ? 'path' : 'rect';
-  for (const q of own(V)) q.style.mask = `url(#${id})`;
+  for (const q of c.type === 'fx' ? [V] : own(V)) q.style.mask = `url(#${id})`;
   const d = tag === 'path' ? ` d="${pathD((p.mPath || []).map((s: any) => ({ ...s, c: true })))}" fill-rule="evenodd"` : '';
   V.insertAdjacentHTML('beforeend', `<svg class="aux mks" width="0" height="0"><defs><filter id="${id}f" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="0"/></filter><mask id="${id}" maskUnits="userSpaceOnUse" maskContentUnits="userSpaceOnUse"><rect class="bg" fill="${p.mInv ? '#fff' : '#000'}"/><g class="bl"><${tag} class="sh" fill="${p.mInv ? '#000' : '#fff'}"${d}/></g></mask></defs></svg>`);
   const q = (s: string) => V.querySelector(':scope>.mks ' + s)!; e.mk = { m: q('mask'), bg: q('.bg'), bl: q('.bl'), sh: q('.sh'), f: q('filter'), sig: '' };

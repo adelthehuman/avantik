@@ -298,6 +298,24 @@ eq(layerShake(stage([corner, oval]), corner, 1), null, 'a corner of the box is o
 const mid = at('rect', 0); mid.p.x = 960 + 70; mid.p.y = 540;
 sameOff(layerShake(stage([mid, oval]), mid, 1), shakeOffset(oval, 1), 'a point inside the ellipse shakes');
 
+// ---------- máscara da camada: o tremor só alcança o que ela mostra ----------
+const spot = (x: number, y = 540) => { const c = at('rect', 0); c.p.x = x; c.p.y = y; return c }, hits = (fx: ReturnType<typeof mk>, c: ReturnType<typeof mk>, t = 1) => layerShake(stage([c, fx]), c, t) !== null;
+const mRound = shakeLayer(2, { mask: 'ellipse', mW: 50, mH: 50 });
+ok(hits(mRound, spot(960 + 470)) && !hits(mRound, spot(960 + 490)), 'an ellipse mask ends at its edge');
+ok(!hits(mRound, spot(960 + 400, 540 + 220)), 'the corner of the mask box is outside the ellipse');
+const outer = shakeLayer(2, { mask: 'ellipse', mW: 50, mH: 50, mInv: true });
+ok(!hits(outer, spot(960)) && hits(outer, spot(960 + 490)), 'an inverted mask works outside');
+const mBox = shakeLayer(2, { mask: 'rect', mW: 50, mH: 10, mX: 25 });
+ok(hits(mBox, spot(960 + 900)) && !hits(mBox, spot(960 - 10)), 'the mask position counts');
+const upright = shakeLayer(2, { mask: 'rect', mW: 50, mH: 10, mRot: 90 });
+ok(hits(upright, spot(960, 540 + 450)) && !hits(upright, spot(960 + 450)), 'the mask rotation counts');
+const soft = shakeLayer(2, { mask: 'rect', mW: 50, mH: 50, mRad: 270 });
+ok(hits(soft, spot(960 + 475)) && !hits(soft, spot(960 + 470, 540 + 260)), 'rounded corners count');
+const tri = shakeLayer(2, { mask: 'path', mW: 100, mH: 100, mPath: [{ c: true, p: [[.5, 0, .5, 0, .5, 0], [1, 1, 1, 1, 1, 1], [0, 1, 0, 1, 0, 1]] }] });
+ok(hits(tri, spot(960)) && !hits(tri, spot(60, 60)) && hits(tri, spot(60, 1070)), 'a drawn mask counts');
+const slide = shakeLayer(2, { mask: 'rect', mW: 20, mH: 100 }); slide.kf.mX = [{ t: 0, v: -40, e: 'linear' }, { t: 2, v: 40, e: 'linear' }];
+ok(hits(slide, spot(192), .01) && !hits(slide, spot(192), 1.9) && hits(slide, spot(1728), 1.9), 'the mask keyframes count');
+
 const hiddenFx = shakeLayer(2), shown = at('rect', 0);
 P = stage([shown, hiddenFx], [{}, {}, { off: true }]);
 eq(layerShake(P, shown, 1), null, 'a hidden layer does not shake');
@@ -340,9 +358,15 @@ ok(takes(shake, { ids: ['a'], intensity: 18, speed: 8, horizontal: 1, vertical: 
 ok(takes(shake, { ids: ['a'], keyframes: [{ prop: 'skS', keys: [] }] }), 'an empty shake curve is accepted');
 ok(!takes(shake, { ids: ['a'], keyframes: [{ prop: 'x', keys: [{ t: 0, v: 1 }] }] }), 'a shake curve cannot target x');
 ok(!takes(shake, { intensity: 10 }), 'shake needs ids');
+const mask = TOOLS.find(t => t.name === 'set_mask')!;
+ok(!!mask && INSTRUCTIONS.includes('set_mask'), 'set_mask is registered and mentioned');
+ok(takes(mask, { ids: ['a'], shape: 'ellipse', x: 10, y: -5, width: 30, height: 40, rotation: 12, corners: 0, feather: 60, invert: true, keyframes: [{ prop: 'mX', keys: [{ t: 0, v: 0 }, { t: 1, v: 30, ease: 'bezier', bezier: [.2, 0, .1, 1] }] }, { prop: 'mFe', keys: [] }] }), 'a full mask call is accepted');
+ok(!takes(mask, { ids: ['a'], keyframes: [{ prop: 'x', keys: [{ t: 0, v: 1 }] }] }), 'a mask curve cannot target x');
+ok(!takes(mask, { ids: ['a'], shape: 'path' }), 'a drawn mask goes in path');
 const prop = (type: string, p: string, v: unknown) => { try { checkProp(type, p, v); return true } catch (e) { return e instanceof Refuse ? false : (() => { throw e })() } };
 ok(prop('rect', 'skOn', true), 'a rectangle can shake');
 ok(prop('fx', 'skOn', true), 'an effect layer can shake');
+ok(prop('fx', 'mask', 'ellipse') && prop('fx', 'mFe', 40) && !prop('audio', 'mask', 'rect'), 'an effect layer can have a mask');
 ok(!prop('audio', 'skOn', true), 'audio cannot take shake');
 ok(!prop('text', 'nWay', 'sideways'), 'direction is up or down');
 ok(prop('text', 'nPre', 'R$ '), 'a short prefix is accepted');

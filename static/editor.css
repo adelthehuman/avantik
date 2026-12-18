@@ -307,3 +307,10 @@ body.side.graphon #graph{grid-area:graph}
 .cap:hover .cd,.cap .cd:focus-visible{visibility:visible}.cap .cd:hover{color:#ff6b6b}.cap.lk .cd{display:none}
 .side #caps{grid-area:pool}body.side.capon{grid-template:"top top top top" auto "tools pool insp wrap" minmax(0,1fr) "bar bar bar wrap" auto "tl tl tl wrap" minmax(200px,38vh)/84px 284px minmax(0,1fr) var(--pvw,420px)}
 body.side.capon.graphon{grid-template:"top top top top" auto "tools pool insp wrap" minmax(0,1fr) "bar bar bar wrap" auto "graph graph graph wrap" 168px "tl tl tl wrap" minmax(140px,30vh)/84px 284px minmax(0,1fr) var(--pvw,420px)}
+
+/* pista de legenda e maiúsculas */
+.ccb{font:700 9px/1 system-ui;padding:2px 3px;margin-right:4px;border-radius:3px;background:#f5c518;color:#111;letter-spacing:.04em}
+.row.capt .lane{background:rgba(245,197,24,.05)}
+.capu{font-weight:700;font-size:11px}.capu[aria-pressed="true"]{background:#f5c518;color:#111}
+#capup[aria-pressed="true"]{background:#f5c518;color:#111}
+.row.add .lab button+button{margin-left:6px}

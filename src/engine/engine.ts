@@ -210,7 +210,7 @@ export class Engine {
       else span.style.color = 'var(--c1)';
       if (p.sw) { (span.style as any).webkitTextStroke = `${p.sw}px ${p.stroke}`; (span.style as any).paintOrder = 'stroke fill' }
       V.innerHTML = ''; V.append(span);
-      V.style.fontFamily = `"${p.font}", system-ui, sans-serif`; V.style.fontWeight = String(p.weight); V.style.fontStyle = p.ital ? 'italic' : '';
+      V.style.fontFamily = `"${p.font}", system-ui, sans-serif`; V.style.fontWeight = String(p.weight); V.style.fontStyle = p.ital ? 'italic' : ''; V.style.textTransform = p.upper ? 'uppercase' : '';
     } else if (isMedia(c) || c.type === 'audio') {
       const url = this.opts.mediaUrl(c.media || ''), vurl = this.opts.voiceUrl?.(c) || null;
       const load = (m: HTMLMediaElement, u: string | null) => { if (u ? m.getAttribute('src') !== u : m.hasAttribute('src')) { if (u) m.src = u; else { m.removeAttribute('src'); m.load() } } };

@@ -11,13 +11,14 @@ export interface CapHost {
   /** divide em `at` (segundos da timeline) e devolve o clipe novo, já no projeto */ cut: (c: Clip, at: number) => Clip;
   /** apaga o clipe, como o Delete da timeline */ remove: (c: Clip) => void;
   /** depois de dividir: reconstrói e redesenha tudo */ rebuilt: (focus: Clip) => void;
+  /** maiúsculas em todas as legendas da pista */ upper: (track: number, on: boolean) => void;
 }
 
 const TRASH = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.800" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>';
 const mmss = (s: number) => `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, '0')}`;
 
 export function makeCaptions(X: CapHost) {
-  const box = document.getElementById('caps')!, list = document.getElementById('capl')!, pick = document.getElementById('capt') as HTMLSelectElement;
+  const box = document.getElementById('caps')!, list = document.getElementById('capl')!, pick = document.getElementById('capt') as HTMLSelectElement, up = document.getElementById('capu') as HTMLButtonElement;
   let track = -1, sig = '', active = '';
   const texts = (P: Project) => P.clips.filter(c => c.type === 'text' && c.track >= 0 && !(c.p.num));
   /** pistas que têm texto, a mais cheia primeiro */
@@ -29,13 +30,13 @@ export function makeCaptions(X: CapHost) {
   const byId = (id: string) => X.P().clips.find(c => c.id === id);
 
   /** o que a lista mostra; igual ao anterior, nada é redesenhado (e quem está digitando não perde o cursor) */
-  const sigOf = (T: number[], L: Clip[]) => JSON.stringify([track, T, X.P().vt.map(m => m?.name), L.map(c => [c.id, c.p.text, c.start, c.dur, X.locked(c)])]);
+  const sigOf = (T: number[], L: Clip[]) => JSON.stringify([track, T, X.P().vt.map(m => m?.name), L.map(c => [c.id, c.p.text, c.start, c.dur, X.locked(c), !!c.p.upper])]);
   function render(force = false) {
     if (box.offsetParent === null) return; // painel fechado
     const T = tracks(); if (!T.includes(track)) track = T[0] ?? -1;
     const P = X.P(), L = rows(), s = sigOf(T, L);
     if (!force && s === sig) return sync(); sig = s;
-    pick.hidden = T.length < 2;
+    pick.hidden = T.length < 2; up.hidden = !L.length; up.setAttribute('aria-pressed', String(!!L.length && L.every(c => c.p.upper)));
     pick.innerHTML = T.map(k => `<option value="${k}"${k === track ? ' selected' : ''}>${X.esc(P.vt[k]?.name || 'V' + (k + 1))}</option>`).join('');
     const ed = document.activeElement?.closest?.('[data-cap]') as HTMLElement | null, keep = ed?.dataset.cap;
     list.innerHTML = L.map((c, i) => `<div class="cap${X.locked(c) ? ' lk' : ''}" data-cap="${c.id}"><span class="cn">${i + 1}</span><span class="ct">${mmss(c.start)}</span>`
@@ -108,5 +109,6 @@ export function makeCaptions(X: CapHost) {
     const c = byId((ed.closest('[data-cap]') as HTMLElement).dataset.cap!); if (c) { X.commit(); split(c, ed) }
   });
   pick.onchange = () => { track = +pick.value; render(true) };
+  up.onclick = () => { const L = rows(); if (L.length) X.upper(track, !L.every(c => c.p.upper)) };
   return { render, sync };
 }

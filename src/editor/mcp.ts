@@ -1,13 +1,15 @@
 // Conexão com o Claude, do lado do editor: executa as ferramentas no projeto aberto e mostra o estado na barra de cima.
 // Cada pedido de mudança é tudo ou nada e vira um passo só do desfazer. Passa pelas mesmas funções que a pessoa usa.
-import { ANIM, BASE, byId, Clip, EASES, f3, isA, isDesc, isVisual, kv, mk, NEST_MAX, normBez, parseCSV, PRESETS, Project, rate, SPEED, srcAt, SHAPES, total, TrackMeta, TRANS, TYPES, uid } from '../engine/model';
+import { ANIM, BASE, byId, Clip, CUT_Q, CutQ, EASES, mkPath, f3, isA, isDesc, isVisual, kv, MASKK, mk, NEST_MAX, normBez, parseCSV, PRESETS, Project, rate, SPEED, srcAt, SHAPES, total, TrackMeta, TRANS, TYPES, uid } from '../engine/model';
 import { aimCounter, canShake, counterProof, countText, thouMark } from '../engine/count';
 import { ALIAS, checkProp, GROUPS, QUALITY, Refuse, rulesFor } from '../mcp/spec';
+import { boxOn } from '../engine/track';
 import { applyBatch, applyEffects, planCurve, readBez, writeCurve } from '../mcp/curves';
-import { adoptPreset, nestDepth } from '../library/place';
-import { AvantikError, note } from '../errors';
+import { adoptPreset, nestDepth, packNest } from '../library/place';
+import { normPath, parsePath, Sub } from '../engine/path';
+import { AvantikError, Code, note } from '../errors';
 import type { McpState } from '../main/mcp';
-import type { ExpOpts, Job } from './app';
+import type { ExpOpts, Job, TrackDone, TrackOpts } from './app';
 import { bare } from './nest';
 import { cutRange, hasSource, source } from './cut';
 import { canSpeed, setSpeed, speedPlan } from './speed';
@@ -19,6 +21,10 @@ interface Ctx {
   overlap(track: number, s: number, d: number, ex: string, au: boolean): boolean; free(c: Clip): number; reparent(c: Clip, pid: string | null): boolean; clipOf(id: string): Promise<Clip>;
   split(ids: string[], at: number): string[]; del(ids: string[], ripple: boolean): void; undo(): void; toast(s: string): void; dialog(title: string, body: (Node | string)[], btns: [string, () => void, boolean?][]): void; closeDlg(): void;
   /** aninhados: o projeto inteiro, os clipes abertos (de fora para dentro), a duração do conteúdo e quantos clipes dividem o mesmo */ whole(): Project; trail(): Clip[]; span(c: Clip): number; shared(c: Clip): number; nest(L: Clip[], name?: string): Clip | string; unnest(c: Clip): { ids: string[]; lost: string }; detach(c: Clip): void; openNest(c: Clip): void; closeNest(n?: number): void;
+  /** máscara de pessoa: só no Mac; makeMask devolve o motivo (texto) ou a geração (true pronta, false cancelada) */ mac(): boolean; makeMask(c: Clip, q: CutQ): Promise<boolean> | string; maskRun(): { id: string; pct: number } | null;
+  /** segue um rosto ou objeto: texto é o motivo de não dar, null é cancelado */ trackMask(c: Clip, o: TrackOpts): Promise<TrackDone | string | null> | string; trackRun(): { id: string; pct: number } | null;
+  /** Whisper: pronto para transcrever, e as legendas de um clipe (sem pôr no projeto) */ whisperReady(): Promise<boolean>; hear(c: Clip, lang: string): Promise<Clip[] | null>;
+  /** muda o tamanho do quadro, levando as posições junto; separa o som de um vídeo num clipe de áudio */ rescale(W: number, H: number): void; splitAudio(c: Clip): Clip; /** pista de legenda livre para estes clipes, criada se preciso */ capTrack(L: Clip[]): number;
   speedOpts: Parameters<typeof setSpeed>[3]; measure(f: { path: string; name: string; kind: string }): Promise<any>; lut(path: string): Promise<void>; loadMedia(id: string): void; saveTo(path: string): Promise<boolean>; captions(): { name: string; n: number; txt: string; srt: string }[]; job(): Job | null; startExport(o: Partial<ExpOpts>, out: string): Promise<Job>;
 }
 const r6 = (v: number) => +v.toFixed(6), clone = <T,>(o: T): T => JSON.parse(JSON.stringify(o)), E = 1e-4;
@@ -58,6 +64,35 @@ export function makeMcp(X: Ctx) {
   /** espera a pessoa soltar o mouse e faz a mudança inteira, ou nada */
   let held = false; addEventListener('pointerdown', () => { held = true }, true); for (const e of ['pointerup', 'pointercancel', 'blur']) addEventListener(e, () => { held = false }, true);
   const mine: string[] = [];
+  interface Mask { q: CutQ; end: boolean; job: Promise<string> }
+  /** máscaras de pessoa pedidas pelo MCP, por clipe, até alguém ver o resultado */ const masks = new Map<string, Mask>();
+  /** rastreamentos pedidos pelo MCP, por clipe, com o pedido que os começou */ const tracks = new Map<string, { ask: string; end: boolean; job: Promise<string> }>();
+  /** transcrições pedidas pelo MCP, por clipe */ const hears = new Map<string, { end: boolean; job: Promise<string> }>();
+  /** trabalho longo: responde quando acaba ou quando a espera passa; o trabalho segue sozinho */
+  async function follow(job: Promise<string>, wait: number | undefined, pending: () => string, code: Code): Promise<string> {
+    const done = await Promise.race([job.then(s => ({ s }), (x: unknown) => ({ x })), sleep(Math.min(45, Math.max(0, wait ?? 40))).then(() => null)]);
+    if (!done) return pending();
+    if ('x' in done) { if (done.x instanceof Refuse) throw done.x; const x = AvantikError.from(done.x, code); return no(`${x.title}. ${x.text} ${x.hint}`) }
+    return done.s;
+  }
+  /** caminho SVG (d) em subcaminhos, conferido */
+  function svg(d: unknown, what: string): Sub[] {
+    if (typeof d !== 'string' || !d.trim() || d.length > 200000) no(`${what} must be SVG path data, like "M0 0 L100 0 L50 80 Z".`);
+    let L: Sub[] = []; try { L = parsePath(d as string) } catch { /* abaixo diz o que fazer */ }
+    L = L.filter(q => q.p.length && q.p.every(n => n.length === 6 && n.every(Number.isFinite)));
+    if (!L.some(q => q.p.length > 1)) no(`${what} has no drawable segment. Use M, L, H, V, C, S, Q, T, A and Z commands.`);
+    return L;
+  }
+  /** máscara desenhada: o caminho vem em pixels do clipe, com 0,0 no canto de cima à esquerda */
+  function maskPath(c: Clip, d: unknown) {
+    if (!rulesFor(c.type).mask) no(`A ${c.type} clip cannot have a mask.`);
+    for (const q of ['mX', 'mY', 'mW', 'mH']) if (c.kf[q]?.length) no(`"${q}" of clip ${c.id} has keyframes. Remove them with set_keyframes before drawing the mask.`);
+    if (d === null || d === '') { c.p.mask = ''; c.p.mPath = null; return }
+    const w = c.type === 'nest' ? P().W : c.p.w, h = c.type === 'nest' ? P().H : c.p.h, { path, box } = normPath(svg(d, 'mask_path'));
+    const m = { mX: (box.x + box.w / 2 - w / 2) / w * 100, mY: (box.y + box.h / 2 - h / 2) / h * 100, mW: box.w / w * 100, mH: box.h / h * 100 };
+    if (Math.abs(m.mX) > 500 || Math.abs(m.mY) > 500 || m.mW < 1 || m.mH < 1 || m.mW > 1000 || m.mH > 1000) no(`mask_path must stay near the clip: it is drawn in the clip's own pixels, 0 0 at its top left and ${f3(w)} ${f3(h)} at its bottom right.`);
+    c.p.mask = 'path'; c.p.mPath = path; for (const k in m) c.p[k] = r6((m as any)[k]);
+  }
   async function calm() {
     for (let i = 0; held && i < 100; i++) await new Promise(r => setTimeout(r, 50)); if (held) no('The person is dragging something. Try again in a moment.');
     if (X.busy()) no('Avantik has a dialog open (an export or a question). Try again when the person closes it.');
@@ -71,7 +106,7 @@ export function makeMcp(X: Ctx) {
   const many = (n: number, w = 'clip') => `${n} ${w}${n === 1 ? '' : 's'}`;
 
   // ---------- leitura ----------
-  const extras = (c: Clip) => [c.type !== 'text' && SHAPES.has(c.type) ? c.p.fill : '', c.type === 'text' && c.p.num ? `counter ${c.p.n0}→${c.p.n1}` : '', c.p.skOn && canShake(c.type) ? `shake ${c.p.skI}px` : '', c.media ? `media ${c.media}${c.srcIn ? ` from ${f3(c.srcIn)}s` : ''}${rate(c) !== 1 ? ` at ${f3(rate(c))}x` : ''}` : '', Object.keys(c.kf).filter(k => c.kf[k]?.length).length ? 'keyframes: ' + Object.keys(c.kf).filter(k => c.kf[k]?.length).join(',') : '', c.inA.k !== 'none' ? 'in: ' + c.inA.k : '', c.outA.k !== 'none' ? 'out: ' + c.outA.k : '', c.trans ? 'transition: ' + c.trans.k : '', c.parent ? 'parent ' + c.parent : '', c.p.mute ? 'muted' : '', c.nest ? `nest of ${many(P().nests[c.nest]?.clips.length || 0)}, ${f3(X.span(c))} s${c.srcIn ? `, from ${f3(c.srcIn)}s` : ''}${X.shared(c) > 1 ? `, shared by ${X.shared(c)} clips` : ''}` : ''].filter(Boolean).join('; ');
+  const extras = (c: Clip) => [c.type !== 'text' && SHAPES.has(c.type) ? c.p.fill : '', c.type === 'text' && c.p.num ? `counter ${c.p.n0}→${c.p.n1}` : '', c.p.skOn && canShake(c.type) ? `shake ${c.p.skI}px` : '', c.p.mask ? `mask ${c.p.mask}${c.p.mInv ? ' inverted' : ''}` : '', c.media ? `media ${c.media}${c.srcIn ? ` from ${f3(c.srcIn)}s` : ''}${rate(c) !== 1 ? ` at ${f3(rate(c))}x` : ''}` : '', Object.keys(c.kf).filter(k => c.kf[k]?.length).length ? 'keyframes: ' + Object.keys(c.kf).filter(k => c.kf[k]?.length).join(',') : '', c.inA.k !== 'none' ? 'in: ' + c.inA.k : '', c.outA.k !== 'none' ? 'out: ' + c.outA.k : '', c.trans ? 'transition: ' + c.trans.k : '', c.parent ? 'parent ' + c.parent : '', c.p.mute ? 'muted' : '', c.nest ? `nest of ${many(P().nests[c.nest]?.clips.length || 0)}, ${f3(X.span(c))} s${c.srcIn ? `, from ${f3(c.srcIn)}s` : ''}${X.shared(c) > 1 ? `, shared by ${X.shared(c)} clips` : ''}` : ''].filter(Boolean).join('; ');
   const line = (c: Clip) => [c.id, tname(c), `${f3(c.start)}-${f3(c.start + c.dur)}`, c.type, JSON.stringify(short(c.type === 'text' ? c.p.text : c.name)), extras(c)].filter(Boolean).join(' | ');
   const differ = ['x', 'y', 'w', 'h', 'rot', 'scale', 'op', 'text', 'fill', 'font', 'size', 'vol'];
   /** vista curta de um clipe: sem caminhos, e só as propriedades pedidas quando há uma lista */
@@ -111,7 +146,7 @@ export function makeMcp(X: Ctx) {
   const curveCtx = () => ({ clip, open, fps: P().fps, no, lutOk: (id: string) => !!P().luts[id] });
   const READ: Record<string, (a: any) => any> = {
     get_project() {
-      const p = P(), rows = (au: boolean) => Array.from({ length: count(au) }, (_, i) => { const L = p.clips.filter(c => isA(c) === au && c.track === i), m = meta(au, i); return `${au ? 'A' : 'V'}${i + 1}${m.name ? ` "${m.name}"` : ''}: ${many(L.length)}${[m.lock && 'locked', m.off && 'hidden', m.mute && 'muted', m.view === 'film' && 'thumbnails', m.view === 'wave' && 'waveform'].filter(Boolean).map(s => ', ' + s).join('')}` });
+      const p = P(), rows = (au: boolean) => Array.from({ length: count(au) }, (_, i) => { const L = p.clips.filter(c => isA(c) === au && c.track === i), m = meta(au, i); return `${au ? 'A' : 'V'}${i + 1}${m.name ? ` "${m.name}"` : ''}: ${many(L.length)}${[m.cap && 'caption track, always in front', m.lock && 'locked', m.off && 'hidden', m.mute && 'muted', m.view === 'film' && 'thumbnails', m.view === 'wave' && 'waveform'].filter(Boolean).map(s => ', ' + s).join('')}` });
       const M = Object.entries(p.media), T = rows(false).reverse(), empty = T.filter(s => /: 0 clips(,|$)/.test(s)).length;
       const O = X.trail(), L = Object.entries(p.luts);
       return [`Project: ${X.projName()}${X.dirty() ? ' (not saved)' : ''}`, ...(O.length ? [`Open timeline: ${O.map(c => JSON.stringify(c.name)).join(' > ')}, a nest. Everything below is about it. open_nest with null goes back to the main timeline.`] : []), `Frame: ${p.W}x${p.H}, ${p.fps} fps, background ${p.bg}`, `Duration: ${f3(total(p))} s, ${many(p.clips.length)}`, `Playhead: ${f3(X.t())} s. Selected: ${X.sel().slice(0, 20).join(', ') || 'nothing'}`,
@@ -133,7 +168,7 @@ export function makeMcp(X: Ctx) {
     describe_properties(a) {
       const rule = (r: any) => typeof r === 'string' ? { color: 'color "#rrggbb"', bool: 'true or false', text: 'text', lut: 'LUT id from get_project, or "" for none' }[r] : typeof r[1] === 'number' ? `${r[1]} to ${r[2]}; ${r[0]}` : r.map((v: string) => v || '"" (none)').join(' | ');
       return [...GROUPS.filter(g => !a.type || g[1](a.type)).map(([n, on, o]) => `${n} (${Object.keys(TYPES).filter(on).join(', ')})\n` + Object.entries(o).map(([k, r]) => `  ${k}${ANIM.includes(k) ? '*' : ''}: ${rule(r)}; default ${JSON.stringify(BASE[k])}`).join('\n')),
-        '* can have keyframes. Defaults of w, h, rad and fill change with the clip type.', 'Easing "bezier" stores handles on that key as bezier: [x1, y1, x2, y2]. x is 0 to 1 and y is -1.5 to 2.5, so the curve can overshoot. linear, smooth, in and out stay the same presets. back, bounce, elastic and hold are unchanged.', 'Text counters use set_counter: one call sets the range, the timing, the formatting and the type. While num is on, the number replaces the text on screen. Shake uses set_shake. On an effect layer it moves the elements on the tracks below, inside the layer area, and the layer stays put. On video, image, text and shapes it moves that clip. Intensity, speed, the axis shares and the rotation can have keyframes. The same frame always gives the same offset.', 'Person cutout is Mac only, on a video or a still image: cut shows the mask, cutQ is fast, balanced or accurate. On a video, Make mask covers the source time that clip uses, and extending the clip builds the new part into the same mask. A still image is one mask for the whole picture. The mask is stored by the app, not in the project. Setting cut without that mask changes nothing. Preview and export use the same mask.', 'Also accepted: ' + Object.entries(ALIAS).map(([k, v]) => `${k} = ${v}`).join(', '), 'Easings: ' + Object.keys(EASES).join(', '), 'In and out presets: ' + Object.entries(PRESETS).map(([k, v]) => `${k} (${v})`).join(', '), 'Transitions, on the incoming clip (add_clips and update_clips field "transition", not a property): ' + Object.entries(TRANS).map(([k, v]) => `${k} (${v})`).join(', ') + '. preset "none" removes it. The picture moves across the cut with the previous clip on the same track; the sound cuts.'].join('\n');
+        '* can have keyframes. Defaults of w, h, rad and fill change with the clip type.', 'Easing "bezier" stores handles on that key as bezier: [x1, y1, x2, y2]. x is 0 to 1 and y is -1.5 to 2.5, so the curve can overshoot. linear, smooth, in and out stay the same presets. back, bounce, elastic and hold are unchanged.', 'Text counters use set_counter: one call sets the range, the timing, the formatting and the type. While num is on, the number replaces the text on screen. Shake uses set_shake. On an effect layer it moves the elements on the tracks below, inside the layer area, and the layer stays put. On video, image, text and shapes it moves that clip. Intensity, speed, the axis shares and the rotation can have keyframes. The same frame always gives the same offset.', 'Masks use set_mask: shape or drawn path, position, size, feather, invert and keyframes in one call. On an effect layer the mask limits where the effects act, shake included. track_mask writes the keyframes that make a mask follow a face or an object.', 'Person cutout is Mac only, on a video or a still image: cut shows the mask, cutQ is fast, balanced or accurate. make_person_mask (or Make mask in the app) builds the mask and turns cut on. On a video it covers the source time that clip uses, and extending the clip builds the new part into the same mask. A still image is one mask for the whole picture. The mask is stored by the app, not in the project. Setting cut without that mask changes nothing. Preview and export use the same mask.', 'Also accepted: ' + Object.entries(ALIAS).map(([k, v]) => `${k} = ${v}`).join(', '), 'Easings: ' + Object.keys(EASES).join(', '), 'In and out presets: ' + Object.entries(PRESETS).map(([k, v]) => `${k} (${v})`).join(', '), 'Transitions, on the incoming clip (add_clips and update_clips field "transition", not a property): ' + Object.entries(TRANS).map(([k, v]) => `${k} (${v})`).join(', ') + '. preset "none" removes it. The picture moves across the cut with the previous clip on the same track; the sound cuts.'].join('\n');
     },
     where: () => ({ file: X.file(), name: X.projName(), keep: [...Object.values(P().media).map(m => m.path), ...Object.values(P().luts).map(l => l.path), ...P().fonts.map(f => f.path)].filter(Boolean) }) as any,
     captions_text: () => X.captions() as any,
@@ -148,7 +183,7 @@ export function makeMcp(X: Ctx) {
       const p = P(), lim = Math.min(500, Math.max(1, Math.floor(a.limit || 200))), opt = { props: a.props, keys: !!a.keys, sample: !!a.sample };
       const row = (au: boolean) => Array.from({ length: count(au) }, (_, i) => {
         const m = meta(au, i), n = p.clips.filter(c => isA(c) === au && c.track === i).length;
-        return { name: (au ? 'A' : 'V') + (i + 1), ...(m.name ? { label: m.name } : {}), ...(m.lock ? { locked: true } : {}), ...(m.off ? { hidden: true } : {}), ...(m.mute ? { muted: true } : {}), clips: n };
+        return { name: (au ? 'A' : 'V') + (i + 1), ...(m.name ? { label: m.name } : {}), ...(m.lock ? { locked: true } : {}), ...(m.cap ? { caption: true } : {}), ...(m.off ? { hidden: true } : {}), ...(m.mute ? { muted: true } : {}), clips: n };
       });
       const nests = Object.entries(p.nests || {}).map(([id, q]) => ({
         id, clips: q.clips.length,
@@ -175,10 +210,11 @@ export function makeMcp(X: Ctx) {
       const base: (Clip | null)[] = []; for (const o of a.clips) { const m = ['video', 'image', 'audio'].includes(o.type); if (!m) { if (o.media || o.src_in !== undefined) no(`A ${o.type} clip does not use media.`); base.push(null); continue } const M = P().media[o.media]; if (!M) no(`${o.type === 'video' ? 'A' : 'An'} ${o.type} clip needs the id of a media from get_project${o.media ? `; "${o.media}" does not exist` : ''}.`); if (M.kind !== o.type) no(`Media ${o.media} is ${M.kind}, not ${o.type}.`); base.push(await X.clipOf(o.media)) }
       return edit(() => {
         const L: Clip[] = []; grow(a.clips.map((o: any) => o.track)); a.clips.forEach((o: any, i: number) => {
-          const c = base[i] || mk(o.type, {}, P().W, P().H), au = isA(c); c.start = time(o.start); c.srcIn = o.src_in || 0; const fit = c.media && o.type !== 'image'; // a mídia vai até o último quadro inteiro que ela tem
+          if (o.type === 'path' ? !o.d : o.d !== undefined) no(o.type === 'path' ? 'A path clip needs d: its outline as SVG path data.' : `d is only for path clips, not ${o.type}.`);
+          const c = base[i] || (o.type === 'path' ? mkPath(svg(o.d, 'd'), {}, P().W, P().H) : mk(o.type, {}, P().W, P().H)), au = isA(c); c.start = time(o.start); c.srcIn = o.src_in || 0; const fit = c.media && o.type !== 'image'; // a mídia vai até o último quadro inteiro que ela tem
           c.dur = o.dur !== undefined ? length(o.dur) : Math.max(r6(1 / P().fps), fit ? r6(Math.floor((c.dur - c.srcIn) * P().fps + E) / P().fps) : snap(c.dur));
-          if (o.parent) { const p = clip(o.parent); if (isA(p) || p.type === 'fx' || au || c.type === 'fx') no('Audio and effect layers cannot have or be a parent.'); c.parent = o.parent; c.p.x = 0; c.p.y = 0 }
-          if (o.props) setProps(c, o.props); if (o.keyframes) for (const curve of o.keyframes) writeCurve(c, curve.prop, planCurve(c, curve.prop, curve.keys || [], curve.mode, P().fps, no)); if (o.name) c.name = o.name; else if (c.type === 'text') c.name = short(c.p.text, 40) || 'Text'; if (o.anim_in) setA(c, 'inA', o.anim_in); if (o.anim_out) setA(c, 'outA', o.anim_out); if (o.transition) setTr(c, o.transition);
+          if (o.parent) { const p = clip(o.parent); if (isA(p) || p.type === 'fx' || au || c.type === 'fx') no('Audio and effect layers cannot have or be a parent.'); c.parent = o.parent; if (c.type !== 'path') { c.p.x = 0; c.p.y = 0 } } // o caminho já vem em pixels do centro do pai
+          if (o.props) setProps(c, o.props); if (o.keyframes) for (const curve of o.keyframes) writeCurve(c, curve.prop, planCurve(c, curve.prop, curve.keys || [], curve.mode, P().fps, no)); if (o.name) c.name = o.name; else if (c.type === 'text') c.name = short(c.p.text, 40) || 'Text'; if (o.anim_in) setA(c, 'inA', o.anim_in); if (o.anim_out) setA(c, 'outA', o.anim_out); if (o.transition) setTr(c, o.transition); if (o.mask_path !== undefined) maskPath(c, o.mask_path);
           if (o.track) { c.track = track(o.track, au); P().clips.push(c) } L.push(c);
         });
         L.forEach((c, i) => { if (!a.clips[i].track) { c.track = X.free(c); P().clips.push(c) } }); check(L); // quem escolheu a pista entra antes de quem aceita qualquer uma
@@ -191,7 +227,7 @@ export function makeMcp(X: Ctx) {
           const c = open(clip(u.id)); L.push(c);
           if (u.parent !== undefined && (u.parent || null) !== (c.parent || null)) { if (u.parent) { const p = clip(u.parent); if (isA(p) || p.type === 'fx' || isA(c) || c.type === 'fx') no('Audio and effect layers cannot have or be a parent.'); if (p === c || isDesc(P(), p, c)) no('That parent would create a loop.') } X.reparent(c, u.parent || null) }
           if (u.start !== undefined) c.start = time(u.start); if (u.dur !== undefined) c.dur = length(u.dur); if (u.src_in !== undefined) { if (!c.media && !c.nest) no(`Clip ${c.id} has no media.`); c.srcIn = r6(u.src_in) } if (u.track) c.track = track(u.track, isA(c)); if (u.start !== undefined || u.dur !== undefined || u.track || u.src_in !== undefined) moved.push(c);
-          if (u.name !== undefined) c.name = u.name; if (u.props) setProps(c, u.props); if (u.anim_in) setA(c, 'inA', u.anim_in); if (u.anim_out) setA(c, 'outA', u.anim_out); if (u.transition) setTr(c, u.transition);
+          if (u.name !== undefined) c.name = u.name; if (u.props) setProps(c, u.props); if (u.anim_in) setA(c, 'inA', u.anim_in); if (u.anim_out) setA(c, 'outA', u.anim_out); if (u.transition) setTr(c, u.transition); if (u.mask_path !== undefined) maskPath(c, u.mask_path);
         } check(moved); return L.map(c => c.id);
       }, ids => `changed ${many(new Set(ids).size)}`);
     },
@@ -235,6 +271,117 @@ export function makeMcp(X: Ctx) {
       let r!: ReturnType<typeof setSpeed>; const s = await edit(() => { r = setSpeed(P(), a.ids, a.speed, X.speedOpts); check(r.done); return r.done.map(c => c.id) }, ids => `set ${many(ids.length)} to ${f3(a.speed)}x`);
       const list = (h: string, Q: Clip[]) => Q.length ? `\n${h}\n${Q.slice(0, 60).map(line).join('\n')}${Q.length > 60 ? `\nand ${Q.length - 60} more` : ''}` : '';
       return s + (r.moved ? ` The other tracks moved along. The timeline now has ${f3(total(P()))} s.` : ' Nothing else moved.') + list('Changed:', r.done) + list('Same file, over the changed clips, still at their own speed:', r.loose) + list('Deleted, too short to show:', r.gone);
+    },
+    async make_person_mask(a) {
+      await calm(); if (!X.mac()) no('The person cutout works only on a Mac.');
+      const c = open(clip(a.id)); if (c.type !== 'video' && c.type !== 'image') no(`Clip ${c.id} is a ${c.type} clip. The person cutout works on video and image clips.`);
+      if (a.quality !== undefined && !(CUT_Q as readonly string[]).includes(a.quality)) no(`quality is ${CUT_Q.join(', ')}.`);
+      const q: CutQ = a.quality || ((CUT_Q as readonly string[]).includes(c.p.cutQ) ? c.p.cutQ : 'balanced');
+      let m = masks.get(c.id);
+      if (m && !m.end && m.q !== q) no(`The mask of clip ${c.id} is being made with quality ${m.q}. Follow it with make_person_mask and quality ${m.q}, then ask again.`);
+      if (!m || m.end) {
+        const run = X.maskRun(); if (run && run.id !== c.id) no(`Avantik is making the person mask of clip ${run.id} (${run.pct}%). Only one mask is made at a time: wait for it, then try again.`);
+        const go = X.makeMask(c, q); if (typeof go === 'string') no(go + '.');
+        const id = c.id, media = c.media, e: Mask = { q, end: false, job: Promise.resolve('') };
+        // a geração segue depois da resposta; quando acaba, o recorte liga num passo do desfazer, mesmo se ninguém perguntar de novo
+        e.job = (go as Promise<boolean>).then(ok => ok ? edit(() => { const o = open(clip(id)); if (o.media !== media) no(`Clip ${id} changed its media while the mask was being made. Ask again.`); o.p.cutQ = q; o.p.cut = true; return [id] }, () => `person mask of clip ${id} ready (${q}), cutout on: only the person shows, and the tracks below show around them`)
+          : no('The mask was canceled, by the person or by another mask. Call make_person_mask again to start over.'));
+        e.job.then(() => { e.end = true }, () => { e.end = true }); masks.set(id, m = e);
+      }
+      const job = m.job; job.then(() => { if (masks.get(c.id)?.job === job) masks.delete(c.id) }, () => { if (masks.get(c.id)?.job === job) masks.delete(c.id) });
+      return follow(job, a.wait, () => { const r = X.maskRun(); return `Making the person mask of clip ${c.id}${r?.id === c.id ? `: ${r.pct}%` : ''}. It keeps going and turns the cutout on by itself when it ends. Call make_person_mask with the same id to follow it.` }, 'MED-010');
+    },
+    async track_mask(a) {
+      await calm(); if (!X.mac()) no('Tracking works only on a Mac.');
+      const c = open(clip(a.id)); if (!rulesFor(c.type).mask || c.type === 'nest') no(`Clip ${c.id} is a ${c.type}. Tracking works on the mask of an effect layer, video, image or shape.`);
+      const { wait: _w, ...rest } = a, ask = JSON.stringify(rest), bare = Object.keys(rest).length === 1; let m = tracks.get(c.id);
+      if (m && !m.end && !bare && m.ask !== ask) no(`Clip ${c.id} is still being tracked. Call track_mask with only the id to follow it.`);
+      if (!m || (m.end && !bare && m.ask !== ask)) {
+        const run = X.trackRun(); if (run) no(`Avantik is tracking the mask of clip ${run.id} (${run.pct}%). Only one runs at a time: wait for it, then try again.`);
+        const mode = a.target || 'face', t = X.t(), at = snap(a.at ?? (t >= c.start && t < c.start + c.dur - E ? t : c.start + c.dur / 2)), video = a.video ? clip(a.video) : undefined;
+        if (at < c.start - E || at > c.start + c.dur - E) no(`at must be inside clip ${c.id}, from ${f3(c.start)} to ${f3(c.start + c.dur)} s.`); if (video && video.type !== 'video') no(`Clip ${video.id} is a ${video.type}, not a video.`);
+        if (a.padding !== undefined && !(a.padding >= 1 && a.padding <= 4)) no('padding must be from 1 to 4.'); if (a.box && !(a.box.width > 0 && a.box.height > 0)) no('box needs a width and a height above 0.');
+        // a caixa pedida vira a máscara de partida numa cópia: o clipe só muda quando o rastreamento termina
+        const p = a.box ? clone(c) : c; if (a.box) { const B = boxOn(P(), c, a.box, at); for (const k in B) { delete p.kf[k]; p.p[k] = (B as any)[k] } p.p.mask ||= mode === 'face' ? 'ellipse' : 'rect' }
+        const go = X.trackMask(p, { mode, at, resize: a.resize, pad: a.padding, video: video === c ? p : video }); if (typeof go === 'string') no(go + '.');
+        const id = c.id, e = { ask, end: false, job: Promise.resolve('') };
+        e.job = (go as Promise<TrackDone | string | null>).then(async r => {
+          if (r === null) no('The tracking was canceled. Call track_mask again to start over.'); if (typeof r === 'string') no(r + '. Look at the frame with render_frame and try another moment with at, or pass box.'); const D = r as TrackDone;
+          const s = await edit(() => { const o = open(clip(id)); if (a.box) { if (!o.p.mask) { o.p.mask = p.p.mask; o.p.mPath = null } o.p.mRot = p.p.mRot; delete o.kf.mRot } const why = D.write(); if (why) no(why + '. Ask again.'); return [id] }, () => `mask of clip ${id} follows the ${mode}`);
+          return `${s}\n${D.keys} keyframes on mX, mY, mW and mH, from ${D.from} to ${D.to} s, following video ${D.video}.${D.lost.length ? ` The ${mode} was not seen at ${D.lost.slice(0, 12).map(q => `${q[0]}-${q[1]}`).join(', ')} s${D.lost.length > 12 ? ' and other moments' : ''}: there the mask ${mode === 'face' ? 'moves in a straight line between the moments it was seen' : 'stays where it was'}. Check those moments with render_frame.` : ''}`;
+        });
+        e.job.then(() => { e.end = true }, () => { e.end = true }); tracks.set(id, m = e);
+      }
+      const job = m.job, drop = () => { if (tracks.get(c.id)?.job === job) tracks.delete(c.id) };
+      const s = await follow(job, a.wait, () => { const r = X.trackRun(); return `Tracking the mask of clip ${c.id}${r?.id === c.id ? `: ${r.pct}%` : ''}. It keeps going and writes the keyframes by itself when it ends. Call track_mask with only the id to follow it.` }, 'MED-011').catch(x => { drop(); throw x });
+      if (m.end) drop(); return s;
+    },
+    async transcribe_captions(a) {
+      await calm(); const c = open(clip(a.id)); if (c.type !== 'video' && c.type !== 'audio') no(`Clip ${c.id} is a ${c.type} clip. Captions come from the sound of a video or audio clip.`);
+      if (!c.media || !P().media[c.media]?.path) no(`Clip ${c.id} has no media file.`);
+      const lang = a.language ?? 'auto'; if (!/^(auto|[a-z]{2})$/.test(lang)) no('language is a two-letter code like "pt" or "en", or "auto".');
+      const like = a.style_from ? clip(a.style_from) : null; if (like && (like.type !== 'text' || like.parent)) no(`style_from must be a text clip without a parent.`);
+      let h = hears.get(c.id);
+      if (!h || h.end) {
+        if ([...hears.values()].some(q => !q.end)) no('Avantik is already transcribing another clip. Follow it with transcribe_captions on that clip, then ask again.');
+        if (!await X.whisperReady()) no('Whisper is not set up on this Mac yet. The first time, it is built and the speech model is downloaded (a few hundred MB): ask the person to use Generate captions once in Avantik, then try again.');
+        const id = c.id, tr: string | undefined = a.track, style = like ? clone(like) : null, e = { end: false, job: Promise.resolve('') };
+        e.job = X.hear(c, lang).then(L => {
+          if (!L) return no('The transcription was stopped. Call transcribe_captions again to start over.');
+          if (!L.length) return no(`No speech was found in clip ${id}.`);
+          return edit(() => {
+            grow([tr]); const k = tr ? track(tr, false) : X.capTrack(L);
+            for (const q of L) { if (style) { const words = q.words, text = q.p.text; Object.assign(q.p, clone(style.p)); for (const p in style.kf) if (style.kf[p]?.length) q.p[p] = kv(style, p, style.dur / 2); q.p.text = text; q.words = words; q.inA = clone(style.inA); q.outA = clone(style.outA) } q.track = k; P().clips.push(q) }
+            check(L); return L.map(q => q.id);
+          }, ids => `added ${many(ids.length, 'caption')} from clip ${id} on ${ids.length ? tname(clip(ids[0])) : ''}`).then(s => s + '\nCheck the words against the audio, and fix names with update_clips:\n' + mineIds.map(q => line(clip(q))).join('\n'));
+        });
+        e.job.then(() => { e.end = true }, () => { e.end = true }); hears.set(id, h = e);
+      }
+      const job = h.job; job.then(() => { if (hears.get(c.id)?.job === job) hears.delete(c.id) }, () => { if (hears.get(c.id)?.job === job) hears.delete(c.id) });
+      return follow(job, a.wait, () => `Transcribing clip ${c.id} on this Mac with Whisper. It keeps going and adds the captions by itself when it ends. Call transcribe_captions with the same id to follow it.`, 'WHI-002');
+    },
+    async detach_audio(a) {
+      return edit(() => [...new Set<string>(a.ids)].map(id => {
+        const c = open(clip(id)); if (c.type !== 'video') no(`Clip ${c.id} is a ${c.type} clip. Only video clips have sound to detach.`); if (c.p.mute) no(`Clip ${c.id} is muted: its sound was already detached or turned off.`);
+        const b = X.splitAudio(c); check([b]); return b.id;
+      }), ids => `detached the sound of ${many(ids.length)}`).then(s => s + '\n' + mineIds.map(q => line(clip(q))).join('\n'));
+    },
+    async set_project(a) {
+      if (X.trail().length) no('Project settings change from the main timeline. Call open_nest with null first.');
+      const said: string[] = [];
+      return edit(() => {
+        if (a.width !== undefined || a.height !== undefined) {
+          const W = a.width ?? P().W, H = a.height ?? P().H; if (![W, H].every(v => Number.isInteger(v) && v >= 16 && v <= 8192 && v % 2 === 0)) no('width and height are even whole pixels from 16 to 8192.');
+          if (W !== P().W || H !== P().H) { X.rescale(W, H); said.push(`frame ${W}x${H}, positions moved along`) }
+        }
+        if (a.fps !== undefined) { if (![24, 25, 30, 50, 60].includes(a.fps)) no('fps is 24, 25, 30, 50 or 60.'); P().fps = a.fps; said.push(`${a.fps} fps`) }
+        if (a.background !== undefined) { if (!/^#[0-9a-f]{6}$/i.test(a.background)) no('background must be a color like "#101014".'); P().bg = a.background.toLowerCase(); said.push('background ' + P().bg) }
+        if (a.data_row !== undefined) { const D = P().data; if (!D) no('The project has no spreadsheet. import_media adds a .csv file.'); if (!Number.isInteger(a.data_row) || a.data_row < 1 || a.data_row > D!.rows.length) no(`data_row is 1 to ${D!.rows.length}.`); D!.row = a.data_row - 1; said.push(`spreadsheet row ${a.data_row}`) }
+        if (!said.length) no('Nothing to change: pass width, height, fps, background or data_row.');
+        return [];
+      }, () => 'set ' + said.join(', '));
+    },
+    async set_tracks(a) {
+      return edit(() => {
+        for (const o of a.tracks) {
+          const m0 = /^([VA])(\d+)$/i.exec(String(o.track).trim()); if (!m0) no(`"${o.track}" is not a track. Use V1, V2… or A1, A2…`);
+          const au = m0![1].toUpperCase() === 'A', i = track(o.track, au, false), M = au ? P().at : P().vt; while (M.length < count(au)) M.push({}); const m = M[i] || (M[i] = {});
+          if (m.lock) no(`Track ${o.track.toUpperCase()} is locked by the person. Ask them to unlock it.`);
+          if (o.name !== undefined) { const n = String(o.name).trim(); if (n.length > 60) no('A track name has at most 60 characters.'); if (n) m.name = n; else delete m.name }
+          if (o.hidden !== undefined) { if (au) no('Audio tracks are not hidden: use muted.'); m.off = !!o.hidden }
+          if (o.muted !== undefined) m.mute = !!o.muted;
+          if (o.caption !== undefined) { if (au) no('Only video tracks can be caption tracks.'); if (o.caption) m.cap = true; else delete m.cap }
+        }
+        return [];
+      }, () => `changed ${many(a.tracks.length, 'track')}`);
+    },
+    async save_preset(a) {
+      await calm(); const c = clip(a.id); if (!c.nest) no(`Clip ${c.id} is not a nest. Presets are saved from nests: nest_clips makes one.`);
+      const name = String(a.name || '').trim(); if (!name || name.length > 120) no('name must have 1 to 120 characters.');
+      const packed = packNest(P(), X.whole(), c.id); if (typeof packed === 'string') no(packed + '.');
+      try { await api.presetSave({ ...(packed as any), name, description: String(a.description || '').trim().slice(0, 500), category: String(a.category || '').trim().slice(0, 60) }) }
+      catch (e) { const x = AvantikError.from(e, 'APP-009'); no(`${x.title}. ${x.text}`) }
+      X.toast(`Claude saved the preset "${name}"`); return `Saved the preset "${name}". apply_preset inserts it in any project.`;
     },
     async set_keyframes(a) {
       return edit(() => a.sets.map((s: any) => {
@@ -314,6 +461,29 @@ export function makeMcp(X: Ctx) {
         return `${id}: on ${c.p.skOn ? 'yes' : 'no'}, intensity ${c.p.skI}, speed ${c.p.skS}, seed ${c.p.skSeed}, smooth ${c.p.skSm}, x ${c.p.skX}, y ${c.p.skY}, rot ${c.p.skR}${keyed.length ? `, keyframes ${keyed.join(',')}` : ''}`;
       }).join('\n'));
     },
+    async set_mask(a) {
+      const names: Record<string, string> = { x: 'mX', y: 'mY', width: 'mW', height: 'mH', rotation: 'mRot', corners: 'mRad', feather: 'mFe' };
+      return edit(() => {
+        if (a.path !== undefined && a.shape !== undefined) no('Pass shape or path, not both.');
+        const clips: Clip[] = [...new Set<string>(a.ids)].map(id => open(clip(id))), curves = new Map<string, any>();
+        for (const c of clips) if (!rulesFor(c.type).mask) no(`Clip ${c.id} is a ${c.type}. A mask applies to an effect layer, or to video, image, shapes and nests.`);
+        for (const k of a.keyframes || []) { if (curves.has(k.prop)) no(`"${k.prop}" appears twice in keyframes.`); curves.set(k.prop, k) }
+        const given = Object.entries(names).filter(([k]) => a[k] !== undefined).map(([k, p]) => [p, a[k]] as [string, number]);
+        if (a.shape === 'none') { if (a.invert !== undefined || given.length || curves.size) no('shape none only removes the mask. Pass it alone.'); for (const c of clips) { c.p.mask = ''; c.p.mPath = null } return clips.map(c => c.id) }
+        for (const c of clips) {
+          const plans = [...curves].map(([prop, q]) => ({ prop, all: planCurve(c, prop, q.keys || [], q.mode, P().fps, no) }));
+          for (const q of plans) writeCurve(c, q.prop, null); // a curva que vai ser trocada não impede o desenho nem o valor novo
+          if (a.path !== undefined) { if (!a.path.trim()) no('path is empty. To remove the mask, pass shape "none".'); maskPath(c, a.path) } else if (a.shape) { c.p.mask = a.shape; c.p.mPath = null } else if (!c.p.mask) c.p.mask = 'rect';
+          for (const [p, v] of given) { if (c.kf[p]?.length) no(`"${p}" of clip ${c.id} has keyframes. Pass that curve in this call, or remove it with an empty keys list.`); c.p[p] = checkProp(c.type, p, v)[1] }
+          if (a.invert !== undefined) c.p.mInv = a.invert;
+          for (const q of plans) if (q.all) writeCurve(c, q.prop, q.all);
+        }
+        return clips.map(c => c.id);
+      }, ids => `${a.shape === 'none' ? 'removed the mask of' : 'set the mask of'} ${many(ids.length)}`).then(s => s + '\n' + mineIds.map(id => {
+        const c = clip(id), p = c.p, keyed = MASKK.filter(k => c.kf[k]?.length);
+        return !p.mask ? `${id}: no mask` : `${id}: ${p.mask === 'path' ? 'drawn shape' : p.mask}${p.mInv ? ', inverted' : ''}, x ${f3(p.mX)}%, y ${f3(p.mY)}%, width ${f3(p.mW)}%, height ${f3(p.mH)}%, rotation ${f3(p.mRot)}, corners ${f3(p.mRad)}, feather ${f3(p.mFe)}${keyed.length ? `, keyframes ${keyed.join(',')}` : ''}`;
+      }).join('\n'));
+    },
     async batch_edit(a) { return edit(() => applyBatch(a.edits, curveCtx()), ids => `changed ${many(new Set(ids).size)}`) },
     async animate(a) { return edit(() => applyBatch(a.clips.map((c: any) => ({ id: c.id, keyframes: c.curves })), curveCtx()), ids => `animated ${many(new Set(ids).size)}`) },
     async apply_effects(a) { return edit(() => applyEffects(a.ids, a.effects, curveCtx()), ids => `set effects on ${many(new Set(ids).size)}`) },
@@ -349,7 +519,7 @@ export function makeMcp(X: Ctx) {
           if (a.props) setProps(c, a.props); c.p.text = checkProp('text', 'text', q.text)[1]; c.name = short(q.text, 40); if (a.anim_in) setA(c, 'inA', a.anim_in); if (a.anim_out) setA(c, 'outA', a.anim_out); return c;
         }).sort((x: Clip, y: Clip) => x.start - y.start);
         for (let i = 1; i < L.length; i++) if (L[i].start < L[i - 1].start + L[i - 1].dur - E) no(`Captions "${short(L[i - 1].p.text, 30)}" and "${short(L[i].p.text, 30)}" overlap.`);
-        const z = L[L.length - 1], span = { ...L[0], dur: r6(z.start + z.dur - L[0].start) }, k = a.track ? track(a.track, false) : X.free(span); for (const c of L) c.track = k; P().clips.push(...L); check(L); where = tname(L[0]); return L.map(c => c.id);
+        const k = a.track ? track(a.track, false) : X.capTrack(L); for (const c of L) c.track = k; P().clips.push(...L); check(L); where = tname(L[0]); return L.map(c => c.id);
       }, ids => `added ${many(ids.length, 'caption')}`);
       return `${s} Track: ${where}. Ids: ${mineIds.join(', ')}`;
     },
