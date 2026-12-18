@@ -2,6 +2,7 @@
 import type { Clip } from '../engine/model';
 import { clamp } from '../engine/model';
 import { Rig, BANDS, eqCurve, reduction } from '../engine/audio';
+import { tr } from './i18n';
 
 interface Ctx { cur(): Clip | null; rig: Rig; media(c: Clip): HTMLMediaElement | undefined; change(c: Clip): void; commit(): void; playing(): boolean }
 const FMIN = 20, FMAX = 20000, GMAX = 18, DOT = ['#ff9a3c', '#ffd23f', '#14b8a6', '#4a8cf7', '#b06cf6', '#ff7ab8'];
@@ -32,7 +33,7 @@ export function makeSound(X: Ctx) {
     g.beginPath(); cu.forEach((v, i) => g.lineTo(i, yOf(v, h))); g.strokeStyle = on ? '#ff4d2e' : '#6b6b76'; g.lineWidth = 2; g.stroke();
     for (const d of dots(c, w, h)) { g.beginPath(); g.arc(d.x, d.y, d.i === drag || d.i === hov ? 7 : 5, 0, 7); g.fillStyle = on ? DOT[d.i] : '#6b6b76'; g.fill(); g.strokeStyle = '#0d0d10'; g.lineWidth = 1.5; g.stroke() }
     const H = document.getElementById('eqh')!, k = drag >= 0 ? drag : hov, s = k < 0 ? 'Drag the points. The mouse wheel changes how wide the mids are.' : `${NAMES[k]}: ${c.p[BANDS[k][1]] ? Math.round(c.p[BANDS[k][1]]) + ' Hz' : 'off'}${BANDS[k][2] ? `, ${n1(c.p[BANDS[k][2]!])} dB` : ''}${BANDS[k][3] ? `, Q ${n1(c.p[BANDS[k][3]!])}` : ''}`;
-    if (H.textContent !== s) H.textContent = s;
+    const T = tr(s); if (H.textContent !== T) H.textContent = T; // já na língua da tela
   }
   function comp(c: Clip) {
     const el = cv('cpg'); if (!el || !el.clientWidth) return; const { g, w, h } = prep(el), LO = -60, X0 = (d: number) => (d - LO) / -LO * w, Y0 = (d: number) => h - (d - LO) / -LO * h;

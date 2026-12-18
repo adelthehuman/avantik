@@ -41,7 +41,7 @@ export interface Info {
   /** quartos de volta no sentido horário, tamanho no arquivo e tempo inicial */ rot: number; sw: number; sh: number; start: number;
 }
 const infos = new Map<string, Promise<Info>>();
-const stamp = (f: string) => { const s = fs.statSync(f); return `${f}|${s.size}|${s.mtimeMs}` };
+export const stamp = (f: string) => { const s = fs.statSync(f); return `${f}|${s.size}|${s.mtimeMs}` };
 export function probe(file: string): Promise<Info> {
   const k = stamp(file); let p = infos.get(k);
   if (!p) { p = readInfo(file); infos.set(k, p); p.catch(() => infos.delete(k)) /* quem pediu recebe o erro; aqui só não fica guardado */ }
@@ -66,7 +66,7 @@ async function readInfo(file: string): Promise<Info> {
 }
 
 /* ---------- LUT de HDR para SDR ---------- */
-const cache = () => { const d = path.join(app.getPath('userData'), 'Proxies'); fs.mkdirSync(d, { recursive: true }); return d };
+export const cache = () => { const d = path.join(app.getPath('userData'), 'Proxies'); fs.mkdirSync(d, { recursive: true }); return d };
 /**
  * 3D LUT: BT.2020 HLG ou PQ -> BT.709. Os números da curva foram ajustados com vídeos HDR de iPhone,
  * tendo como referência a conversão do próprio macOS (diferença média abaixo de 2 níveis em 255).

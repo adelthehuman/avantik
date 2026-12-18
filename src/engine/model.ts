@@ -14,6 +14,7 @@ export interface Clip {
   /** velocidade de vídeo e áudio (1 = normal; ausente é 1): segundos de mídia por segundo de timeline */ speed?: number;
   /** transição com o clipe anterior da mesma pista, centrada no corte. O som não cruza */ trans?: { k: string; d: number } | null;
   /** aninhado: qual sequência de P.nests ele mostra */ nest?: string;
+  /** legenda do Whisper: cada palavra e quando ela é dita, em segundos desde o início do clipe. Só serve para dividir a legenda na palavra certa */ words?: [string, number, number][];
   /** só em flat(), nunca no projeto salvo: o aninhado que contém o clipe, o quadro e a pista dele */ up?: Clip; fr?: [number, number]; tm?: TrackMeta;
 }
 /** conteúdo de um aninhado: uma timeline própria. Pode aparecer em mais de um clipe */
@@ -139,7 +140,8 @@ export const BASE: Record<string, any> = {
   shX: 0, shY: 12, shB: 30, shC: '#000000', shA: 0, shN: 1, css: '', fit: 'cover',
   /** recorte da mídia: fração cortada de cada lado (0 a 0,9). Não é keyframe */ crL: 0, crT: 0, crR: 0, crB: 0,
   /** recorte de pessoa, em vídeo ou foto: ligado, e a qualidade da máscara já gerada. Não é keyframe */ cut: false, cutQ: '',
-  vol: 1, fi: 0, fo: 0, mute: false, /** o tom muda junto com a velocidade */ vari: false, ...FX_DEF, ...GRADE_DEF, ...LAYER_DEF, ital: false, ...MASK_DEF,
+  vol: 1, fi: 0, fo: 0, mute: false, /** o tom muda junto com a velocidade */ vari: false,
+  /** voz separada pelo Mac: '' deixa o som como está, 'isolate' fica só a voz, 'remove' tira a voz. Não é keyframe */ voice: '', ...FX_DEF, ...GRADE_DEF, ...LAYER_DEF, ital: false, ...MASK_DEF,
   /** motion blur: ligado, e o obturador (1 = 180°) */ mb: false, mbA: 1,
   /** tremor: no clipe, soma na posição e na rotação; na camada de efeito, vai para os elementos das pistas de baixo. skI, skS, skX, skY e skR aceitam keyframe */
   skOn: false, skI: 0, skS: 8, skX: 1, skY: 1, skR: 0, skSeed: 1, skSm: 0,

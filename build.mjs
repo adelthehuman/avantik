@@ -14,11 +14,11 @@ const [, , , mcp] = await Promise.all([
   build({ ...common, entryPoints: ['src/render/render.ts'], outfile: 'dist/render.js', format: 'iife' }),
 ]);
 cpSync('static', 'dist', { recursive: true });
-// máscara de pessoa: o helper do Vision vai junto com o dist, e o pack copia os dois
-if (process.platform === 'darwin') {
-  const r = spawnSync('swiftc', ['-O', '-o', 'dist/matte', 'tools/matte.swift'], { stdio: 'inherit' });
-  // sem as ferramentas de linha de comando do Xcode o app sai igual, só sem o recorte de pessoa (MED-010)
-  if (r.error?.code === 'ENOENT') console.warn('swiftc não encontrado: o recorte de pessoa fica de fora. Instale com xcode-select --install');
+// máscara de pessoa (Vision) e separação de voz (AUSoundIsolation): os helpers vão junto com o dist, e o pack copia tudo
+if (process.platform === 'darwin') for (const [name, what] of [['matte', 'o recorte de pessoa (MED-010)'], ['voice', 'a separação de voz (AUD-006)']]) {
+  const r = spawnSync('swiftc', ['-O', '-o', `dist/${name}`, `tools/${name}.swift`], { stdio: 'inherit' });
+  // sem as ferramentas de linha de comando do Xcode o app sai igual, só sem esses recursos
+  if (r.error?.code === 'ENOENT') { console.warn(`swiftc não encontrado: ${what} fica de fora. Instale com xcode-select --install`); break }
   else if (r.error || r.status) { console.error(r.error || 'swiftc falhou'); process.exit(r.status || 1) }
 }
 // licenças das bibliotecas que foram para dentro do mcp.js: têm de acompanhar o app
