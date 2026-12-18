@@ -2,7 +2,8 @@
 import { Engine } from '../engine/engine';
 import { Painter, parseCube, Cube, isGraded, gradeAt } from '../engine/grade';
 import { bake } from '../engine/audio';
-import { flat, normProject, Project } from '../engine/model';
+import { flat, holdLt, normProject, Project, srcAt } from '../engine/model';
+import { punchMatte } from '../engine/matte';
 import { AvantikError, bridge, note, setSink } from '../errors';
 
 const api = bridge((window as any).api); setSink((e, l) => { api.log(e.toFault(), l, []) }); // os nomes do projeto o processo principal já conhece
@@ -34,21 +35,30 @@ const raf2 = () => new Promise(r => requestAnimationFrame(() => requestAnimation
 /** trata o som de um clipe e entrega ao processo principal */
 (window as any).__bake = safe((id: string, file: string) => bake(P.clips.find(c => c.id === id)!, (at, d, sp, vari) => api.pcm(file, at, d, sp, vari), b => api.baked(b)).then(() => true));
 /** desenha o quadro i (tempo t): animações e vídeos lidos do arquivo original */
+const personMask = (c: { type: string; p: any; media: string | null }, t: number) => {
+  if ((c.type !== 'video' && c.type !== 'image') || !c.p.cut || (c.p.cutQ !== 'fast' && c.p.cutQ !== 'balanced' && c.p.cutQ !== 'accurate')) return null;
+  const file = P.media[c.media || '']?.path; if (!file) return null;
+  // foto: a máscara é o quadro em t=0, em qualquer instante da timeline
+  const at = c.type === 'image' ? 0 : srcAt(c as any, holdLt(c as any, t));
+  return api.matteFrame(file, c.p.cutQ, at);
+};
 (window as any).__seek = safe(async (t: number, i: number) => {
-  const L = eng.canvases(t), F = await Promise.all(L.map(({ c, img }) => img ? null : api.frame(c.id, i)));
+  const L = eng.canvases(t), both = await Promise.all(L.map(({ c, img }) => Promise.all([img ? null : api.frame(c.id, i), personMask(c, t)])));
+  const F = both.map(b => b[0]), M = both.map(b => b[1]);
   for (const h of ['hlg', 'pq']) if (F.some(f => f?.hdr === h)) await hdrCube(h);
   // daqui em diante sem esperas: animação, vídeos e marcador mudam juntos
   eng.render(t); L.forEach(({ c, cv, img }, k) => {
     const f = F[k], Y = f?.yuv, side = Y && Y.rot % 2 === 1, w = img ? img.naturalWidth : side ? f.h : f.w, h = img ? img.naturalHeight : side ? f.w : f.h;
     if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h }
     const x = cv.getContext('2d', { willReadFrequently: true })!; // na memória: o quadro já está pronto quando a tela é capturada
-    if (!isGraded(c) && !Y) { x.putImageData(new ImageData(new Uint8ClampedArray(f.data.buffer, f.data.byteOffset, w * h * 4), w, h), 0, 0); eng.painted(c.id); return }
+    const punch = () => { const m = M[k]; if (m?.data) punchMatte(x, w, h, m.data, m.w, m.h) };
+    if (!img && !isGraded(c) && !Y) { x.putImageData(new ImageData(new Uint8ClampedArray(f.data.buffer, f.data.byteOffset, w * h * 4), w, h), 0, 0); punch(); eng.painted(c.id); return }
     // o mesmo shader da prévia converte o quadro do decodificador e aplica HDR, ajustes e LUT
     const hdr = f?.hdr || '', hdrLut = hdr ? cubes['hdr:' + hdr] : null; painter ||= new Painter();
     const d16 = () => f.data.byteOffset % 2 ? new Uint16Array(f.data.slice().buffer) : new Uint16Array(f.data.buffer, f.data.byteOffset, f.data.byteLength / 2);
     const src = img || (Y ? { yuv: Y.deep ? d16() : f.data, w: f.w, h: f.h, matrix: Y.matrix, full: Y.full } : { data: f.data.byteOffset % 2 ? new Uint16Array(f.data.slice().buffer) : new Uint16Array(f.data.buffer, f.data.byteOffset, w * h * 4), w, h });
-    const b = painter.paint(src as any, { w, h, sw: f?.w || w, sh: f?.h || h, rot: Y ? Y.rot : 0, hdr, hdrLut, grade: isGraded(c) ? gradeAt(c, t - c.start) : null, lut: cubes[c.p.lut] || null }); if (!b) throw new AvantikError('APP-005', 'context lost');
-    x.globalCompositeOperation = 'copy'; x.drawImage(b, 0, 0); b.close(); eng.painted(c.id);
+    const b = painter.paint(src as any, { w, h, sw: f?.w || w, sh: f?.h || h, rot: Y ? Y.rot : 0, hdr, hdrLut, grade: isGraded(c) ? gradeAt(c, holdLt(c, t)) : null, lut: cubes[c.p.lut] || null }); if (!b) throw new AvantikError('APP-005', 'context lost');
+    x.globalCompositeOperation = 'copy'; x.drawImage(b, 0, 0); b.close(); punch(); eng.painted(c.id);
   });
   for (let q = 0; q < 16; q++) (mark.children[q] as HTMLElement).style.background = (i % 65535 + 1) >> q & 1 ? '#fff' : '#000';
   await new Promise(r => requestAnimationFrame(r)); // a captura confere o marcador antes de aceitar o quadro

@@ -1,0 +1,189 @@
+// Contador numérico e tremor procedural. Puro: a prévia e a exportação chamam as mesmas funções.
+// O valor depende só do instante, nunca de Math.random nem do caminho até o quadro.
+import { Bez, Clip, Project, SHAPES, Xf, byId, clamp, compose, easeFn, inv, kv, liveSpan, marked, normBez } from './model';
+
+const LIM = 1e12;
+const BZ: Bez = [0.42, 0, 0.58, 1];
+
+export const canShake = (type: string) => type === 'text' || type === 'image' || type === 'video' || type === 'fx' || SHAPES.has(type);
+
+export interface CountFmt { dec: number; dot: string; thou: string; pre: string; suf: string; pad: number }
+
+/** arredonda com toFixed e só então separa milhar e decimal. Não deixa "-0" nem lixo de ponto flutuante. */
+export function formatCount(v: number, o: CountFmt): string {
+  const dec = clamp(Math.round(isFinite(o.dec) ? o.dec : 0), 0, 6);
+  const pad = clamp(Math.round(isFinite(o.pad) ? o.pad : 0), 0, 8);
+  let pre = String(o.pre ?? '').slice(0, 32), suf = String(o.suf ?? '').slice(0, 32);
+  const dot = o.dot === ',' ? ',' : '.';
+  let thou = o.thou === ',' || o.thou === '.' || o.thou === ' ' ? o.thou : '';
+  if (thou === dot) thou = '';
+  let n = isFinite(v) ? v : 0;
+  if (n > LIM) n = LIM; else if (n < -LIM) n = -LIM;
+  let s = n.toFixed(dec);
+  if (/^-0(?:\.0+)?$/.test(s)) s = s.slice(1);
+  const neg = s[0] === '-';
+  if (neg) s = s.slice(1);
+  let [int, frac = ''] = s.split('.');
+  if (pad > int.length) int = int.padStart(pad, '0');
+  if (thou) { const parts: string[] = []; for (let i = int.length; i > 0; i -= 3) parts.unshift(int.slice(Math.max(0, i - 3), i)); int = parts.join(thou) }
+  const body = dec > 0 ? int + dot + frac.padEnd(dec, '0') : int;
+  if (pre === '+' && neg) pre = '';
+  return pre + (neg ? '-' : '') + body + suf;
+}
+
+const local = (lt: number) => isFinite(lt) && lt > 0 ? lt : 0;
+
+/** número no tempo local do clipe. Antes da janela fica no começo; depois, no fim. nDur 0 troca na hora. */
+export function countValue(c: Clip, lt: number): number {
+  const p = c.p, a = isFinite(+p.n0) ? +p.n0 : 0, b = isFinite(+p.n1) ? +p.n1 : 0;
+  const at = Math.max(0, isFinite(+p.nAt) ? +p.nAt : 0), dur = Math.max(0, isFinite(+p.nDur) ? +p.nDur : 0), t = local(lt);
+  if (!(dur > 0)) return t < at ? a : b;
+  if (t <= at) return a;
+  if (t >= at + dur) return b;
+  const u = (t - at) / dur, ease = p.nEase === 'bezier' ? 'bezier' : (p.nEase || 'smooth');
+  const f = easeFn({ t: 0, v: 0, e: ease, ...(ease === 'bezier' ? { bz: normBez(p.nBz) || BZ } : {}) });
+  return a + (b - a) * f(u);
+}
+
+export function countText(c: Clip, lt: number): string {
+  const p = c.p;
+  return formatCount(countValue(c, lt), { dec: p.nDec, dot: p.nDot, thou: p.nThou, pre: p.nPre, suf: p.nSuf, pad: p.nPad });
+}
+
+/** se a direção pedida contradiz os números, troca as pontas. Iguais, a direção pedida fica. */
+export function aimCounter(from: number, to: number, direction?: 'up' | 'down'): { from: number; to: number; direction: 'up' | 'down' } {
+  let a = from, b = to;
+  if (direction === 'down' && a < b) { const t = a; a = b; b = t }
+  else if (direction === 'up' && a > b) { const t = a; a = b; b = t }
+  const way: 'up' | 'down' = a === b ? (direction === 'down' ? 'down' : 'up') : b < a ? 'down' : 'up';
+  return { from: a, to: b, direction: way };
+}
+
+/** nomes do MCP ("comma") ou o caractere já gravado */
+export function thouMark(v: string): string {
+  const m: Record<string, string> = { none: '', comma: ',', dot: '.', space: ' ', '': '', ',': ',', '.': '.', ' ': ' ' };
+  return Object.hasOwn(m, v) ? m[v] : v;
+}
+
+export function counterProof(c: Clip): string {
+  const at = Math.max(0, isFinite(+c.p.nAt) ? +c.p.nAt : 0), dur = Math.max(0, isFinite(+c.p.nDur) ? +c.p.nDur : 0);
+  return [countText(c, at), countText(c, at + dur / 2), countText(c, dur > 0 ? at + dur : at)].join(' → ');
+}
+
+/* ---------- tremor ---------- */
+function hash32(n: number): number {
+  let x = n | 0;
+  x = Math.imul(x ^ (x >>> 16), 0x7feb352d);
+  x = Math.imul(x ^ (x >>> 15), 0x846ca68b);
+  return (x ^ (x >>> 16)) >>> 0;
+}
+function noiseAt(i: number, salt: number): number {
+  return hash32(Math.imul(i | 0, 0x9e3779b1) ^ salt) / 4294967295 * 2 - 1;
+}
+const saltOf = (seed: number, ch: number) => (Math.imul(seed | 0, 3) + ch) | 0;
+
+/** integral de 0 a u da curva unitária. linear, smooth, in, out, hold e back têm fórmula; o resto, trapézio fixo. */
+function easeArea(k: { e?: string; bz?: Bez }, u: number): number {
+  if (!(u > 0)) return 0;
+  const x = u >= 1 ? 1 : u, e = k.e || 'smooth';
+  if (e === 'linear') return x * x / 2;
+  if (e === 'smooth') return x <= .5 ? x ** 4 : (x - .5) + (1 - x) ** 4;
+  if (e === 'in') return x ** 4 / 4;
+  if (e === 'out') return x + (1 - x) ** 4 / 4 - .25;
+  if (e === 'hold') return 0;
+  if (e === 'back') { const F = (z: number) => z + .675 * (z - 1) ** 4 + (1.7 / 3) * (z - 1) ** 3; return F(x) - F(0) }
+  const f = easeFn({ t: 0, v: 0, e: k.e, ...(k.bz ? { bz: k.bz } : {}) }), n = 12, h = x / n; let s = f(0) + f(x);
+  for (let i = 1; i < n; i++) s += 2 * f(i * h);
+  return s * h / 2;
+}
+
+/** fase = integral da velocidade desde o começo do clipe. Velocidade 0 não anda. Não usa o fps. */
+export function shakePhase(c: Clip, lt: number): number {
+  const t = local(lt), raw = c.kf.skS;
+  const keys = (raw || []).filter(k => isFinite(k.t) && isFinite(+k.v)).map(k => ({ t: k.t, v: Math.max(0, +k.v), e: k.e, bz: k.bz })).sort((a, b) => a.t - b.t);
+  if (!keys.length) return t * Math.max(0, isFinite(+c.p.skS) ? +c.p.skS : 0);
+  const v0 = keys[0].v;
+  if (t <= keys[0].t) return t * v0;
+  let acc = keys[0].t * v0;
+  for (let i = 0; i < keys.length - 1; i++) {
+    const a = keys[i], b = keys[i + 1], dur = b.t - a.t;
+    if (!(dur > 1e-9)) continue;
+    const end = Math.min(t, b.t), u = (end - a.t) / dur;
+    acc += dur * (a.v * u + (b.v - a.v) * easeArea(a, u));
+    if (t <= b.t + 1e-12) return acc;
+  }
+  const last = keys[keys.length - 1];
+  if (t > last.t) acc += (t - last.t) * last.v;
+  return acc;
+}
+
+function sample(phase: number, salt: number, sm: number): number {
+  if (!isFinite(phase) || phase < 0) phase = 0;
+  const i = Math.floor(phase), f = phase - i, a = noiseAt(i, salt);
+  if (!(sm > 0) || f === 0) return a;
+  const b = noiseAt(i + 1, salt), s = f * f * (3 - 2 * f), soft = a + (b - a) * s;
+  return a + (soft - a) * sm;
+}
+
+/** deslocamento em pixels e graus, somado à posição e à rotação. Intensidade 0 zera x e y; a rotação é à parte. */
+export function shakeOffset(c: Clip, lt: number): { x: number; y: number; r: number } | null {
+  if (!c.p.skOn || !canShake(c.type)) return null;
+  const t = local(lt), amp = Math.max(0, +kv(c, 'skI', t) || 0), ax = +kv(c, 'skX', t), ay = +kv(c, 'skY', t), ar = Math.max(0, +kv(c, 'skR', t) || 0);
+  if (!(amp > 0) && !(ar > 0)) return { x: 0, y: 0, r: 0 };
+  const phase = shakePhase(c, t), seed = Math.round(+c.p.skSeed) || 1, sm = clamp(isFinite(+c.p.skSm) ? +c.p.skSm : 0, 0, 1);
+  const nx = amp > 0 ? sample(phase, saltOf(seed, 1), sm) : 0, ny = amp > 0 ? sample(phase, saltOf(seed, 2), sm) : 0, nr = ar > 0 ? sample(phase, saltOf(seed, 3), sm) : 0;
+  return { x: nx * amp * (isFinite(ax) ? ax : 1), y: ny * amp * (isFinite(ay) ? ay : 1), r: nr * ar };
+}
+
+const numAt = (v: any, d: number) => { const n = +v; return isFinite(n) ? n : d };
+/** centro do clipe no espaço da timeline dele, já com os pais. Sem DOM: a prévia e a exportação usam a mesma conta */
+function placeOf(P: Project, c: Clip, t: number): Xf {
+  const chain: Clip[] = [];
+  for (let k: Clip | undefined = c, n = 0; k && n++ < 64; k = byId(P, k.parent)) chain.push(k);
+  let xf: Xf | null = null;
+  for (const o of chain.reverse()) {
+    const lt = t - o.start;
+    xf = compose(xf, { x: numAt(kv(o, 'x', lt), 0), y: numAt(kv(o, 'y', lt), 0), rot: numAt(kv(o, 'rot', lt), 0), scale: numAt(kv(o, 'scale', lt), 1) });
+  }
+  return xf || { x: 0, y: 0, rot: 0, scale: 1 };
+}
+/** o centro cai dentro da área da camada (retângulo ou elipse), já com o giro e a escala dela */
+function underLayer(P: Project, fx: Clip, x: number, y: number, t: number): boolean {
+  const lt = t - fx.start, w = Math.max(1, numAt(kv(fx, 'w', lt), 1)), h = Math.max(1, numAt(kv(fx, 'h', lt), 1));
+  const [lx, ly] = inv(placeOf(P, fx, t), x, y), hx = w / 2, hy = h / 2;
+  if (fx.p.area === 'ellipse') return (lx / hx) ** 2 + (ly / hy) ** 2 <= 1 + 1e-6;
+  return Math.abs(lx) <= hx + 1e-6 && Math.abs(ly) <= hy + 1e-6;
+}
+/**
+ * Tremor das camadas de efeito acima deste clipe. A camada em si não se move: o deslocamento vai para os
+ * elementos sem pai nas pistas de baixo, dentro da área, na mesma timeline. Um filho acompanha o pai.
+ */
+export function layerShake(P: Project, c: Clip, t: number): { x: number; y: number; r: number } | null {
+  if (c.parent || c.type === 'audio' || c.type === 'fx' || !isFinite(t)) return null;
+  const scope = c.up?.id || '', here = placeOf(P, c, t);
+  let x = 0, y = 0, r = 0, any = false;
+  for (const fx of P.clips) {
+    if (fx.type !== 'fx' || !fx.p.skOn || fx.track <= c.track || (fx.up?.id || '') !== scope || marked(P, fx, 'off')) continue;
+    const [a, b] = liveSpan(P, fx);
+    if (t < a - 1e-6 || t >= b) continue;
+    if (!underLayer(P, fx, here.x, here.y, t)) continue;
+    const s = shakeOffset(fx, t - fx.start);
+    if (!s) continue;
+    x += s.x; y += s.y; r += s.r; any = true;
+  }
+  return any ? { x, y, r } : null;
+}
+/** tremor do próprio clipe mais o das camadas acima. A camada de efeito não entra no próprio deslocamento */
+export function clipShake(P: Project, c: Clip, t: number): { x: number; y: number; r: number } | null {
+  let x = 0, y = 0, r = 0, any = false;
+  const add = (s: { x: number; y: number; r: number } | null) => { if (!s) return; x += s.x; y += s.y; r += s.r; any = true };
+  if (c.type !== 'fx' && c.p.skOn && canShake(c.type)) add(shakeOffset(c, t - c.start));
+  add(layerShake(P, c, t));
+  return any ? { x, y, r } : null;
+}
+/** há alguma camada ligada que pode atingir este clipe. O quadro decide se o centro está dentro da área */
+export function hasLayerShake(P: Project, c: Clip): boolean {
+  if (c.parent || c.type === 'audio' || c.type === 'fx') return false;
+  const scope = c.up?.id || '';
+  return P.clips.some(fx => fx.type === 'fx' && fx.p.skOn && fx.track > c.track && (fx.up?.id || '') === scope);
+}

@@ -7,6 +7,7 @@ import path from 'node:path';
 import { AvantikError, isFault, note } from '../errors';
 import { handle, hide } from './log';
 import { Answer, checkArgs, Refuse, TOOLS } from '../mcp/spec';
+import { cleanName } from '../engine/model';
 
 const conf = () => path.join(app.getPath('userData'), 'mcp.json'), sockFile = () => path.join(app.getPath('userData'), 'mcp.sock');
 export interface McpState { on: boolean; clients: string[]; busy: number; error?: string }
@@ -37,7 +38,7 @@ function full(p: string, dir: string | null) {
 const real = (f: string) => { try { return fs.realpathSync(f).toLowerCase() } catch { return path.normalize(f).toLowerCase() } }; // ainda não existe: compara o caminho como veio
 /** confere onde gravar: pasta que existe, extensão certa, e nada é substituído sem a pessoa ter concordado */
 function target(a: any, exts: string[], dir: string, stem: string, keep: string[]): string {
-  if (!a.path) { for (let i = 1; ; i++) { const f = path.join(dir, `${stem}${i > 1 ? ' ' + i : ''}.${exts[0]}`); if (!fs.existsSync(f)) return f } }
+  if (!a.path) { for (let i = 1; i < 10000; i++) { const f = path.join(dir, `${stem}${i > 1 ? ` (${i - 1})` : ''}.${exts[0]}`); if (!fs.existsSync(f)) return f } throw new Refuse('Too many files with that name already exist in the folder.') }
   let f = full(a.path, dir); const ext = path.extname(f).slice(1).toLowerCase(); if (!exts.includes(ext)) { if (/^(mp4|mov|json|srt|txt|m4v|mkv|webm|avi|gif)$/.test(ext)) throw new Refuse(`This file must end in .${exts.join(' or .')}.`); f += '.' + exts[0] }
   const d = path.dirname(f); if (!fs.existsSync(d) || !fs.statSync(d).isDirectory()) throw new Refuse(`The folder ${d} does not exist.`);
   if (!fs.existsSync(f)) return f; if (fs.statSync(f).isDirectory()) throw new Refuse(`${f} is a folder.`);
@@ -47,7 +48,8 @@ function target(a: any, exts: string[], dir: string, stem: string, keep: string[
 /** troca os caminhos do pedido pelos conferidos */
 async function paths(tool: string, a: any): Promise<any> {
   if (tool === 'import_media') return { paths: [...new Set(a.paths.map((p: string) => { const f = full(p, null); hide([f]); if (!fs.existsSync(f)) throw new Refuse(`There is no file at ${f}.`); if (!fs.statSync(f).isFile()) throw new Refuse(`${f} is a folder. Pass the files inside it.`); return f }))] };
-  const w = await ask('where', {}), stem = w.file ? path.basename(w.file).replace(/(\.anim)?\.json$/i, '') : 'Untitled', beside = w.file && fs.existsSync(path.dirname(w.file)) ? path.dirname(w.file) : app.getPath('videos');
+  const w = await ask('where', {}), named = typeof w.name === 'string' ? cleanName(w.name) : '';
+  const stem = named || (w.file ? path.basename(w.file).replace(/(\.anim)?\.json$/i, '') : '') || 'Untitled', beside = w.file && fs.existsSync(path.dirname(w.file)) ? path.dirname(w.file) : app.getPath('videos');
   if (tool === 'save_project') {
     if (!a.path) { if (!w.file) throw new Refuse('This project was never saved. Pass a path, or a name to use the projects folder.'); return { path: w.file } }
     if (w.file && real(full(/\.json$/i.test(a.path) ? a.path : a.path + '.json', projects())) === real(w.file)) return { path: w.file }; // o arquivo do próprio projeto

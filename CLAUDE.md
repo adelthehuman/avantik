@@ -5,18 +5,20 @@ Editor de vídeo e animação para Mac (Electron + TypeScript), com o objetivo d
 ## Comandos
 
 - `npm run typecheck`: confere os tipos (`npx tsc --noEmit --noUnusedLocals` acha código sem uso)
-- `npm run build`: compila para `dist/`
+- `npm run check`: roda as conferências de `tools/check-*.ts` (curvas, presets, contador, tremor, pedidos MCP) no Node, sem Electron. Rode depois de mexer nessas partes
+- `npm run build`: compila para `dist/`. No Mac compila também `tools/matte.swift` (recorte de pessoa); sem o `swiftc`, o app sai sem esse recurso
 - `npm run app`: gera `Avantik.app` nesta pasta. Antes, confira se o app está fechado: `pgrep -fl "Avantik.app/Contents/MacOS/Electron$"`. Se estiver aberto, peça para a pessoa fechar; não encerre por ela.
 - `npx electron . --render projeto.json saida.mp4 [opções]`: exporta sem abrir a interface
 
-Não há testes automáticos no repositório. `EDITOR_TEST=1` abre a janela sem mostrá-la, e `--user-data-dir=<pasta>` isola os dados do app: use os dois ao testar, para não mexer na sessão da pessoa.
+Fora do `npm run check`, não há testes automáticos da interface. `EDITOR_TEST=1` abre a janela sem mostrá-la, e `--user-data-dir=<pasta>` isola os dados do app: use os dois ao testar, para não mexer na sessão da pessoa.
 
 ## Arquitetura
 
-- `src/main`: processo principal. `main.ts` (janela, menus, arquivos, exportação, salvamento automático), `media.ts` (ffmpeg, proxies, HDR), `pipe.ts` (leitura de quadros em outra linha de execução), `preload.ts` (ponte `window.api`)
-- `src/engine`: motor, usado igual na prévia e na exportação. `model.ts` (projeto, clipes, curvas), `anim.ts` (animação), `engine.ts` (monta o DOM), `motion.ts` (motion blur e máscaras), `grade.ts` (cor, LUT e HDR na placa de vídeo), `audio.ts` (EQ e compressor)
-- `src/editor`: interface. `app.ts` (timeline, painéis, atalhos, arquivos), `player.ts` (vídeo em tempo real), `shapes.ts`, `fonts.ts`, `sound.ts`, `nest.ts` (aninhados: juntar, abrir, desfazer), `cut.ts` (corte em todas as pistas, usado por Q/W e pelo MCP), `speed.ts` (velocidade, painel e MCP), `clipboard.ts` (copiar e colar clipes e aparência), `faults.ts` (erros na tela)
-- `src/mcp`: conexão com o Claude. `spec.ts` (ferramentas e limites das propriedades), `bridge.ts` (ponte stdio, vira `dist/mcp.js` e roda fora do Electron); `src/main/mcp.ts` (soquete) e `src/editor/mcp.ts` (executa no projeto aberto)
+- `src/main`: processo principal. `main.ts` (janela, menus, arquivos, exportação, salvamento automático), `media.ts` (ffmpeg, proxies, HDR), `pipe.ts` (leitura de quadros em outra linha de execução), `preload.ts` (ponte `window.api`), `matte.ts` (máscara de pessoa pelo Vision, com `tools/matte.swift`), `library.ts` (canais da biblioteca), `whisper.ts` (legendas pelo whisper.cpp, compilado e baixado na primeira vez)
+- `src/engine`: motor, usado igual na prévia e na exportação. `model.ts` (projeto, clipes, curvas), `anim.ts` (animação), `engine.ts` (monta o DOM), `motion.ts` (motion blur e máscaras), `grade.ts` (cor, LUT e HDR na placa de vídeo), `audio.ts` (EQ, compressor, reverberação e distorção), `count.ts` (contador e tremor), `matte.ts` (aplica a máscara de pessoa)
+- `src/editor`: interface. `app.ts` (timeline, painéis, atalhos, arquivos), `player.ts` (vídeo em tempo real), `shapes.ts`, `fonts.ts`, `sound.ts`, `nest.ts` (aninhados: juntar, abrir, desfazer), `cut.ts` (corte em todas as pistas, usado por Q/W e pelo MCP), `speed.ts` (velocidade, painel e MCP), `clipboard.ts` (copiar e colar clipes e aparência), `faults.ts` (erros na tela), `graph.ts` (editor de curvas), `assets.ts` (presets, favoritos, recentes e busca)
+- `src/library`: presets e favoritos, sem Electron. `store.ts` (arquivos nos dados do app), `place.ts` (monta e desmonta um preset de aninhado)
+- `src/mcp`: conexão com o Claude. `spec.ts` (ferramentas e limites das propriedades), `curves.ts` (escrita de keyframes, tudo ou nada), `bridge.ts` (ponte stdio, vira `dist/mcp.js` e roda fora do Electron); `src/main/mcp.ts` (soquete) e `src/editor/mcp.ts` (executa no projeto aberto)
 - `src/errors.ts`: catálogo de erros; `src/main/log.ts`: registro em arquivo e relatos
 - `src/render/render.ts`: página escondida que desenha os quadros da exportação
 
@@ -32,6 +34,7 @@ Não há testes automáticos no repositório. `EDITOR_TEST=1` abre a janela sem 
 - Aninhados: o conteúdo fica em `P.nests`; motor, som e exportação só veem `flat(P)`, com os clipes de dentro já no tempo de fora (`up`, `span()`, `gain()`, `marked()`). `flat` roda uma vez só: abrir duas vezes o mesmo projeto duplica os tempos. No editor, `P` é a timeline aberta; para salvar, exportar ou procurar no projeto todo, use `nst.whole()` e `nst.seqs()`, e para trocar de projeto, `nst.load()`. Limite de 3 níveis (`NEST_MAX`).
 - Tempo de clipe: use `ft()` (ou `onFrame`), nunca `f3`, que arredonda para cima e deixa um quadro preto no corte. `align` confere tudo ao abrir, em cada `commit()` e na exportação.
 - Velocidade (`speed` no clipe): tempo de mídia é sempre `srcAt(c, lt)`, e quem move o começo de um clipe soma `d * rate(c)` em `srcIn`.
-- Curvas: uma tabela só (`EF`, em `model.ts`), para imagem, som e cor.
+- Curvas: uma tabela só (`EF`, em `model.ts`), para imagem, som e cor. A curva de um keyframe sai sempre de `easeFn()`, que inclui a Bézier.
+- Nome de arquivo de projeto: `cleanName()` (`model.ts`), igual na interface, no processo principal e no MCP.
 - Não volte a usar o GSAP: a licença dele restringe editores visuais de animação. O Avantik é GPL-3.0: confira se a licença é compatível antes de adicionar qualquer dependência.
 - `projects/` tem trabalho pessoal e fica fora do Git, menos `relogio-laptop-controle`, que o `pack.mjs` embute como exemplo. Nunca sobrescreva os projetos de lá; teste com cópias.

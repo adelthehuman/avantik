@@ -56,5 +56,13 @@ export function makeClipboard(X: Ctx) {
     }
     X.done(L.map(c => c.id)); X.toast(`Look applied to ${many(L.length)}`);
   }
-  return { copyAttrs, pasteAttrs };
+  /** o menu usa o mesmo caminho do ⌘C, ⌘X e ⌘V: o evento da área de transferência faz o trabalho uma vez só */
+  function command(kind: 'copy' | 'cut' | 'paste') {
+    if (kind === 'paste' && !held) { X.toast('Nothing to paste'); return }
+    if (kind !== 'paste' && !X.picks().length) { X.toast('Select a clip first'); return }
+    const ae = document.activeElement as HTMLElement | null;
+    if (ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.tagName === 'SELECT')) ae.blur();
+    if (!document.execCommand(kind)) X.toast(kind === 'paste' ? 'Nothing to paste' : 'Could not copy');
+  }
+  return { copyAttrs, pasteAttrs, command, canPaste: () => !!held, canLook: () => !!look };
 }

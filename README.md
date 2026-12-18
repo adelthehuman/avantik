@@ -20,21 +20,27 @@ Don't like AI? Cool. The connection is off until you turn it on, and Avantik is 
 - Clip speed from 0.25x to 4x that keeps the voice's pitch and moves captions and graphics along
 - Keyboard shortcuts that feel familiar if you come from CapCut, plus copy and paste for clips and for their look
 - Keyframes, animation presets, parenting, nulls and 3D with camera
-- Nested timelines, up to 3 levels deep
+- A graph editor for keyframe curves, with custom Bézier easing
+- Animated number counters on text, and shake on any clip or as an effect layer
+- Nested timelines, up to 3 levels deep, that you can save as reusable presets
+- Favorite and recent media that follow you across projects, with one search for everything
 - Shapes, a pen tool, SVG import and any font installed on your Mac
 - Masks, motion blur, blend modes and effect layers (RGB split, glow, grain, vignette)
+- Crop, and person cutout on video and photos (on-device, with Apple's Vision)
+- Transitions across a cut: slide in four directions, zoom in, zoom out
 - Color grading with `.cube` LUTs, and HDR footage (HLG/PQ) converted to standard color in real time
-- EQ and compressor, identical in preview and export
+- EQ, compressor, reverb and distortion, identical in preview and export, with a mix level meter
 - CSV-driven versions, like data-driven After Effects templates
 - Fast parallel export with hardware encoding: H.264, HEVC, ProRes, and ProRes 4444 with alpha
 - Caption export to `.srt` and `.txt`
-- Claude connection (MCP), with a status indicator in the top bar
+- Local Whisper captions: phrases timed from word timings, transcribed on your Mac with Metal acceleration
+- Claude connection (MCP), with a status indicator in the top bar. One call can change many clips or write a whole animation
 - Autosave with crash recovery, and clear error messages with codes and local logs
 
 ## Coming next
 
 - 🤝 An AI co-editor panel inside the app, with focus markers and shared presets
-- 🎙️ Local, token-free tools: auto-captions, silence cuts, beat detection, loudness, voice cleanup
+- 🎙️ More local, token-free tools: silence cuts, beat detection, loudness, voice cleanup
 - 🐧 Windows and Linux builds
 
 ## Your files are yours
@@ -53,6 +59,12 @@ npm run app        # creates Avantik.app in this folder
 ```
 
 To connect Claude, open **File › Claude Connection…**, turn it on and copy the command it shows.
+
+## Local Whisper captions
+
+Click **Whisper captions**, or choose **File › Generate Captions with Whisper…**, to transcribe a video clip on the timeline. Avantik groups Whisper's word timings into short phrases and adds one editable text clip per phrase, following the clip's in-point and speed. **Export captions** saves them as SRT.
+
+On first use, Avantik builds [whisper.cpp](https://github.com/ggml-org/whisper.cpp) v1.9.6 with Metal and downloads the multilingual `large-v3-turbo-q5_0` model (about 550 MB), checking its hash. If CMake is missing, it downloads the official macOS build (about 90 MB) and checks its SHA-256. Git and the Xcode Command Line Tools must be installed. Everything stays in `~/Library/Application Support/Avantik/Whisper`, and the audio never leaves your Mac. Word timing uses whisper.cpp's experimental per-word output, so review the captions before delivery.
 
 The full manual, with every feature and command, is in [docs/MANUAL.md](docs/MANUAL.md) (in Portuguese).
 

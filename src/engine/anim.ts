@@ -58,8 +58,16 @@ const DEF: Record<string, number> = { scale: 1, opacity: 1 };
 /** os valores atuais de um elemento e como escrevê-los na tela */
 export class Node {
   v: Record<string, Val | undefined> = {}; private dirty = false; private live = false;
+  /** tremor somado na hora de desenhar. Não entra em v, então não acumula nem substitui keyframe */
+  private jx = 0; private jy = 0; private jr = 0;
   /** mid: x e y apontam para o centro do elemento; own: propriedades com escrita própria */
   constructor(public el: Element, private mid = false, private own: Record<string, (v: Val) => void> = {}) { }
+  /** deslocamento do tremor, em pixels e graus. Zero desenha a mesma transformação de antes */
+  nudge(x: number, y: number, r: number) {
+    const a = n5(x), b = n5(y), c = n5(r);
+    if (a === this.jx && b === this.jy && c === this.jr) return;
+    this.jx = a; this.jy = b; this.jr = c; this.dirty = true;
+  }
   num(k: string) { const v = parseFloat(String(this.v[k] ?? DEF[k] ?? 0)); return isFinite(v) ? v : 0 }
   set(vars: Record<string, Val | undefined>) { for (const k in vars) this.put(k, vars[k]); this.flush(); return this }
   put(k: string, v: Val | undefined) {
@@ -73,8 +81,10 @@ export class Node {
   moving(on: boolean) { if (on !== this.live) { this.live = on; this.dirty = true } }
   flush() {
     if (!this.dirty) return; this.dirty = false; const g = (k: string) => n5(this.num(k)), z = g('z');
-    let s = (this.mid ? 'translate(-50%, -50%) ' : '') + (z || this.live ? `translate3d(${g('x')}px, ${g('y')}px, ${z}px)` : `translate(${g('x')}px, ${g('y')}px)`);
-    for (const [k, f] of [['rotation', 'rotate'], ['rotationY', 'rotateY'], ['rotationX', 'rotateX']]) if (g(k)) s += ` ${f}(${g(k)}deg)`;
+    const x = n5(this.num('x') + this.jx), y = n5(this.num('y') + this.jy), rot = n5(this.num('rotation') + this.jr);
+    let s = (this.mid ? 'translate(-50%, -50%) ' : '') + (z || this.live ? `translate3d(${x}px, ${y}px, ${z}px)` : `translate(${x}px, ${y}px)`);
+    if (rot) s += ` rotate(${rot}deg)`;
+    for (const [k, f] of [['rotationY', 'rotateY'], ['rotationX', 'rotateX']]) if (g(k)) s += ` ${f}(${g(k)}deg)`;
     if (g('scale') !== 1) s += ` scale(${g('scale')})`; (this.el as HTMLElement).style.transform = s;
   }
 }

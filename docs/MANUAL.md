@@ -43,7 +43,8 @@ Todo erro tem um código por área (`APP`, `PRJ`, `MED`, `AUD`, `IMP`, `EXP`, `M
 
 O Claude pode ler e editar o projeto aberto, importar arquivos, salvar e exportar, sem escrever o JSON inteiro. Vem desligada: File › Claude Connection… liga e mostra o comando para o Claude Code e a configuração para o Claude Desktop.
 
-- **Ferramentas:** resumo do projeto, lista e detalhe dos clipes, adicionar, mudar, aparar, dividir e apagar clipes, keyframes, legendas em lote, imagem de um quadro e desfazer.
+- **Ferramentas:** resumo do projeto, lista e detalhe dos clipes, adicionar, mudar, aparar, dividir e apagar clipes, keyframes, legendas em lote, imagem de um quadro e desfazer. `set_keyframes` aceita a curva `bezier` com quatro alças. `add_clips` pode criar o clipe já com os keyframes. `set_counter` cria ou configura um contador (faixa, tempo, formato e tipo) num passo. `set_shake` aplica o tremor num passo, com intensidade, velocidade, semente e keyframes. Numa camada de efeito, os elementos das pistas de baixo tremem dentro da área e a camada fica parada. Em vídeo, foto, texto e formas, treme o próprio clipe.
+- **Em lote:** `batch_edit` muda propriedades e keyframes de vários clipes. `animate` grava curvas inteiras. `apply_effects` põe os mesmos efeitos em vários clipes. `apply_preset` insere um preset salvo, com as mídias que ele copiou. `list_presets` lista os presets. `inspect_project` e `project_state` devolvem um resumo: pistas, ids, tipos, começo e fim, aninhados e referências de mídia, sem o JSON inteiro e sem caminhos de arquivo. `props` pede só os campos que interessam. Um item inválido recusa o pedido inteiro. Cada um desses pedidos é um passo do ⌘Z.
 - **Mudanças:** aparecem na hora. Cada pedido vale inteiro ou não vale, e é um passo só do ⌘Z. Pista trancada é respeitada.
 - **Arquivos:** importa mídias, fontes, LUTs e CSV pelo caminho; salva no arquivo do projeto ou num nome novo; exporta vídeo (com o andamento na tela e o botão Cancel) e legendas. Nunca troca um arquivo que já existe sem o pedido trazer `overwrite`, e nem assim um arquivo usado no projeto.
 - **Cortes:** tira um ou vários trechos de uma vez, em todas as pistas, e fecha o espaço. A fala perde exatamente aquele trecho; legendas, artes, música e efeitos sonoros que atravessam o corte só encurtam. Se houver pista travada depois do corte, ele recusa, para nada sair de sincronia.
@@ -56,8 +57,10 @@ Se o app mudar de pasta, copie o comando de novo.
 
 ## Estrutura
 
-- `src/mcp`: conexão com o Claude. `spec.ts` (ferramentas, propriedades e limites) e `bridge.ts` (programa que o Claude abre, `dist/mcp.js`); o soquete fica em `src/main/mcp.ts` e a execução em `src/editor/mcp.ts`
-- `src/errors.ts`: catálogo de erros, `AvantikError` e limpeza de dados pessoais
+- `src/mcp`: conexão com o Claude. `spec.ts` (ferramentas, propriedades e limites), `curves.ts` (planeja as curvas de `set_keyframes`, `add_clips`, `batch_edit` e `animate`) e `bridge.ts` (programa que o Claude abre, `dist/mcp.js`); o soquete fica em `src/main/mcp.ts` e a execução em `src/editor/mcp.ts`
+- `src/library`: presets, favoritos, recentes e preferências da janela. `place.ts` monta e insere o preset sem disco; `store.ts` grava nos dados do app. O canal fica em `src/main/library.ts`
+- `src/editor/graph.ts`: editor de curvas. `src/editor/assets.ts`: abas da janela de mídias e a busca
+- `src/errors.ts`: catálogo de erros, `AvantikError` e limpeza de dados pessoais. `APP-009` é falha ao gravar a biblioteca; `APP-010` é um arquivo dela que falta
 
 - `src/engine/model.ts`: modelo do projeto, presets, CSV e utilidades
 - `src/engine/anim.ts`: motor de animação (trilhas, curvas, cores e transformações). O valor de cada instante não depende do caminho até ele
@@ -66,7 +69,7 @@ Se o app mudar de pasta, copie o comando de novo.
 - `src/editor/shapes.ts`: caneta, edição de pontos e importação de SVG
 - `src/editor/app.ts`: interface com palco, timeline e inspetor
 - `src/main/main.ts`: janela, menus, arquivos e exportação quadro a quadro pelo ffmpeg
-- `src/engine/audio.ts`: equalizador e compressor, o mesmo processador na prévia e na exportação
+- `src/engine/audio.ts`: equalizador, compressor, reverberação e distorção, o mesmo processador na prévia e na exportação. O medidor de pico da barra é só a mix da prévia
 - `src/editor/sound.ts`: gráficos do equalizador e do compressor
 - `src/main/media.ts`: leitura de mídia com o ffmpeg, LUT de HDR e proxies
 - `src/main/mp4.ts`: índice dos quadros de MP4/MOV, para ler direto do original
@@ -85,10 +88,13 @@ Cada clipe tem giro (Y), inclinação (X), profundidade, distância da câmera e
 - O painel do clipe tem as abas **Controles**, **Efeitos** e **Áudio** (só aparecem as que servem para o clipe). Cada valor tem slider e campo; o campo aceita valores além do slider, e dois cliques no nome voltam ao padrão.
 - O botão de layout no topo põe a prévia na lateral, com a altura toda da janela. Projetos verticais já abrem assim. A divisória é arrastável; dois cliques nela voltam à largura automática.
 - O campo **Fonte** lista as fontes instaladas no Mac (`src/editor/fonts.ts`), as importadas e as do Google, com busca. Só aparecem os pesos que a fonte tem.
+- **Contador**, no texto: liga um número que sobe ou desce no lugar do texto. Tem valor inicial e final, começo e duração em segundos a partir do clipe, direção, casas decimais (o arredondamento vem antes dos separadores), marca decimal (ponto ou vírgula), separador de milhar à parte, prefixo, sufixo, zeros à esquerda e suavização. A fonte, o tamanho, a cor e o alinhamento continuam os do texto. Desligado, o texto volta igual. A legenda exportada (`.srt`) usa o texto gravado, não o número da tela.
 
 ## Camadas de efeitos
 
 Clipes do tipo `fx` (botão **Efeitos**) mudam tudo o que está nas pistas de baixo, dentro da área da camada. Usam `backdrop-filter` com filtros CSS e SVG, animados pelo mesmo motor, e por isso saem iguais na prévia e no vídeo. Não aceitam LUT, 3D nem pai.
+
+**Shake**, nesse mesmo menu, é uma camada que fica parada. Os sliders ficam em **Layer effects**, na aba Effects: **Shake** é a intensidade e **Shake speed** é quantas vezes o deslocamento muda por segundo. O que está nas pistas de baixo, com o centro dentro da área (retângulo ou elipse), recebe o deslocamento e o giro. Vários tremores somam. Dentro de um aninhado, o tremor só alcança o que está nesse aninhado; uma camada de fora move o aninhado inteiro. Um clipe com pai acompanha o pai e não treme por conta própria. Áudio não treme. Pista escondida não treme. Intensidade, velocidade, horizontal, vertical e rotação aceitam keyframe. Intensidade 0 tira o deslocamento. Velocidade 0 segura um deslocamento. A rotação não depende da intensidade. Semente e suavização não têm keyframe. O mesmo quadro cai no mesmo lugar, na prévia e na exportação, mesmo voltando o playhead ou indo direto a um quadro. Escolher outro preset da camada desliga o tremor.
 
 ## Timeline e reprodução
 
@@ -96,13 +102,22 @@ Clipes do tipo `fx` (botão **Efeitos**) mudam tudo o que está nas pistas de ba
 - Arrastar o nome de uma pista muda a ordem dela. O `+` que aparece entre dois nomes cria uma pista ali.
 - Soltar um clipe, ou um item de Shapes, Text, Media, Effects ou do Finder, entre duas pistas (ou em cima de uma ocupada) cria uma pista nova naquele lugar.
 - Arrastar no vazio da timeline seleciona vários clipes; ⇧ clique soma ou tira; ⌘A seleciona tudo. Mover, dividir, duplicar e apagar valem para a seleção. Para correr o cursor, arraste na régua.
+- A altura das pistas é só visual: o menu ao lado de **Time**, na régua, escolhe Compact, Normal, Expanded ou Auto. Auto usa Compact quando há mais de 14 pistas. A escolha fica no app, não no projeto, e não entra no desfazer. Não há arrastar para redimensionar.
+- Em cada pista de vídeo, o botão **Both / Thumbs / Wave** no cabeçalho troca a apresentação: miniaturas e forma de onda juntas (o padrão, e o que projetos antigos mostram), só miniaturas, ou só a forma de onda. Pista de áudio continua só com a forma de onda. Trocar isso não muda o arquivo nem o clipe; as miniaturas e os picos ficam em memória. A escolha entra no projeto e no desfazer, como mudo e trava.
+- **V** é a ferramenta de seleção (o cursor normal). **C** é a lâmina: o cursor muda, e um clique num clipe divide todos os clipes destravados naquele instante, como ⇧C. **A** e **⇧A** continuam sendo ações de seleção, não ferramentas. Esc volta para a seleção antes de limpar a seleção. Os botões Selection e Blade, ao lado de Split, mostram a ferramenta ativa. V e C não disparam dentro de um campo de texto, e trocar de ferramenta não altera clipes.
+- O botão direito abre um menu no item: na janela de mídias (colocar na timeline, mostrar no Finder, renomear, informações, tirar da janela, e **Add to Favorites** em foto, vídeo e áudio), no clipe (cortar, copiar, colar, duplicar, dividir na playhead, apagar, apagar e fechar o espaço, separar o áudio, renomear, mostrar o arquivo, copiar e colar a aparência, e **Save as Preset** num aninhado), na pista (criar acima ou abaixo, renomear, duplicar, travar, mudo, mostrar ou esconder, apagar se estiver vazia) e no vazio da timeline (colar, criar pista, inserir mídia). Só aparecem as ações que cabem naquele item. Não há solo.
+- **G**, ou o botão **Graph**, abre o editor de curvas entre a barra e a timeline. Ele mostra a propriedade numérica escolhida, os keyframes no tempo e a curva. Dá para escolher linear, suave, entrada, saída ou Bézier, arrastar as alças, selecionar e mover vários keyframes, e aproximar na horizontal e na vertical. **Reset** volta a curva para suave. Back, bounce, elastic e hold continuam as mesmas funções e aparecem sem alças. Cores não entram no gráfico: a curva delas fica no inspetor. A Bézier personalizada é gravada no keyframe do projeto (`bz`, com a interpolação `bezier`). Arrastar a alça de linear, suave, entrada ou saída passa a curva para Bézier e grava os pontos. A prévia atualiza na hora. A exportação usa a mesma conta. Um clipe em pista travada não é editado.
 - A reprodução anda nos quadros por segundo do projeto (`play()` em `src/editor/app.ts`), como na exportação.
+- Um clique para mover pega o clipe já selecionado, mesmo quando há outro por cima no mesmo ponto. O de cima só entra na seleção se o de baixo não estiver selecionado.
+- **L** com a prévia tocando passa para 2× (o tempo e o som). Espaço ou **K** pausam e voltam a 1×.
+- A barra de transporte mostra o nível da mix da prévia, depois do volume, dos fades, do equalizador, do compressor, da distorção e da reverberação de cada clipe. A escala vai de −48 a +6 dB, com uma marca em 0 dB. A lâmpada CLIP acende por cerca de 1,5 s quando alguma amostra passa de 0 dB. É o som que sai nos alto-falantes da prévia. A exportação mistura o som no ffmpeg, à parte, com o mesmo grafo quando há efeito ou volume animado.
+- **Reverberação** e **Distorção** ficam no painel de áudio, com liga/desliga e sliders. Não têm keyframe, como o equalizador e o compressor. A reverberação tem mistura, tamanho da sala, decaimento (até 8 s, até −60 dB) e amortecimento. A distorção tem drive, tom e mistura. Mistura em zero, ou drive em zero, deixa o som igual. Na distorção, o caminho molhado passa por um limitador e o seco não. A reverberação não usa esse limitador: o retorno de cada pente fica abaixo de 1, então a cauda decai pelo tempo do slider. A sala sai alta o bastante para se ouvir na mistura padrão, e só um pico que passaria do máximo é arredondado. O seco da sala continua em linha reta. A sala continua soando depois do fim do clipe, pelo tempo de decaimento, na prévia e na exportação. Pausar corta a cauda. A exportação não fica mais longa que o projeto: o que passar do fim é cortado. **Apply the sound effects to the whole track** copia equalizador, compressor, reverberação e distorção para os outros clipes com som da mesma pista.
 
 ## Aninhados
 
 **Nest** (⌥G) junta os clipes selecionados numa timeline própria, que aparece como um clipe só. **Unnest** (⇧⌥G) desfaz.
 
-- Dois cliques abrem o aninhado, na timeline ou na prévia. A trilha em cima da timeline mostra onde você está; Esc volta.
+- Dois cliques abrem o aninhado, na timeline ou na prévia. A trilha em cima da timeline mostra onde você está. Esc volta quando nada está selecionado e a ferramenta já é a de seleção.
 - O clipe aninhado tem posição, escala, 3D, opacidade, efeitos, máscara, motion blur, animações, volume e fades próprios. O que passa da borda do quadro dele é cortado.
 - Clipes ligados por vínculo vão sempre juntos: levar só uma parte da família tiraria os clipes do lugar.
 - Duplicar ou dividir um aninhado mantém o mesmo conteúdo nas cópias: mudar por dentro muda todas. **Make this one independent** separa.
@@ -112,21 +127,39 @@ Clipes do tipo `fx` (botão **Efeitos**) mudam tudo o que está nas pistas de ba
 
 **Vínculo (parent) e profundidade:** clipes vinculados são desenhados na altura do pai mais alto da família. A pista dos filhos só decide a ordem entre eles. Por isso o nulo que controla um grupo deve ficar na pista em que o grupo deve aparecer; numa pista abaixo do fundo, ele esconde o grupo inteiro.
 
+**Save as Preset**, no botão direito de um clipe aninhado, pede nome, descrição e categoria. Guarda a sequência inteira: tempos, animações e keyframes, efeitos, texto, formas, máscaras, vínculos e áudio. As mídias, as LUTs e as fontes que têm arquivo são copiadas para `preset-media`, nos dados do app (`~/Library/Application Support/Avantik`). O nome do arquivo vem do conteúdo, então a mesma mídia não é copiada de novo. Fontes do sistema ficam só pelo nome da família. O preset continua se o projeto ou os originais saírem do lugar. Inserir cria uma cópia funcional, com ids novos, e reaproveita no projeto a mídia que já aponta para o mesmo arquivo copiado. A aba **Presets** busca, mostra uma miniatura quando há uma, inspeciona, insere na timeline, duplica e apaga. Apagar pergunta "Are you sure you want to delete this preset?" e oferece Cancel e Delete. A mídia que outro preset ainda usa fica. Apagar o último preset que usa um arquivo pode remover a cópia que um projeto fechado ainda referencia. Aninhados só de formas ganham um desenho esquemático; foto e vídeo usam o arquivo copiado.
+
 ## Mídias, máscaras e motion blur
 
-- **Janela de mídias** (botão **Media**): tudo o que foi importado, com busca, filtro por tipo e quantas vezes cada item é usado. Importar põe o arquivo só nela; arraste para a timeline ou para o palco, ou dê dois cliques, para usar. Soltar do Finder direto na timeline importa e já cria o clipe.
+- **Janela de mídias** (botão **Media**): tudo o que foi importado, com busca, filtro por tipo e quantas vezes cada item é usado. Importar põe o arquivo só nela; arraste para a timeline ou para o palco, ou dê dois cliques, para usar. Soltar do Finder direto na timeline importa e já cria o clipe. As abas são **Project**, **Favorites**, **Presets** e **Recent**.
+- **Favorites** é uma biblioteca do app, fora de cada projeto, em `favorite-media`. **Add…** copia do Finder. O botão direito numa foto, vídeo ou áudio do projeto tem **Add to Favorites**. O nome original é mantido quando dá; um nome repetido ganha um sufixo. O mesmo arquivo, pelo conteúdo, não é copiado de novo. Dá para buscar, filtrar por tipo, ver, arrastar para a timeline, e no botão direito usar **Reveal stored file** ou **Reveal original**. Tirar um item apaga a cópia guardada. **Clear** avisa que as cópias de Favorite Media serão apagadas e que os arquivos fora dessa pasta, inclusive os originais, ficam. Um arquivo que falta, um tipo que o app não abre, ou uma cópia interrompida não derruba a biblioteca.
+- **Recent** lista mídias já importadas, pelo caminho, sem fazer outra cópia, e vale entre projetos. Um arquivo que sumiu continua na lista.
+- A busca (**⌘K**, o botão de lupa, ou File › Search Assets) acha mídia do projeto aberto, favoritos, presets e recentes, e filtra por categoria. File › Favorite Media e File › Presets abrem essas abas. Arrastar da janela de mídias, dos favoritos ou dos presets para a timeline usa o mesmo encaixe de pista que já existia.
+- A janela lembra, entre aberturas, a altura das pistas, o zoom da timeline, a janela de mídias, a aba dela, o gráfico, as seções abertas do inspetor, a aba do inspetor e o layout. Isso fica em `workspace.json`, nos dados do app. Seleção, playhead, desfazer e o projeto em si não entram nesse arquivo.
 - **Máscara** (formas, fotos, vídeos e textos): retângulo, círculo, formas da biblioteca ou desenho próprio com a caneta. Posição, tamanho, giro, cantos e borda suave aceitam keyframes, e dá para inverter. **Adjust on preview** move a máscara no palco.
+- **Crop**, em fotos e vídeos: Left, Top, Right e Bottom cortam uma porcentagem de cada borda. O botão **Crop** ajusta no palco: arrastar uma borda corta, arrastar por dentro move a janela. O encaixe (Fill, Fit inside, Stretch) continua valendo. A prévia e a exportação desenham o mesmo recorte. Esc sai do ajuste.
+- **Pessoa**, em vídeo ou foto, só no Mac: escolha Fast, Balanced ou Accurate e clique em **Make mask**. No vídeo, a máscara cobre só os segundos do arquivo que esse clipe usa (duração vezes a velocidade). Esticar a borda esquerda ou a direita gera só os segundos novos e junta na mesma máscara. Enquanto isso não termina, a parte nova mostra o quadro inteiro. Encolher, dividir ou mover não gera de novo. Outro clipe do mesmo arquivo, fora do trecho já guardado, completa a mesma máscara. Numa foto, a máscara é um quadro só da imagem inteira: alongar o clipe não gera de novo. Fast é a mais rápida. Accurate guarda mais do cabelo e demora mais. O app guarda uma máscara pequena, não um segundo vídeo. **Show only the person** liga a máscara dessa qualidade. A prévia e a exportação mostram a mesma máscara. Sem pessoa no quadro, o fundo some mesmo assim. A máscara fica nos dados do app, fora do projeto, e serve para todos os clipes daquele arquivo. Se o arquivo mudar, é preciso gerar de novo. Máscaras paradas há 30 dias são apagadas.
+- **Clear Cache…**, no menu File, apaga as cópias de prévia e as máscaras de pessoa. A prévia é feita de novo ao tocar. A máscara de pessoa só volta quando você clica em **Make mask** outra vez. Não apaga o projeto, as cópias de segurança nem os registros. Se uma exportação estiver rodando, o app pede para esperar.
 - **Motion blur**: o botão acima da timeline liga e desliga nos clipes selecionados, ou no projeto inteiro quando nada está selecionado. 100% equivale a um obturador de 180°. Em formas 3D com espessura, o borrão é uma aproximação na direção do movimento; formas com espessura que têm filhos ficam sem borrão.
+- **Shake**, no clipe de vídeo, foto, texto ou forma: o próprio clipe treme, somado ao tremor das camadas de cima. O deslocamento entra na posição e na rotação e acompanha pai e 3D. Intensidade 0 tira o deslocamento. Velocidade 0 segura um deslocamento. A rotação não depende da intensidade. O mesmo quadro cai no mesmo lugar na prévia e na exportação.
 - Textos têm entrelinha (**Line height**), e sombras têm densidade (**Density**).
+
+## Transições
+
+No painel do clipe, **Transition** (Left, Right, Up, Down, Zoom in, Zoom out) cruza o corte com o clipe anterior da mesma pista. A duração fica metade antes e metade depois do corte, sem mudar o começo nem o tamanho do clipe na timeline. O som corta no corte. Uma marca na borda esquerda do clipe mostra a transição. Dividir o clipe deixa a transição na primeira metade.
 
 ## Exportação
 
 O vídeo é dividido em trechos, e até quatro são desenhados ao mesmo tempo, cada um com a sua janela, os seus leitores e o seu codificador. O som é mixado em paralelo, e no fim tudo é juntado sem recodificar a imagem.
 Vídeos 4:2:0 em H.264 e H.265 são lidos pelo chip do Mac, e a conversão de cor e o LUT de HDR rodam na placa de vídeo, com o shader da prévia. Os outros formatos seguem pelo ffmpeg.
 A codificação usa o chip do Mac por padrão; na janela de exportação dá para desligar e usar o x264/x265, mais lento e um pouco mais fiel.
+O arquivo sugerido leva o nome do projeto. Se esse nome já existe na pasta, a sugestão passa a ser `Nome (1)`, `Nome (2)` e assim por diante, antes da extensão. A janela abre na última pasta em que um vídeo foi exportado. O texto embaixo dos controles estima o tamanho (About …); com um vídeo por linha da planilha, a estimativa vale para o conjunto.
 
 ## Projetos
 
+- O app abre um projeto vazio. Não reabre o anterior numa abertura normal, e não apaga projetos, cópias automáticas nem a lista de recentes. Se a abertura anterior não terminou (queda), a próxima oferece recuperar as mudanças não salvas. **File › New Project** cria outro projeto vazio e então pergunta o nome. Cancelar ou Esc deixa Untitled. Um nome vazio também fica Untitled.
+- O nome de um projeto ainda sem arquivo é o que o Save e a exportação usam. Ele não entra no JSON, então não faz parte do desfazer.
+- **File › Rename Project…**, o nome no topo, ou o campo **Name** do projeto (painel da direita, sem clipe selecionado) mudam o nome. Num projeto já salvo, o `.json` e o `.autosave.json` ao lado trocam de nome na mesma pasta. Se já existe um arquivo com esse nome, nada é substituído. Mudar só o nome não marca o projeto como alterado.
 - A seta ao lado de **Open** (e File › Open Recent) lista os 10 últimos projetos abertos ou salvos. Escolher um fecha o atual e abre o outro; se houver mudanças não salvas, o app pergunta antes.
 - Se a pasta de um projeto mudar de lugar, as mídias que estão junto do `.json` são encontradas de novo.
 
@@ -136,6 +169,7 @@ A codificação usa o chip do Mac por padrão; na janela de exportação dá par
 - Com um texto, uma forma ou uma música selecionada, Q e W só aparam esse clipe, sem mover o resto.
 - Um texto ou imagem de até 0,2 s no início conta como capa: Q não o apaga, e ele fica fora das legendas exportadas.
 - **Export captions** salva os textos de uma pista em `.txt` (uma legenda por linha) ou `.srt` (com os tempos).
+- **Whisper captions** (ou **File › Generate Captions with Whisper…**) transcreve no próprio Mac o som de um clipe de vídeo e põe um texto por frase, numa pista nova por cima. Escolha o clipe e a língua (ou deixe detectar). As frases têm até 6 palavras e cerca de 3 s, quebram em pausas e fins de frase, e seguem o ponto de entrada e a velocidade do clipe; o que cai fora do trecho usado fica de fora. Na primeira vez o app compila o whisper.cpp com Metal e baixa o modelo (cerca de 550 MB), em `Whisper/` nos dados do app. Cancel interrompe a preparação ou a transcrição. Erros: WHI-001 (preparação), WHI-002 (transcrição), WHI-003 (download do modelo).
 
 ## Velocidade
 
@@ -153,16 +187,19 @@ Em clipes de vídeo e áudio, o painel tem **Speed**: 0.5x, 1x, 1.25x, 1.5x, 2x 
 
 Vários são iguais aos do CapCut. A lista completa está no painel da direita, sem nada selecionado, em **Shortcuts**.
 
-- **⇧C** divide todas as pistas na playhead; **S** divide só os clipes selecionados.
-- **A** seleciona tudo o que começa na playhead ou depois dela; **⇧A**, o que termina antes.
+- **V** escolhe a ferramenta de seleção; **C**, a lâmina. **⇧C** divide todas as pistas na playhead; **S** divide só os clipes selecionados. A lâmina faz o mesmo que **⇧C**, no instante do clique.
+- **A** seleciona tudo o que começa na playhead ou depois dela; **⇧A**, o que termina antes. Não são ferramentas.
+- **Esc** volta para a ferramenta de seleção, depois limpa a seleção e, sem seleção, sai do aninhado. Na caneta ou na edição de pontos, o primeiro Esc sai disso.
 - **⌘C**, **⌘X** e **⌘V** copiam, recortam e colam clipes na playhead, na mesma pista se houver lugar. Valem também entre projetos e aninhados, enquanto o app estiver aberto; fontes importadas não vão junto para outro projeto.
 - **⇧⌘C** e **⇧⌘V** copiam e aplicam a aparência: cores, efeitos, escala, som e animações de entrada e saída. Posição, tamanho, texto e keyframes não mudam.
-- **⌥⇧K** põe um keyframe na playhead em tudo o que já está animado no clipe; se nada estiver, em posição, escala, rotação e opacidade. **F7**, **F8** e **F9** mudam a curva dos keyframes que estão na playhead (entrada, saída e suave). Em alguns teclados é preciso segurar fn.
+- **⌥⇧K** põe um keyframe na playhead em tudo o que já está animado no clipe; se nada estiver, em posição, escala, rotação e opacidade. **F7**, **F8** e **F9** mudam a curva dos keyframes que estão na playhead (entrada, saída e suave). Em alguns teclados é preciso segurar fn. **G** abre e fecha o editor de curvas.
+- **⌘K** abre a busca de mídias, favoritos e presets, mesmo com o cursor num campo.
 - **Z** separa o áudio do vídeo selecionado.
 - **⌘+** e **⌘−** mudam o zoom da timeline, **⇧Z** mostra ela inteira, e **⇧⌘F** põe a prévia em tela cheia.
 
 ## Salvamento automático e recuperação
 
 - A cada 60 segundos, se algo mudou, o Avantik grava `nome.autosave.json` ao lado do projeto. O arquivo do projeto só muda quando você salva. Projetos ainda sem nome ficam em `~/Library/Application Support/Avantik/untitled.autosave.json`.
-- Se o app fechar de forma inesperada, a próxima abertura oferece recuperar as mudanças, usando o estado mais novo entre essa cópia e a sessão guardada pelo app. A versão descartada vai para a pasta `Copias`, nos dados do app.
+- Se o app fechar de forma inesperada, a próxima abertura oferece recuperar as mudanças, usando o estado mais novo entre a cópia em disco e a sessão guardada. A versão descartada vai para a pasta `Copias`, nos dados do app. Numa abertura normal, o app começa vazio e não mexe nesses arquivos. A sessão antiga só é substituída quando algo é editado ou um projeto é aberto. Abrir um projeto também oferece a cópia dele, se ela for mais nova que o arquivo salvo.
 - Salvar normalmente, ou escolher não salvar, apaga a cópia automática.
+- Fechar a janela ou sair do Avantik, com mudanças não salvas, pergunta uma vez: Save, Don't save ou Cancel. Don't save guarda o que seria descartado em `Copias` e apaga a cópia automática. Cancel fica no projeto.

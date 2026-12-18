@@ -20,21 +20,27 @@ Não gosta de IA? Sem problema. A conexão fica desligada até você ligar, e o 
 - Velocidade do clipe de 0,25x a 4x, que mantém o tom da voz e leva junto legendas e artes
 - Atalhos de teclado familiares para quem vem do CapCut, e copiar e colar de clipes e da aparência deles
 - Keyframes, animações prontas, vínculos, nulos e 3D com câmera
-- Timelines aninhadas, com até 3 níveis
+- Editor de curvas dos keyframes, com suavização Bézier personalizada
+- Contador numérico animado no texto, e tremor em qualquer clipe ou como camada de efeito
+- Timelines aninhadas, com até 3 níveis, que podem virar presets reutilizáveis
+- Mídias favoritas e recentes que acompanham você entre projetos, com uma busca para tudo
 - Formas, caneta, importação de SVG e qualquer fonte instalada no Mac
 - Máscaras, motion blur, modos de mesclagem e camadas de efeitos (separação RGB, brilho, grão, vinheta)
+- Recorte, e recorte de pessoa em vídeo e foto (no próprio Mac, com o Vision da Apple)
+- Transições no corte: deslizar nas quatro direções, zoom in e zoom out
 - Cor com LUTs `.cube`, e vídeo HDR (HLG/PQ) convertido para cor padrão em tempo real
-- Equalizador e compressor, idênticos na prévia e na exportação
+- Equalizador, compressor, reverberação e distorção, idênticos na prévia e na exportação, com medidor de nível da mix
 - Versões a partir de uma planilha CSV, como os modelos com dados do After Effects
 - Exportação rápida, em paralelo e pelo chip do Mac: H.264, HEVC, ProRes, e ProRes 4444 com transparência
 - Exportação de legendas em `.srt` e `.txt`
-- Conexão com o Claude (MCP), com aviso de estado na barra de cima
+- Legendas pelo Whisper, no próprio Mac: frases montadas a partir do tempo de cada palavra, com aceleração Metal
+- Conexão com o Claude (MCP), com aviso de estado na barra de cima. Uma chamada muda vários clipes ou grava uma animação inteira
 - Salvamento automático com recuperação após queda, e erros claros, com código e registro local
 
 ## O que vem por aí
 
 - 🤝 Painel da IA coeditora dentro do app, com marcadores de foco e predefinições compartilhadas
-- 🎙️ Ferramentas locais, sem gastar tokens: legendas automáticas, corte de silêncios, detecção de batidas, volume, limpeza de voz
+- 🎙️ Mais ferramentas locais, sem gastar tokens: corte de silêncios, detecção de batidas, volume, limpeza de voz
 - 🐧 Versões para Windows e Linux
 
 ## Seus arquivos são seus
@@ -53,6 +59,12 @@ npm run app        # gera o Avantik.app nesta pasta
 ```
 
 Para conectar o Claude, abra **File › Claude Connection…**, ligue e copie o comando que aparece.
+
+## Legendas pelo Whisper, no próprio Mac
+
+Clique em **Whisper captions**, ou escolha **File › Generate Captions with Whisper…**, para transcrever um clipe de vídeo da timeline. O Avantik junta os tempos de cada palavra em frases curtas e põe um texto editável por frase, seguindo o ponto de entrada e a velocidade do clipe. **Export captions** salva em SRT.
+
+Na primeira vez, o Avantik compila o [whisper.cpp](https://github.com/ggml-org/whisper.cpp) v1.9.6 com Metal e baixa o modelo multilíngue `large-v3-turbo-q5_0` (cerca de 550 MB), conferindo o hash. Se faltar o CMake, ele baixa a versão oficial para macOS (cerca de 90 MB) e confere o SHA-256. É preciso ter o Git e as ferramentas de linha de comando do Xcode. Tudo fica em `~/Library/Application Support/Avantik/Whisper`, e o áudio não sai do Mac. O tempo por palavra usa a saída experimental do whisper.cpp: revise as legendas antes de entregar.
 
 O manual completo, com todos os recursos e comandos, está em [docs/MANUAL.md](docs/MANUAL.md).
 

@@ -9,7 +9,7 @@ Single-key shortcuts don't work while you are typing in a field. On some keyboar
 | Shortcut | Action |
 |---|---|
 | Space | Play or pause |
-| J / K / L | Back 1 second / pause / play |
+| J / K / L | Back 1 second / pause / play. L again while playing sets the preview to 2× |
 | ← / → | Move one frame |
 | ⇧← / ⇧→ | Move 1 second |
 | Home / End | Go to the start / end |
@@ -19,6 +19,8 @@ Single-key shortcuts don't work while you are typing in a field. On some keyboar
 
 | Shortcut | Action |
 |---|---|
+| V | Selection tool. The normal pointer: select and move clips |
+| C | Blade tool. Click a clip to split every unlocked clip at that time |
 | S | Split the selected clips at the playhead |
 | ⇧C | Split all unlocked clips at the playhead |
 | Q | Cut from the start of the clip to the playhead |
@@ -37,7 +39,7 @@ On the main video, Q and W close the gap and move the other unlocked tracks alon
 | A | Select the clips after the playhead |
 | ⇧A | Select the clips before the playhead |
 | ⇧ click or ⌘ click | Add or remove a clip from the selection |
-| Esc | Clear the selection; with nothing selected, leave the open nest |
+| Esc | Back to the selection tool, then clear the selection. With nothing selected, leave the open nest. While the pen or point editing is active, Esc leaves that first |
 
 ## Copying and nesting
 
@@ -55,6 +57,7 @@ On the main video, Q and W close the gap and move the other unlocked tracks alon
 |---|---|
 | ⇧⌥K | Add a keyframe at the playhead |
 | F7 / F8 / F9 | Set the easing of the keyframe at the playhead: in / out / smooth |
+| G | Open or close the graph editor |
 
 ## Timeline zoom
 
@@ -81,4 +84,5 @@ On the main video, Q and W close the gap and move the other unlocked tracks alon
 | ⌘N / ⌘O | New project / open |
 | ⌘S / ⇧⌘S | Save / save as |
 | ⌘I | Import media |
+| ⌘K | Search media, favorites and presets |
 | ⌘E | Export video |

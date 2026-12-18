@@ -129,7 +129,7 @@ export async function playable(file: string, tell: (pct: number) => void = () =>
   const out = path.join(cache(), key + (i.alpha ? '.webm' : i.video ? '.mp4' : '.m4a'));
   if (fs.existsSync(out)) { const n = new Date(); fs.utimesSync(out, n, n); return out }
   let j = jobs.get(key);
-  if (!j) { const t = new Set<(n: number) => void>(); j = { p: slot(() => encode(file, i, out, keep, n => t.forEach(f => f(n)))), tell: t }; jobs.set(key, j); j.p.finally(() => jobs.delete(key)).catch(() => { }) }
+  if (!j) { const t = new Set<(n: number) => void>(); j = { p: slot(() => encode(file, i, out, keep, n => t.forEach(f => f(n)))), tell: t }; jobs.set(key, j); j.p.finally(() => { if (jobs.get(key) === j) jobs.delete(key) }).catch(() => { }) }
   j.tell.add(tell); return j.p;
 }
 async function encode(file: string, i: Info, out: string, keep: boolean, tell: (n: number) => void) {
@@ -150,6 +150,16 @@ async function encode(file: string, i: Info, out: string, keep: boolean, tell: (
     ff.on('close', c => { procs.delete(ff); c === 0 ? res() : rej(ffError(err, 'MED-005')) });
   });
   fs.renameSync(tmp, out); return out;
+}
+/** apaga as cópias de prévia agora. Quem estava gerando uma cópia é interrompido */
+export function emptyCache() {
+  for (const p of procs) try { p.kill('SIGKILL') } catch { /* já saiu */ }
+  jobs.clear();
+  for (const h of files.values()) h.then(x => x.close()).catch(() => { }); files.clear();
+  const d = path.join(app.getPath('userData'), 'Proxies');
+  fs.rmSync(d, { recursive: true, force: true });
+  fs.rmSync(path.join(app.getPath('userData'), 'convertidos'), { recursive: true, force: true });
+  fs.mkdirSync(d, { recursive: true });
 }
 /** apaga proxies sem uso há 30 dias e restos de conversões interrompidas */
 export function cleanCache() {
