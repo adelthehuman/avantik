@@ -1,6 +1,6 @@
 // Monta "Avantik.app": cópia do Electron com o editor compilado dentro.
 import { execFileSync as run } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
@@ -30,6 +30,7 @@ mkdirSync(set);
 for (const s of [16, 32, 128, 256, 512]) for (const k of [1, 2])
   run('sips', ['-z', `${s * k}`, `${s * k}`, 'assets/icon.png', '--out', path.join(set, `icon_${s}x${s}${k === 2 ? '@2x' : ''}.png`)], { stdio: 'ignore' });
 run('iconutil', ['-c', 'icns', set, '-o', path.join(R, 'editor.icns')]);
+rmSync(path.join(R, 'electron.icns'), { force: true }); // sem ele, nada volta a mostrar o átomo do Electron
 rmSync(tmp, { recursive: true, force: true });
 
 // identidade
@@ -44,4 +45,10 @@ try { run('plutil', ['-remove', 'ElectronAsarIntegrity', plist], { stdio: 'ignor
 // assinatura local (só para este Mac)
 run('codesign', ['--force', '--deep', '--sign', '-', APP], { stdio: 'inherit' });
 run('codesign', ['--verify', '--deep', APP], { stdio: 'inherit' });
+
+// O ditto mantém as datas de 1979 do Electron: o macOS não percebe que o pacote mudou e segue com o nome e o ícone
+// que registrou quando ele ainda era o Electron. Datas de agora e um novo registro trazem nome e ícone do Avantik.
+const now = new Date(); for (const f of [path.join(C, 'Info.plist'), path.join(R, 'editor.icns'), C, APP]) utimesSync(f, now, now);
+const LS = '/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister';
+try { run(LS, ['-f', APP], { stdio: 'ignore' }) } catch { console.warn('aviso: não deu para registrar o app de novo; o Dock pode mostrar o ícone antigo até a próxima reinicialização') }
 console.log('app pronto:', APP);
