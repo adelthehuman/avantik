@@ -11,12 +11,15 @@ import https from 'node:https';
 import { FFMPEG } from './media';
 import { AvantikError } from '../errors';
 import { handle } from './log';
+import { wordsFrom } from './words';
 
 const VERSION = 'v1.9.6';
 const CMAKE_VERSION = '4.5.1';
 const CMAKE_URL = `https://github.com/Kitware/CMake/releases/download/v${CMAKE_VERSION}/cmake-${CMAKE_VERSION}-macos-universal.tar.gz`;
 const CMAKE_SHA256 = 'e1fb288543e4eb2a410e385ecebc64323bda51f0205782f2b094ccd5d572ca2d';
 const MODEL = 'ggml-large-v3-turbo-q5_0.bin';
+/** preset do DTW para o modelo acima. Trocar o modelo pede outro preset e uma nova medida de DTW_LEAD e DTW_TAIL (words.ts) */
+const DTW_PRESET = 'large.v3.turbo';
 const MODEL_URL = 'https://huggingface.co/ggerganov/whisper.cpp/resolve/0b364b566045a405be7225ee1e415a073e04da77/ggml-large-v3-turbo-q5_0.bin?download=true';
 const MODEL_SHA1 = 'e050f7970618a659205450ad97eb95a18d69c9ee';
 const home = () => path.join(app.getPath('userData'), 'Whisper');
@@ -115,7 +118,6 @@ async function setup() {
   } finally { child = null; progress(''); }
 }
 
-function timestamp(s: string) { const m = /^(\d+):(\d+):(\d+)[,.](\d+)$/.exec(s); return m ? +m[1] * 3600 + +m[2] * 60 + +m[3] + +('0.' + m[4]) : 0 }
 async function transcribe(file: string, language: string) {
   if (!engineStatus() || !modelStatus()) throw new AvantikError('WHI-001', 'Set up local Whisper before transcribing');
   cancelled = false; const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'avantik-whisper-'));
@@ -123,20 +125,12 @@ async function transcribe(file: string, language: string) {
   try {
     progress('Preparing audio…');
     await run(FFMPEG, ['-nostdin', '-v', 'error', '-i', file, '-vn', '-ac', '1', '-ar', '16000', '-c:a', 'pcm_s16le', wav], 'Preparing audio');
-    const args = ['-m', model(), '-f', wav, '-l', language || 'auto', '-t', String(Math.max(4, Math.min(8, os.cpus().length - 2))), '-ml', '1', '-ojf', '-of', output, '-pp'];
+    const args = ['-m', model(), '-f', wav, '-l', language || 'auto', '-t', String(Math.max(4, Math.min(8, os.cpus().length - 2))), '-ml', '1', '-ojf', '-of', output, '-pp', '-dtw', DTW_PRESET, '-nfa']; // o DTW não funciona com flash attention
     await run(cli(), args, 'Transcribing locally');
     const jsonFile = output + '.json';
     if (!fs.existsSync(jsonFile)) throw new Error('Whisper did not create its word-timing output');
     const j = JSON.parse(fs.readFileSync(jsonFile, 'utf8'));
-    const segments = (j.transcription || []).map((s: any) => ({ raw: String(s.text || ''), start: Number.isFinite(s.offsets?.from) ? s.offsets.from / 1000 : timestamp(s.timestamps?.from), end: Number.isFinite(s.offsets?.to) ? s.offsets.to / 1000 : timestamp(s.timestamps?.to) })).filter((w: any) => w.raw.trim() && w.end > w.start);
-    // Com -ml 1 o whisper.cpp pode partir uma palavra em vários pedaços: o espaço no começo marca palavra nova,
-    // e um pedaço só de pontuação vai para a palavra anterior.
-    const words: { text: string; start: number; end: number }[] = [];
-    for (const s of segments) {
-      const text = s.raw.trim(), punctuation = /^[,.;:!?…]+$/u.test(text), prev = words[words.length - 1];
-      if (prev && (punctuation || !/^\s/u.test(s.raw))) { prev.text += text; prev.end = s.end }
-      else words.push({ text, start: s.start, end: s.end });
-    }
+    const words = wordsFrom(j);
     return { words, language: j.result?.language || language || 'auto' };
   } catch (e) { if (cancelled || (e as Error)?.message === 'Cancelled') throw new AvantikError('WHI-002', 'Transcription cancelled'); throw AvantikError.from(e, 'WHI-002', path.basename(file)) }
   finally { child = null; fs.rmSync(temp, { recursive: true, force: true }); progress('') }

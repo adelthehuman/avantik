@@ -5,7 +5,7 @@ Editor de vídeo e animação para Mac (Electron + TypeScript), com o objetivo d
 ## Comandos
 
 - `npm run typecheck`: confere os tipos (`npx tsc --noEmit --noUnusedLocals` acha código sem uso)
-- `npm run check`: roda as conferências de `tools/check-*.ts` (curvas, presets, contador, tremor, pedidos MCP) no Node, sem Electron. Rode depois de mexer nessas partes
+- `npm run check`: roda as conferências de `tools/check-*.ts` (curvas, presets, contador, tremor, pedidos MCP, palavras do Whisper) no Node, sem Electron. Rode depois de mexer nessas partes
 - `npm run build`: compila para `dist/`. No Mac compila também `tools/matte.swift` (recorte de pessoa); sem o `swiftc`, o app sai sem esse recurso
 - `npm run app`: gera `Avantik.app` nesta pasta. Antes, confira se o app está fechado: `pgrep -fl "Avantik.app/Contents/MacOS/Electron$"`. Se estiver aberto, peça para a pessoa fechar; não encerre por ela.
 - `npx electron . --render projeto.json saida.mp4 [opções]`: exporta sem abrir a interface
@@ -14,7 +14,7 @@ Fora do `npm run check`, não há testes automáticos da interface. `EDITOR_TEST
 
 ## Arquitetura
 
-- `src/main`: processo principal. `main.ts` (janela, menus, arquivos, exportação, salvamento automático), `media.ts` (ffmpeg, proxies, HDR), `pipe.ts` (leitura de quadros em outra linha de execução), `preload.ts` (ponte `window.api`), `matte.ts` (máscara de pessoa pelo Vision, com `tools/matte.swift`), `library.ts` (canais da biblioteca), `whisper.ts` (legendas pelo whisper.cpp, compilado e baixado na primeira vez)
+- `src/main`: processo principal. `main.ts` (janela, menus, arquivos, exportação, salvamento automático), `media.ts` (ffmpeg, proxies, HDR), `pipe.ts` (leitura de quadros em outra linha de execução), `preload.ts` (ponte `window.api`), `matte.ts` (máscara de pessoa pelo Vision, com `tools/matte.swift`), `library.ts` (canais da biblioteca), `whisper.ts` (legendas pelo whisper.cpp, compilado e baixado na primeira vez), `words.ts` (palavras e tempos a partir do JSON do Whisper)
 - `src/engine`: motor, usado igual na prévia e na exportação. `model.ts` (projeto, clipes, curvas), `anim.ts` (animação), `engine.ts` (monta o DOM), `motion.ts` (motion blur e máscaras), `grade.ts` (cor, LUT e HDR na placa de vídeo), `audio.ts` (EQ, compressor, reverberação e distorção), `count.ts` (contador e tremor), `matte.ts` (aplica a máscara de pessoa)
 - `src/editor`: interface. `app.ts` (timeline, painéis, atalhos, arquivos), `player.ts` (vídeo em tempo real), `shapes.ts`, `fonts.ts`, `sound.ts`, `nest.ts` (aninhados: juntar, abrir, desfazer), `cut.ts` (corte em todas as pistas, usado por Q/W e pelo MCP), `speed.ts` (velocidade, painel e MCP), `clipboard.ts` (copiar e colar clipes e aparência), `faults.ts` (erros na tela), `graph.ts` (editor de curvas), `assets.ts` (presets, favoritos, recentes e busca)
 - `src/library`: presets e favoritos, sem Electron. `store.ts` (arquivos nos dados do app), `place.ts` (monta e desmonta um preset de aninhado)

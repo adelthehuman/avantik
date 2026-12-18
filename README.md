@@ -64,7 +64,7 @@ To connect Claude, open **File › Claude Connection…**, turn it on and copy t
 
 Click **Whisper captions**, or choose **File › Generate Captions with Whisper…**, to transcribe a video clip on the timeline. Avantik groups Whisper's word timings into short phrases and adds one editable text clip per phrase, following the clip's in-point and speed. **Export captions** saves them as SRT.
 
-On first use, Avantik builds [whisper.cpp](https://github.com/ggml-org/whisper.cpp) v1.9.6 with Metal and downloads the multilingual `large-v3-turbo-q5_0` model (about 550 MB), checking its hash. If CMake is missing, it downloads the official macOS build (about 90 MB) and checks its SHA-256. Git and the Xcode Command Line Tools must be installed. Everything stays in `~/Library/Application Support/Avantik/Whisper`, and the audio never leaves your Mac. Word timing uses whisper.cpp's experimental per-word output, so review the captions before delivery.
+On first use, Avantik builds [whisper.cpp](https://github.com/ggml-org/whisper.cpp) v1.9.6 with Metal and downloads the multilingual `large-v3-turbo-q5_0` model (about 550 MB), checking its hash. If CMake is missing, it downloads the official macOS build (about 90 MB) and checks its SHA-256. Git and the Xcode Command Line Tools must be installed. Everything stays in `~/Library/Application Support/Avantik/Whisper`, and the audio never leaves your Mac. Word timing comes from whisper.cpp's DTW alignment, which stays steady over background music. Review the captions before delivery: the model can still mishear a word.
 
 The full manual, with every feature and command, is in [docs/MANUAL.md](docs/MANUAL.md) (in Portuguese).
 
