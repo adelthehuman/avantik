@@ -13,6 +13,7 @@ import { PT } from '../i18n/pt';
 import { voices, heard, cleanVoices, emptyVoices, voiceDir } from './voice';
 import { initLibrary } from './library';
 import { FFMPEG, ffError, softFFmpeg, probe, playable, poster, thumbs, image, cleanCache, emptyCache, Frames, Pipe, pcm, stereo, tempo, track, sound, readAt, hdrLut } from './media';
+import { cancelTrack, trackVideo, TrackAsk } from './track';
 import { buildMatte, cancelMatte, cleanMattes, emptyMattes, matteFrame, matteInfo } from './matte';
 import { fxTail, needsFx, upGain } from '../engine/audio';
 import { alignAll, cleanName, flat, liveSpan, marked, rate, span, srcAt } from '../engine/model';
@@ -282,6 +283,8 @@ handle('image', 'MED-008', (_e, file: string) => image(file));
 handle('prepare', 'MED-005', (e, file: string, o: any = {}) => playable(file, p => { if (!e.sender.isDestroyed()) e.sender.send('prepareProgress', file, p) }, o));
 /** máscara de pessoa. O andamento volta para a janela que pediu; um pedido novo cancela o anterior */
 handle('matteBuild', 'MED-010', (e, file: string, q: string, spans: { a: number; b: number }[]) => buildMatte(file, q, spans, p => { if (!e.sender.isDestroyed()) e.sender.send('matteProgress', p, file) }));
+handle('trackMask', 'MED-011', (e, file: string, ask: TrackAsk) => trackVideo(file, ask, p => { if (!e.sender.isDestroyed()) e.sender.send('trackProgress', p) }));
+handle('trackMaskStop', 'MED-011', () => { cancelTrack(); return true }, true);
 handle('matteCancel', 'MED-010', () => { cancelMatte(); return true }, true);
 handle('matteInfo', 'MED-010', (_e, file: string, q: string) => matteInfo(file, q), true);
 handle('matteFrame', 'MED-010', (_e, file: string, q: string, t: number) => matteFrame(file, q, t), true);

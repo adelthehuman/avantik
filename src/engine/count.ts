@@ -138,7 +138,7 @@ export function shakeOffset(c: Clip, lt: number): { x: number; y: number; r: num
 
 const numAt = (v: any, d: number) => { const n = +v; return isFinite(n) ? n : d };
 /** centro do clipe no espaço da timeline dele, já com os pais. Sem DOM: a prévia e a exportação usam a mesma conta */
-function placeOf(P: Project, c: Clip, t: number): Xf {
+export function placeOf(P: Project, c: Clip, t: number): Xf {
   const chain: Clip[] = [];
   for (let k: Clip | undefined = c, n = 0; k && n++ < 64; k = byId(P, k.parent)) chain.push(k);
   let xf: Xf | null = null;

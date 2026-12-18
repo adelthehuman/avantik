@@ -49,6 +49,9 @@ const api = {
   onWhisperProgress: (cb: (s: string) => void) => { ipcRenderer.removeAllListeners('whisperProgress'); ipcRenderer.on('whisperProgress', (_e, s) => cb(s)) },
   /** máscara de pessoa, só no Mac. O arquivo fica nos dados do app, não no projeto */
   matteBuild: (file: string, quality: string, spans: { a: number; b: number }[]) => ipcRenderer.invoke('matteBuild', file, quality, spans),
+  trackMask: (file: string, ask: unknown) => ipcRenderer.invoke('trackMask', file, ask),
+  trackMaskStop: () => ipcRenderer.invoke('trackMaskStop'),
+  onTrack: (cb: (pct: number) => void) => ipcRenderer.on('trackProgress', (_e, pct) => cb(pct)),
   matteCancel: () => ipcRenderer.invoke('matteCancel'),
   matteInfo: (file: string, quality: string) => ipcRenderer.invoke('matteInfo', file, quality),
   matteFrame: (file: string, quality: string, t: number) => ipcRenderer.invoke('matteFrame', file, quality, t),

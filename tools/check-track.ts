@@ -1,0 +1,46 @@
+// Confere o rastreamento: escolha do rosto, buracos, cortes, e a conta que leva a caixa do arquivo até a máscara.
+import { Clip, kv, mk, normProject } from '../src/engine/model';
+import { Box, Path, boxOn, follow, keysFor, maskBoxIn, startAt, steady, thin, toClip, under } from '../src/engine/track';
+import { TOOLS, INSTRUCTIONS, Refuse, checkArgs } from '../src/mcp/spec';
+let failed = 0; const ok = (v: unknown, s: string) => { if (!v) { failed++; console.error('falhou: ' + s) } }, near = (a: number, b: number, s: string, e = .2) => ok(Math.abs(a - b) <= e, `${s}: ${a} ≠ ${b}`);
+const B = (x: number, y: number, w = .1, h = .1): Box => ({ x, y, w, h });
+
+// ---------- rosto ----------
+const two = Array.from({ length: 20 }, (_, i) => [B(.2 + i * .01, .5), B(.8 - i * .01, .5, .2, .2)]);
+near(follow(two, 0, null)[0]!.x, .8, 'sem máscara, o maior rosto', 1e-9); near(follow(two, 0, { x: .25, y: .5 })[19]!.x, .39, 'com máscara, o mais perto, até o fim', 1e-9);
+near(follow(two, 19, { x: .4, y: .5 })[0]!.x, .2, 'também para trás', 1e-9);
+ok(follow([[], [], [B(.5, .5)]], 0, null)[2], 'começa no primeiro quadro com rosto'); ok(follow([[], []], 0, null).every(b => !b), 'sem rosto');
+const gap = follow([[B(.5, .5)], [], [B(.9, .9), B(.52, .5)]], 0, null); ok(!gap[1] && gap[2]!.x === .52, 'volta para o mesmo rosto depois de um buraco');
+const cut: Box[][] = Array.from({ length: 40 }, (_, i) => i < 20 ? [B(.2, .2)] : [B(.8, .7, .3, .3)]), C = follow(cut, 0, null);
+ok(C.every(b => b) && C[20]!.x === .8, 'num corte seco, passa para o único rosto já no primeiro quadro');
+const S = steady(C)!; near(S[19].x, .2, 'a suavização não atravessa o corte', 1e-9); near(S[20].x, .8, 'nem do outro lado', 1e-9); near(S[20].w, .3, 'nem no tamanho', 1e-9);
+// ---------- suavização ----------
+const hole: Path = [B(0, .5), null, B(.02, .5)], H = steady(hole)!; near(H[1].x, .01, 'um buraco vira uma linha reta', 1e-9); ok(steady([null, null]) === null, 'nada visto');
+const ramp = steady(Array.from({ length: 30 }, (_, i) => B(i * .01, .5)))!; ok(ramp.every((b, i) => Math.abs(b.x - i * .01) < 1e-9), 'movimento constante não atrasa nem encolhe');
+const shaky = steady(Array.from({ length: 60 }, (_, i) => B(.5 + (i % 2 ? .004 : -.004), .5)))!; ok(Math.abs(shaky[30].x - .5) < .001, 'a tremida some');
+ok(thin(Array.from({ length: 50 }, (_, i) => ({ t: i, v: i * 2 })), .1).length === 2 && thin(Array.from({ length: 50 }, (_, i) => ({ t: i, v: 3 })), .1).length === 1, 'reta em dois pontos, parado em um');
+
+// ---------- geometria ----------
+const P = normProject({}); P.W = 1280; P.H = 720; P.fps = 30; P.media = { m: { w: 1920, h: 1080, kind: 'video', name: 'm', path: '/m', dur: 60 } } as any;
+const v = mk('video', { start: 1, dur: 4, track: 0, media: 'm', w: 1280, h: 720, x: 700, y: 300, rot: 20, scale: .8 }, 1280, 720), fx = mk('fx', { start: 0, dur: 6, track: 2, x: 500, y: 400, w: 1000, h: 600, rot: -10, scale: 1.1 }, 1280, 720); P.clips = [v, fx];
+v.srcIn = 10; v.speed = 2; v.p.crL = .1; v.kf.scale = [{ t: 0, v: .8, e: 'smooth' }, { t: 4, v: 1.4, e: 'smooth' }];
+ok(under(P, fx, 2) === v && under(P, fx, 5.5) === null && under(P, v, 2) === v, 'o vídeo de baixo');
+Object.assign(fx.p, { mask: 'ellipse', mX: 8, mY: -5, mW: 20, mH: 20 });
+const m = maskBoxIn(P, v, fx, 2), back = toClip(P, v, fx, m, 2); near(back.x, 80, 'ida e volta em x', .01); near(back.y, -30, 'ida e volta em y', .01);
+const on = boxOn(P, fx, { x: 500, y: 400, width: 110, height: 66 }, 2); near(on.mX, 0, 'caixa da tela no centro', .01); near(on.mW, 10, 'largura da caixa', .01); near(on.mH, 10, 'altura da caixa', .01);
+// objeto parado no arquivo: a máscara volta exatamente para onde estava no instante de partida, e anda com o zoom do vídeo
+const from = startAt(P, v, fx, 2)!, fps = 60, still = { fps, i0: 600, boxes: Array.from({ length: 480 }, () => from.box) }, K = keysFor(P, v, fx, still, { mode: 'object', pad: 1, resize: true, from });
+const at = (k: string, t: number) => kv({ ...fx, kf: K } as Clip, k, t); near(at('mX', 2), 8, 'mX na partida'); near(at('mY', 2), -5, 'mY na partida'); near(at('mW', 2), 20, 'mW na partida', .3); near(at('mH', 2), 20, 'mH na partida', .3);
+ok(at('mW', 4.9) > 25, 'o zoom do vídeo aumenta a máscara'); ok(K.mX[0].t === 1 && K.mX[K.mX.length - 1].t < 5, 'só no trecho em que o vídeo aparece');
+// velocidade: 2x percorre o arquivo em metade do tempo
+const go = { fps, i0: 600, boxes: Array.from({ length: 480 }, (_, i) => ({ ...from.box, x: .2 + i / 480 * .5 })) }; delete v.kf.scale; v.p.rot = 0; v.p.scale = 1; v.p.crL = 0; fx.p.rot = 0; fx.p.scale = 1; Object.assign(fx.p, { x: 700, y: 300, w: 1280, h: 720 });
+const Q = keysFor(P, v, fx, go, { mode: 'object', pad: 1, resize: true, from: { ...from, ox: 0, oy: 0 } }); near(kv({ ...fx, kf: Q } as Clip, 'mX', 3), (.2 + .25 - .5) * 100, 'posição com velocidade 2x');
+fx.kf.mX = [{ t: .2, v: 1, e: 'smooth' }, { t: 2, v: 99, e: 'smooth' }, { t: 5.5, v: 2, e: 'smooth' }]; const R = keysFor(P, v, fx, go, { mode: 'object', pad: 1, resize: true, from }); ok(R.mX[0].v === 1 && R.mX[R.mX.length - 1].v === 2 && !R.mX.some(k => k.v === 99), 'os keyframes de fora do trecho ficam, os de dentro são trocados');
+Object.assign(fx.p, { mX: 400 }); delete fx.kf.mX; ok(startAt(P, v, fx, 2) === null, 'máscara fora do quadro');
+
+// ---------- MCP ----------
+const T = TOOLS.find(t => t.name === 'track_mask')!, takes = (a: unknown) => { try { checkArgs(T.inputSchema, a); return true } catch (e) { if (e instanceof Refuse) return false; throw e } };
+ok(T && INSTRUCTIONS.includes('track_mask'), 'track_mask existe e está nas instruções');
+ok(takes({ id: 'a' }) && takes({ id: 'a', target: 'object', at: 1, box: { x: 1, y: 2, width: 3, height: 4 }, video: 'b', resize: false, wait: 5 }), 'pedidos válidos'); ok(!takes({}) && !takes({ id: 'a', target: 'dog' }) && !takes({ id: 'a', box: { x: 1 } }), 'pedidos inválidos');
+if (failed) { console.error(failed + ' failed'); process.exit(1) }
+console.log('track checks passed');

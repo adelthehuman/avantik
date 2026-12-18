@@ -3,12 +3,13 @@
 import { ANIM, BASE, byId, Clip, CUT_Q, CutQ, EASES, mkPath, f3, isA, isDesc, isVisual, kv, MASKK, mk, NEST_MAX, normBez, parseCSV, PRESETS, Project, rate, SPEED, srcAt, SHAPES, total, TrackMeta, TRANS, TYPES, uid } from '../engine/model';
 import { aimCounter, canShake, counterProof, countText, thouMark } from '../engine/count';
 import { ALIAS, checkProp, GROUPS, QUALITY, Refuse, rulesFor } from '../mcp/spec';
+import { boxOn } from '../engine/track';
 import { applyBatch, applyEffects, planCurve, readBez, writeCurve } from '../mcp/curves';
 import { adoptPreset, nestDepth, packNest } from '../library/place';
 import { normPath, parsePath, Sub } from '../engine/path';
 import { AvantikError, Code, note } from '../errors';
 import type { McpState } from '../main/mcp';
-import type { ExpOpts, Job } from './app';
+import type { ExpOpts, Job, TrackDone, TrackOpts } from './app';
 import { bare } from './nest';
 import { cutRange, hasSource, source } from './cut';
 import { canSpeed, setSpeed, speedPlan } from './speed';
@@ -21,6 +22,7 @@ interface Ctx {
   split(ids: string[], at: number): string[]; del(ids: string[], ripple: boolean): void; undo(): void; toast(s: string): void; dialog(title: string, body: (Node | string)[], btns: [string, () => void, boolean?][]): void; closeDlg(): void;
   /** aninhados: o projeto inteiro, os clipes abertos (de fora para dentro), a duração do conteúdo e quantos clipes dividem o mesmo */ whole(): Project; trail(): Clip[]; span(c: Clip): number; shared(c: Clip): number; nest(L: Clip[], name?: string): Clip | string; unnest(c: Clip): { ids: string[]; lost: string }; detach(c: Clip): void; openNest(c: Clip): void; closeNest(n?: number): void;
   /** máscara de pessoa: só no Mac; makeMask devolve o motivo (texto) ou a geração (true pronta, false cancelada) */ mac(): boolean; makeMask(c: Clip, q: CutQ): Promise<boolean> | string; maskRun(): { id: string; pct: number } | null;
+  /** segue um rosto ou objeto: texto é o motivo de não dar, null é cancelado */ trackMask(c: Clip, o: TrackOpts): Promise<TrackDone | string | null> | string; trackRun(): { id: string; pct: number } | null;
   /** Whisper: pronto para transcrever, e as legendas de um clipe (sem pôr no projeto) */ whisperReady(): Promise<boolean>; hear(c: Clip, lang: string): Promise<Clip[] | null>;
   /** muda o tamanho do quadro, levando as posições junto; separa o som de um vídeo num clipe de áudio */ rescale(W: number, H: number): void; splitAudio(c: Clip): Clip; /** pista de legenda livre para estes clipes, criada se preciso */ capTrack(L: Clip[]): number;
   speedOpts: Parameters<typeof setSpeed>[3]; measure(f: { path: string; name: string; kind: string }): Promise<any>; lut(path: string): Promise<void>; loadMedia(id: string): void; saveTo(path: string): Promise<boolean>; captions(): { name: string; n: number; txt: string; srt: string }[]; job(): Job | null; startExport(o: Partial<ExpOpts>, out: string): Promise<Job>;
@@ -64,6 +66,7 @@ export function makeMcp(X: Ctx) {
   const mine: string[] = [];
   interface Mask { q: CutQ; end: boolean; job: Promise<string> }
   /** máscaras de pessoa pedidas pelo MCP, por clipe, até alguém ver o resultado */ const masks = new Map<string, Mask>();
+  /** rastreamentos pedidos pelo MCP, por clipe, com o pedido que os começou */ const tracks = new Map<string, { ask: string; end: boolean; job: Promise<string> }>();
   /** transcrições pedidas pelo MCP, por clipe */ const hears = new Map<string, { end: boolean; job: Promise<string> }>();
   /** trabalho longo: responde quando acaba ou quando a espera passa; o trabalho segue sozinho */
   async function follow(job: Promise<string>, wait: number | undefined, pending: () => string, code: Code): Promise<string> {
@@ -165,7 +168,7 @@ export function makeMcp(X: Ctx) {
     describe_properties(a) {
       const rule = (r: any) => typeof r === 'string' ? { color: 'color "#rrggbb"', bool: 'true or false', text: 'text', lut: 'LUT id from get_project, or "" for none' }[r] : typeof r[1] === 'number' ? `${r[1]} to ${r[2]}; ${r[0]}` : r.map((v: string) => v || '"" (none)').join(' | ');
       return [...GROUPS.filter(g => !a.type || g[1](a.type)).map(([n, on, o]) => `${n} (${Object.keys(TYPES).filter(on).join(', ')})\n` + Object.entries(o).map(([k, r]) => `  ${k}${ANIM.includes(k) ? '*' : ''}: ${rule(r)}; default ${JSON.stringify(BASE[k])}`).join('\n')),
-        '* can have keyframes. Defaults of w, h, rad and fill change with the clip type.', 'Easing "bezier" stores handles on that key as bezier: [x1, y1, x2, y2]. x is 0 to 1 and y is -1.5 to 2.5, so the curve can overshoot. linear, smooth, in and out stay the same presets. back, bounce, elastic and hold are unchanged.', 'Text counters use set_counter: one call sets the range, the timing, the formatting and the type. While num is on, the number replaces the text on screen. Shake uses set_shake. On an effect layer it moves the elements on the tracks below, inside the layer area, and the layer stays put. On video, image, text and shapes it moves that clip. Intensity, speed, the axis shares and the rotation can have keyframes. The same frame always gives the same offset.', 'Masks use set_mask: shape or drawn path, position, size, feather, invert and keyframes in one call. On an effect layer the mask limits where the effects act, shake included.', 'Person cutout is Mac only, on a video or a still image: cut shows the mask, cutQ is fast, balanced or accurate. make_person_mask (or Make mask in the app) builds the mask and turns cut on. On a video it covers the source time that clip uses, and extending the clip builds the new part into the same mask. A still image is one mask for the whole picture. The mask is stored by the app, not in the project. Setting cut without that mask changes nothing. Preview and export use the same mask.', 'Also accepted: ' + Object.entries(ALIAS).map(([k, v]) => `${k} = ${v}`).join(', '), 'Easings: ' + Object.keys(EASES).join(', '), 'In and out presets: ' + Object.entries(PRESETS).map(([k, v]) => `${k} (${v})`).join(', '), 'Transitions, on the incoming clip (add_clips and update_clips field "transition", not a property): ' + Object.entries(TRANS).map(([k, v]) => `${k} (${v})`).join(', ') + '. preset "none" removes it. The picture moves across the cut with the previous clip on the same track; the sound cuts.'].join('\n');
+        '* can have keyframes. Defaults of w, h, rad and fill change with the clip type.', 'Easing "bezier" stores handles on that key as bezier: [x1, y1, x2, y2]. x is 0 to 1 and y is -1.5 to 2.5, so the curve can overshoot. linear, smooth, in and out stay the same presets. back, bounce, elastic and hold are unchanged.', 'Text counters use set_counter: one call sets the range, the timing, the formatting and the type. While num is on, the number replaces the text on screen. Shake uses set_shake. On an effect layer it moves the elements on the tracks below, inside the layer area, and the layer stays put. On video, image, text and shapes it moves that clip. Intensity, speed, the axis shares and the rotation can have keyframes. The same frame always gives the same offset.', 'Masks use set_mask: shape or drawn path, position, size, feather, invert and keyframes in one call. On an effect layer the mask limits where the effects act, shake included. track_mask writes the keyframes that make a mask follow a face or an object.', 'Person cutout is Mac only, on a video or a still image: cut shows the mask, cutQ is fast, balanced or accurate. make_person_mask (or Make mask in the app) builds the mask and turns cut on. On a video it covers the source time that clip uses, and extending the clip builds the new part into the same mask. A still image is one mask for the whole picture. The mask is stored by the app, not in the project. Setting cut without that mask changes nothing. Preview and export use the same mask.', 'Also accepted: ' + Object.entries(ALIAS).map(([k, v]) => `${k} = ${v}`).join(', '), 'Easings: ' + Object.keys(EASES).join(', '), 'In and out presets: ' + Object.entries(PRESETS).map(([k, v]) => `${k} (${v})`).join(', '), 'Transitions, on the incoming clip (add_clips and update_clips field "transition", not a property): ' + Object.entries(TRANS).map(([k, v]) => `${k} (${v})`).join(', ') + '. preset "none" removes it. The picture moves across the cut with the previous clip on the same track; the sound cuts.'].join('\n');
     },
     where: () => ({ file: X.file(), name: X.projName(), keep: [...Object.values(P().media).map(m => m.path), ...Object.values(P().luts).map(l => l.path), ...P().fonts.map(f => f.path)].filter(Boolean) }) as any,
     captions_text: () => X.captions() as any,
@@ -287,6 +290,31 @@ export function makeMcp(X: Ctx) {
       }
       const job = m.job; job.then(() => { if (masks.get(c.id)?.job === job) masks.delete(c.id) }, () => { if (masks.get(c.id)?.job === job) masks.delete(c.id) });
       return follow(job, a.wait, () => { const r = X.maskRun(); return `Making the person mask of clip ${c.id}${r?.id === c.id ? `: ${r.pct}%` : ''}. It keeps going and turns the cutout on by itself when it ends. Call make_person_mask with the same id to follow it.` }, 'MED-010');
+    },
+    async track_mask(a) {
+      await calm(); if (!X.mac()) no('Tracking works only on a Mac.');
+      const c = open(clip(a.id)); if (!rulesFor(c.type).mask || c.type === 'nest') no(`Clip ${c.id} is a ${c.type}. Tracking works on the mask of an effect layer, video, image or shape.`);
+      const { wait: _w, ...rest } = a, ask = JSON.stringify(rest), bare = Object.keys(rest).length === 1; let m = tracks.get(c.id);
+      if (m && !m.end && !bare && m.ask !== ask) no(`Clip ${c.id} is still being tracked. Call track_mask with only the id to follow it.`);
+      if (!m || (m.end && !bare && m.ask !== ask)) {
+        const run = X.trackRun(); if (run) no(`Avantik is tracking the mask of clip ${run.id} (${run.pct}%). Only one runs at a time: wait for it, then try again.`);
+        const mode = a.target || 'face', t = X.t(), at = snap(a.at ?? (t >= c.start && t < c.start + c.dur - E ? t : c.start + c.dur / 2)), video = a.video ? clip(a.video) : undefined;
+        if (at < c.start - E || at > c.start + c.dur - E) no(`at must be inside clip ${c.id}, from ${f3(c.start)} to ${f3(c.start + c.dur)} s.`); if (video && video.type !== 'video') no(`Clip ${video.id} is a ${video.type}, not a video.`);
+        if (a.padding !== undefined && !(a.padding >= 1 && a.padding <= 4)) no('padding must be from 1 to 4.'); if (a.box && !(a.box.width > 0 && a.box.height > 0)) no('box needs a width and a height above 0.');
+        // a caixa pedida vira a máscara de partida numa cópia: o clipe só muda quando o rastreamento termina
+        const p = a.box ? clone(c) : c; if (a.box) { const B = boxOn(P(), c, a.box, at); for (const k in B) { delete p.kf[k]; p.p[k] = (B as any)[k] } p.p.mask ||= mode === 'face' ? 'ellipse' : 'rect' }
+        const go = X.trackMask(p, { mode, at, resize: a.resize, pad: a.padding, video: video === c ? p : video }); if (typeof go === 'string') no(go + '.');
+        const id = c.id, e = { ask, end: false, job: Promise.resolve('') };
+        e.job = (go as Promise<TrackDone | string | null>).then(async r => {
+          if (r === null) no('The tracking was canceled. Call track_mask again to start over.'); if (typeof r === 'string') no(r + '. Look at the frame with render_frame and try another moment with at, or pass box.'); const D = r as TrackDone;
+          const s = await edit(() => { const o = open(clip(id)); if (a.box) { if (!o.p.mask) { o.p.mask = p.p.mask; o.p.mPath = null } o.p.mRot = p.p.mRot; delete o.kf.mRot } const why = D.write(); if (why) no(why + '. Ask again.'); return [id] }, () => `mask of clip ${id} follows the ${mode}`);
+          return `${s}\n${D.keys} keyframes on mX, mY, mW and mH, from ${D.from} to ${D.to} s, following video ${D.video}.${D.lost.length ? ` The ${mode} was not seen at ${D.lost.slice(0, 12).map(q => `${q[0]}-${q[1]}`).join(', ')} s${D.lost.length > 12 ? ' and other moments' : ''}: there the mask ${mode === 'face' ? 'moves in a straight line between the moments it was seen' : 'stays where it was'}. Check those moments with render_frame.` : ''}`;
+        });
+        e.job.then(() => { e.end = true }, () => { e.end = true }); tracks.set(id, m = e);
+      }
+      const job = m.job, drop = () => { if (tracks.get(c.id)?.job === job) tracks.delete(c.id) };
+      const s = await follow(job, a.wait, () => { const r = X.trackRun(); return `Tracking the mask of clip ${c.id}${r?.id === c.id ? `: ${r.pct}%` : ''}. It keeps going and writes the keyframes by itself when it ends. Call track_mask with only the id to follow it.` }, 'MED-011').catch(x => { drop(); throw x });
+      if (m.end) drop(); return s;
     },
     async transcribe_captions(a) {
       await calm(); const c = open(clip(a.id)); if (c.type !== 'video' && c.type !== 'audio') no(`Clip ${c.id} is a ${c.type} clip. Captions come from the sound of a video or audio clip.`);

@@ -26,6 +26,7 @@ Não gosta de IA? Sem problema. A conexão fica desligada até você ligar, e o 
 - Mídias favoritas e recentes que acompanham você entre projetos, com uma busca para tudo
 - Formas, caneta, importação de SVG e qualquer fonte instalada no Mac
 - Máscaras, motion blur, modos de mesclagem e camadas de efeitos (separação RGB, brilho, grão, vinheta), com máscara animada também nas camadas
+- Rastreamento de rosto e objeto no Mac, sem internet: a máscara acompanha, e dá para desfocar um rosto em movimento
 - Recorte, e recorte de pessoa em vídeo e foto (no próprio Mac, com o Vision da Apple)
 - Transições no corte: deslizar nas quatro direções, zoom in e zoom out
 - Cor com LUTs `.cube`, e vídeo HDR (HLG/PQ) convertido para cor padrão em tempo real

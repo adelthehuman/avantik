@@ -37,6 +37,7 @@ export const CATALOG = {
   'MED-008': ['The image could not be converted', 'macOS could not convert this image.', 'Open it in Preview, export it as PNG or JPG and import that file.'],
   'MED-009': ['The file changed while in use', 'The file was replaced, cut short or disconnected while Avantik was reading it.', 'Wait for the copy or download to finish, reconnect the disk and open the project again.'],
   'MED-010': ['The mask could not be made', 'Avantik could not separate the person from the background.', 'Try Balanced, or another file. Making a person mask works on a Mac.'],
+  'MED-011': ['The movement could not be tracked', 'Avantik could not follow the face or the object in this video.', 'Try again with the playhead on a frame where it is sharp and fully visible. Tracking works on a Mac.'],
 
   'AUD-001': ['The sound could not be read', 'The picture works, but the sound of this file does not play in the preview.', 'Convert the sound to AAC or WAV and import the file again.'],
   'AUD-002': ['The waveform could not be drawn', 'The clip shows without its waveform on the timeline.', 'Nothing to do. If the clip is also silent, convert the sound to WAV.'],

@@ -14,6 +14,7 @@ import { parseCube, Cube } from '../engine/grade';
 import { VideoHost, Vid, config } from './player';
 import * as fonts from './fonts';
 import { maskBox, usesBlur } from '../engine/motion';
+import { Box, follow as followFace, keysFor, maskBoxIn, Plan, Seen, shared, startAt, steady, tilted, TRACKED, under as videoUnder } from '../engine/track';
 import { aimCounter, canShake, countText, shakeOffset } from '../engine/count';
 import { normPath, parsePath, mapPath, Sub } from '../engine/path';
 import { makeShapes, libIcon, LIB } from './shapes';
@@ -1031,8 +1032,10 @@ function renderInsp() {
     const K = c.p.mask, lib = K === 'path' ? LIB.findIndex(l => JSON.stringify(normPath(parsePath(l[1])).path) === JSON.stringify(c.p.mPath)) : -1, v = lib >= 0 ? 'lib:' + lib : K;
     if (!lay) h += sec('Motion blur', chk('mb', 'On') + num('mbA', 'Amount %', 5, 100, false) + '<p class="hint">Blurs this clip while it moves, turns or changes size. 100% is a 180° camera shutter.</p>', openSecs.has('Motion blur'));
     if (!lay && canShake(c.type)) h += sec('Shake', shakeBody(c), openSecs.has('Shake'));
+    const trk = c.type === 'text' || c.type === 'nest' || !api.isMac() ? '' : trackRun?.id === c.id ? `<div class="acts sm"><button id="trkstop" title="Click to cancel">Tracking… ${trackRun.pct}%</button></div>`
+      : `<div class="acts sm"><button data-trk="face">Track face</button>${K ? '<button data-trk="object">Track object</button>' : ''}</div><label class="f w"><span>Mask size follows</span><input type="checkbox" id="trksize"${trackSize ? ' checked' : ''}></label><p class="hint">Moves the mask with the video and writes keyframes. Track face finds the face nearest to the mask. Track object follows what is inside the mask at the playhead.</p>`;
     h += sec('Mask', `<div class="f w"><label for="mkt">Shape</label><select id="mkt" data-mkt>${opt({ '': 'None', rect: 'Rectangle', ellipse: 'Circle', ...(K === 'path' && lib < 0 ? { path: 'Custom' } : {}), draw: 'Draw my own…' }, v)}<optgroup label="Library">${LIB.map((l, i) => `<option value="lib:${i}"${i === lib ? ' selected' : ''}>${esc(l[0])}</option>`).join('')}</optgroup></select></div>`
-      + (K ? `<div class="acts sm" style="margin-top:0"><button id="mked" aria-pressed="${inMask(c)}">Adjust on preview</button>${K === 'path' ? '<button id="mkpt">Edit points</button>' : ''}<button id="mkfit">${lay ? 'Cover the layer' : 'Cover the clip'}</button></div>` + num('mX', 'X %') + num('mY', 'Y %') + num('mW', 'Width %') + num('mH', 'Height %') + num('mRot', 'Rotation') + (K === 'rect' ? num('mRad', 'Corners') : '') + num('mFe', 'Feather') + chk('mInv', 'Invert') : `<p class="hint">${lay ? 'The effects change only what is inside the shape.' : 'Shows only the part of the clip inside the shape.'}</p>`), openSecs.has('Mask'));
+      + (K ? `<div class="acts sm" style="margin-top:0"><button id="mked" aria-pressed="${inMask(c)}">Adjust on preview</button>${K === 'path' ? '<button id="mkpt">Edit points</button>' : ''}<button id="mkfit">${lay ? 'Cover the layer' : 'Cover the clip'}</button></div>` + num('mX', 'X %') + num('mY', 'Y %') + num('mW', 'Width %') + num('mH', 'Height %') + num('mRot', 'Rotation') + (K === 'rect' ? num('mRad', 'Corners') : '') + num('mFe', 'Feather') + chk('mInv', 'Invert') : `<p class="hint">${lay ? 'The effects change only what is inside the shape.' : 'Shows only the part of the clip inside the shape.'}</p>`) + trk, openSecs.has('Mask'));
   }
   if (!au && !lay) {
     const top = topOf(P, c), child = top !== c;
@@ -1134,6 +1137,33 @@ function makeMask(c: Clip, q: CutQ): Promise<boolean> | string {
     return true;
   }, (e: unknown) => { if (n !== cutGen) return false; cutRun = null; if (cur()?.id === id) renderInsp(); throw e });
 }
+let trackRun: { id: string; pct: number; mode: 'face' | 'object' } | null = null, trackGen = 0, trackSize = true;
+export interface TrackOpts { mode: 'face' | 'object'; /** instante da timeline de onde parte */ at: number; resize?: boolean; /** folga em volta do rosto */ pad?: number; /** vídeo a seguir, quando não é o de baixo */ video?: Clip }
+export interface TrackDone { /** grava os keyframes no clipe; texto: por que não deu */ write(): string | null; keys: number; video: string; /** trecho seguido e partes perdidas, em segundos da timeline */ from: number; to: number; lost: [number, number][]; miss: number }
+/** segue um rosto ou o que está dentro da máscara; os botões do painel e o MCP passam por aqui.
+ *  Não muda o clipe: quem chama grava. Texto: o motivo de não começar, ou de não ter achado nada. null: cancelado */
+function trackMask(c: Clip, o: TrackOpts): Promise<TrackDone | string | null> | string {
+  const { mode, at } = o, resize = o.resize ?? true, pad = o.pad ?? 1.5; if (at < c.start - 1e-6 || at >= c.start + c.dur - 1e-6) return 'Put the playhead inside the clip to track';
+  const v = o.video || videoUnder(P, c, at); if (!v || at < v.start - 1e-6 || at >= v.start + v.dur - 1e-6) return 'There is no video under the mask at the playhead';
+  const m = v.media ? P.media[v.media] : null; if (!m?.path) return 'This clip has no video file'; if (v !== c && (tilted(P, v) || tilted(P, c))) return 'Tracking does not work on clips in 3D';
+  const from = mode === 'object' ? c.p.mask ? startAt(P, v, c, at) : null : undefined; if (from === null) return 'Put the mask over the object first';
+  const want = c.p.mask ? maskBoxIn(P, v, c, at) : null, [a, b] = shared(v, c), srcA = srcAt(v, a - v.start), srcB = srcAt(v, b - v.start), seed = srcAt(v, at - v.start), n = ++trackGen, id = c.id, vid = v.id, media = v.media;
+  trackRun = { id, pct: 0, mode }; if (cur()?.id === id) renderInsp();
+  const over = () => { if (n === trackGen) { trackRun = null; if (cur()?.id === id) renderInsp() } };
+  return api.trackMask(m.path, { mode, a: srcA, b: srcB, at: seed, box: from?.box }).then((r: Seen | { cancelled: true }) => {
+    const mine = n === trackGen; over(); if (!mine || 'cancelled' in r) return null;
+    const L = mode === 'face' ? followFace(r.boxes, Math.max(0, Math.min(r.boxes.length - 1, Math.floor(seed * r.fps + 1e-4) - r.i0)), want) : r.boxes.map(q => q[0] || null), S = steady(L); if (!S) return mode === 'face' ? 'No face was found in this part of the video' : 'The object could not be followed from this frame';
+    const plan: Plan = { mode, resize, pad, from }, seen = { fps: r.fps, i0: r.i0, boxes: S as Box[] }, lost: [number, number][] = [], when = (i: number) => clamp(v.start + ((i + r.i0) / r.fps - srcAt(v, 0)) / rate(v), a, b);
+    for (let i = 0; i < L.length; i++) if (!L[i]) { let j = i; while (j < L.length && !L[j]) j++; if (j - i > r.fps * .3) lost.push([f3(when(i)), f3(when(j))]); i = j }
+    const D: TrackDone = { keys: 0, video: vid, from: f3(a), to: f3(b), lost, miss: L.filter(q => !q).length / L.length, write() {
+      const C = byId(P, id), V = byId(P, vid); if (!C || !V || V.media !== media) return 'The clip changed while it was being tracked';
+      const K = keysFor(P, V, C, seen, plan); if (!K.mX?.length) return 'The clip changed while it was being tracked';
+      if (!C.p.mask) { C.p.mask = 'ellipse'; C.p.mPath = null } for (const k of TRACKED) C.kf[k] = K[k]; D.keys = TRACKED.reduce((s, k) => s + K[k].length, 0); return null;
+    } }; return D;
+  }, (e: unknown) => { const mine = n === trackGen; over(); if (!mine) return null; throw e });
+}
+function stopTrack() { trackGen++; trackRun = null; api.trackMaskStop(); renderInsp() }
+api.onTrack((pct: number) => { if (!trackRun) return; trackRun.pct = pct; const b = $('#trkstop'); if (b && cur()?.id === trackRun.id) b.textContent = `Tracking… ${pct}%` });
 /** gera só o que falta quando o clipe passa do trecho que a máscara já tem */
 function fillMattes() {
   if (!api.isMac()) return;
@@ -1280,6 +1310,7 @@ $('#insp').addEventListener('change', e => {
   if (el.id === 'pbg' || el.id === 'pcss') { eng.build(P); commit(); return }
   if (el.hasAttribute('data-speed')) { const v = parseFloat(el.value); if (v > 0) speedTo(v); else renderInsp(); return }
   if (!c) return;
+  if (el.id === 'trksize') { trackSize = (el as HTMLInputElement).checked; return }
   if (el.id === 'cutq') return; // a qualidade entra no projeto quando a máscara fica pronta
   if (el.id === 'cuton') {
     if (lockMsg(c)) { el.checked = !!c.p.cut; return }
@@ -1338,6 +1369,15 @@ $('#insp').addEventListener('click', e => {
       if (!ok || !byId(P, id)) return;
       c.p.cutQ = q; c.p.cut = true; eng.touch(c); commit(); vhost.repaint(); if (cur()?.id === id) renderInsp(); else draw(); toast('Person mask ready');
     }).catch((e: unknown) => showError(e, 'MED-010', name));
+    return;
+  }
+  if (tg.id === 'trkstop') { stopTrack(); return }
+  if (tg.dataset.trk) {
+    if (lockMsg(c)) return; if (playing) pause(); shapes.stop(); const id = c.id, run = trackMask(c, { mode: tg.dataset.trk as 'face' | 'object', at: t, resize: trackSize }); if (typeof run === 'string') { toast(run); return }
+    run.then(r => {
+      if (!r) return; const why = typeof r === 'string' ? r : r.write(); if (why || typeof r === 'string') { toast(why || ''); return }
+      eng.build(P); commit(); renderTL(); if (cur()?.id === id) renderInsp(); draw(); const pct = Math.round(r.miss * 100); toast(`Mask tracked, ${r.keys} keyframes${pct ? `. Lost for ${pct}% of the time` : ''}`);
+    }).catch((e: unknown) => showError(e, 'MED-011'));
     return;
   }
   if (tg.id === 'mkpt') { maskEd = null; cropEd = null; if (t < c.start || t >= c.start + c.dur) return toast('Put the playhead inside the clip to edit its mask'); shapes.editMask(c); return }
@@ -2239,7 +2279,7 @@ const mcp = makeMcp({
   reparent, clipOf, split: (ids, at) => { selectMany(ids); split(at); return picks().map(c => c.id) }, del: (ids, ripple) => { selectMany(ids); del(ripple) }, undo, toast, dialog, closeDlg,
   whole: nst.whole, trail: () => nst.depth() ? nst.trail() : [], span: nst.length, shared: c => nst.count(c.nest!), nest: nst.nest, unnest: nst.unnest, detach: nst.detach, openNest, closeNest,
   speedOpts, measure, lut: async p => { cubes[p] = parseCube(await api.readLUT(p)) }, loadMedia, saveTo, captions,
-  mac: () => api.isMac(), makeMask, maskRun: () => cutRun,
+  mac: () => api.isMac(), trackMask, trackRun: () => trackRun, makeMask, maskRun: () => cutRun,
   whisperReady: async () => !!(await api.whisperStatus())?.ready, hear: (c, lang) => hearClip(c, lang), rescale: (W, H) => { rescale(W, H); setTimeout(fit) }, splitAudio, capTrack,
   job: () => job, startExport: async (o, out) => { const { hw } = expOpts(await api.softEncode()); return runExport({ size: 0, fps: 0, quality: 'alta', codec: 'h264', ...o, hw }, out) },
 });
