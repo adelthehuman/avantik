@@ -1617,7 +1617,7 @@ async function whisperCaptions() {
   vids.forEach((c, i) => { const o = document.createElement('option'); o.value = String(i); o.textContent = `${P.media[c.media!].name} · ${f3(c.start)}s`; sourceSel.append(o) });
   sourceSel.value = String(startAt);
   const language = document.createElement('select');
-  for (const [v, label] of [['auto', 'Detect automatically'], ['en', 'English'], ['pt', 'Portuguese'], ['es', 'Spanish'], ['fr', 'French'], ['de', 'German'], ['it', 'Italian'], ['ja', 'Japanese'], ['ko', 'Korean'], ['zh', 'Chinese'], ['ru', 'Russian']]) { const o = document.createElement('option'); o.value = v; o.textContent = label; language.append(o) }
+  for (const [v, label] of [['pt', 'Portuguese'], ['auto', 'Detect automatically'], ['en', 'English'], ['es', 'Spanish'], ['fr', 'French'], ['de', 'German'], ['it', 'Italian'], ['ja', 'Japanese'], ['ko', 'Korean'], ['zh', 'Chinese'], ['ru', 'Russian']]) { const o = document.createElement('option'); o.value = v; o.textContent = label; language.append(o) }
   const form = document.createElement('div'); form.className = 'f w';
   const l1 = document.createElement('label'); l1.textContent = 'Video clip'; form.append(l1, sourceSel);
   const l2 = document.createElement('label'); l2.textContent = 'Spoken language'; form.append(l2, language);
