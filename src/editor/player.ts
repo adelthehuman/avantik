@@ -3,6 +3,7 @@
 import type { Clip } from '../engine/model';
 import { clamp, rate } from '../engine/model';
 import { Painter, Cube, isGraded, gradeAt } from '../engine/grade';
+import { punchMatte } from '../engine/matte';
 
 export interface Vid { path: string; codec: string; desc: Uint8Array; off: Float64Array; size: Uint32Array; pts: Float64Array; key: Uint8Array; sw: number; sh: number; w: number; h: number; rot: number; hdr: '' | 'hlg' | 'pq'; deep: boolean; space: VideoColorSpaceInit }
 export const config = (v: Vid): VideoDecoderConfig => ({ codec: v.codec, description: v.desc as any, codedWidth: v.sw, codedHeight: v.sh, colorSpace: v.space });
@@ -78,30 +79,33 @@ class Source {
 }
 
 export interface VItem { c: Clip; cv: HTMLCanvasElement; media?: HTMLMediaElement; img?: HTMLImageElement; t: number; lt: number; show: boolean; w: number; h: number; after?: () => void }
-interface Host { vid(mediaId: string): Vid | null; lut(id: string): Cube | null; hdrLut(k: 'hlg' | 'pq'): Cube | null; read: Read; fail(mediaId: string, e: unknown): void }
+/** máscara já na memória. undefined quer dizer que ainda está a caminho: o quadro antigo fica */
+export interface MattePx { w: number; h: number; px: Uint8Array; i: number }
+interface Host { vid(mediaId: string): Vid | null; lut(id: string): Cube | null; hdrLut(k: 'hlg' | 'pq'): Cube | null; read: Read; fail(mediaId: string, e: unknown): void; matte(c: Clip, srcTime: number, playing: boolean): MattePx | null | undefined }
 interface St { it: VItem; src?: Source; vid?: Vid; sig: string; used: number; off: number; hook?: HTMLMediaElement }
 const STEPS = [.1, .15, .2, .25, .33, .42, .5, .6, .75, 1];
 
 export class VideoHost {
-  view = 1; painter = new Painter(); private st = new Map<string, St>();
+  view = 1; /** velocidade da timeline na prévia, para a folga do som não disparar saltos em 2× */ clock = 1; painter = new Painter(); private playing = false; private hold: OffscreenCanvas | null = null; private st = new Map<string, St>();
   constructor(private H: Host) { setInterval(() => { const n = performance.now(); for (const [id, s] of this.st) if (n - s.used > 2500 && !s.it.cv.isConnected) { s.src?.close(); this.st.delete(id) } else if (n - s.used > 2500 && s.src && !s.it.show) { s.src.close(); s.src = undefined } }, 1000) }
   rt(id: string | null) { return !!id && !!this.H.vid(id) }
   sync(items: VItem[], playing: boolean) {
-    const now = performance.now(), on = new Set(items.map(i => i.c.id));
+    this.playing = playing; const now = performance.now(), on = new Set(items.map(i => i.c.id));
     for (const [id, s] of this.st) if (!on.has(id)) s.it.show = false;
     for (const it of items) {
       let s = this.st.get(it.c.id); if (!s) this.st.set(it.c.id, s = { it, sig: '', used: now, off: 0 });
       if (s.it.cv !== it.cv) s.sig = ''; s.it = it; s.used = now;
       if (it.img) { this.paint(s); continue }
       const v = this.H.vid(it.c.media || '');
-      if (!v) { // formatos que só o elemento de vídeo toca (WebM com transparência): usa o quadro atual dele
+      if (!v) { // formatos que só o elemento de vídeo toca (WebM com transparência): usa o quadro atual dele. Sem índice, um leitor antigo não pode falhar em cima da mídia nova
+        if (s.src) { s.src.close(); s.src = undefined; s.vid = undefined; s.sig = '' }
         const m = it.media as HTMLVideoElement; if (m && s.hook !== m) { s.hook = m; const S = s; for (const ev of ['seeked', 'loadeddata']) m.addEventListener(ev, () => { S.sig = ''; this.paint(S) }) }
         this.paint(s); continue;
       }
       if (s.vid !== v || !s.src || s.src.dead) { if (s.src?.dead && s.vid === v) continue; s.src?.close(); s.vid = v; s.sig = ''; const S = s, id = it.c.media!; s.src = new Source(v, this.H.read, () => this.paint(S), e => this.H.fail(id, e)) }
       // o som tem relógio próprio: a imagem acompanha o som do clipe para a fala não descolar
       let t = it.t; const m = it.media;
-      if (playing && it.show && m && !m.paused && m.readyState > 2) { const d = m.currentTime - it.t; if (Math.abs(d) < .25 * Math.max(1, rate(it.c))) s.off += (d - s.off) * .08; t += s.off } else s.off = 0;
+      if (playing && it.show && m && !m.paused && m.readyState > 2) { const d = m.currentTime - it.t; if (Math.abs(d) < .25 * Math.max(1, rate(it.c) * this.clock)) s.off += (d - s.off) * .08; t += s.off } else s.off = 0;
       s.src.want(Math.max(0, t), playing); this.paint(s);
     }
   }
@@ -116,10 +120,17 @@ export class VideoHost {
     else return;
     const need = Math.max(it.w / W, it.h / H) * this.view * 1.1, k = STEPS.find(q => q >= need) || 1, w = clamp(Math.round(W * k), 2, 8192), h = clamp(Math.round(H * k), 2, 8192);
     const g = isGraded(c) ? gradeAt(c, it.lt) : null, lut = g && c.p.lut ? this.H.lut(c.p.lut) : null, hl = hdr ? this.H.hdrLut(hdr) : null; if (hdr && !hl) return;
-    const sig = `${id}|${w}x${h}|${g ? Object.values(g).join() : ''}|${c.p.lut}${!!lut}`; if (sig === s.sig) return;
+    // a máscara entra antes do bitmaprenderer: depois da transferência o canvas 2D não existe mais
+    const want = (c.type === 'video' || c.type === 'image') && !!c.p.cut, mask = want ? this.H.matte(c, it.t, this.playing) : null; if (want && mask === undefined) return;
+    const sig = `${id}|${w}x${h}|${g ? Object.values(g).join() : ''}|${c.p.lut}${!!lut}|${mask ? mask.i : '-'}`; if (sig === s.sig) return;
     const b = this.painter.paint(src, { w, h, sw, sh, rot, hdr, hdrLut: hl, grade: g, lut, deep }); if (!b) return; s.sig = sig;
+    let out = b;
+    if (mask) {
+      const oc = this.hold ||= new OffscreenCanvas(w, h); if (oc.width !== w || oc.height !== h) { oc.width = w; oc.height = h }
+      const x = oc.getContext('2d')!; x.globalCompositeOperation = 'copy'; x.drawImage(b, 0, 0); b.close(); punchMatte(x, w, h, mask.px, mask.w, mask.h); out = oc.transferToImageBitmap();
+    }
     if (it.cv.width !== w || it.cv.height !== h) { it.cv.width = w; it.cv.height = h }
-    it.cv.getContext('bitmaprenderer')!.transferFromImageBitmap(b); it.cv.dataset.on = '1'; if (it.cv.style.backgroundImage) it.cv.style.backgroundImage = ''; it.after?.();
+    it.cv.getContext('bitmaprenderer')!.transferFromImageBitmap(out); it.cv.dataset.on = '1'; if (it.cv.style.backgroundImage) it.cv.style.backgroundImage = ''; it.after?.();
   }
   drops() { let n = 0; for (const s of this.st.values()) n += s.src?.drops || 0; return n }
   frameOf(id: string) { return this.st.get(id)?.src?.curP ?? -1 }

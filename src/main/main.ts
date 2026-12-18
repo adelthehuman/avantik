@@ -8,9 +8,11 @@ import { crc32 } from 'node:zlib';
 import { AvantikError, note, open as unwrap, privateWords } from '../errors';
 import { handle, hide, report, showLogs, startLog } from './log';
 import { initMcp } from './mcp';
-import { FFMPEG, ffError, softFFmpeg, probe, playable, poster, thumbs, image, cleanCache, Frames, Pipe, pcm, stereo, tempo, track, sound, readAt, hdrLut } from './media';
-import { needsFx, upGain } from '../engine/audio';
-import { alignAll, flat, marked, rate, span, srcAt } from '../engine/model';
+import { initLibrary } from './library';
+import { FFMPEG, ffError, softFFmpeg, probe, playable, poster, thumbs, image, cleanCache, emptyCache, Frames, Pipe, pcm, stereo, tempo, track, sound, readAt, hdrLut } from './media';
+import { buildMatte, cancelMatte, cleanMattes, emptyMattes, matteFrame, matteInfo } from './matte';
+import { fxTail, needsFx, upGain } from '../engine/audio';
+import { alignAll, cleanName, flat, liveSpan, marked, rate, span, srcAt } from '../engine/model';
 import { isGraded } from '../engine/grade';
 
 // O decodificador do macOS clareia os meios-tons dos vídeos (gama 1.96 da Apple) e o arquivo exportado
@@ -24,6 +26,8 @@ const DIST = __dirname;
 const ROOT = path.join(DIST, '..');
 let win: BrowserWindow | null = null;
 let cancelExport = false;
+/** a janela só fecha de verdade depois que o editor confirma, para poder perguntar pelo projeto não salvo */
+let allowClose = false;
 
 function createWindow() {
   win = new BrowserWindow({
@@ -40,6 +44,11 @@ function createWindow() {
     const ask = async () => { const r = await dialog.showMessageBox(w, { type: 'error', message: E.title, detail: `${E.text} ${E.hint}\n\n${E.code}`, buttons: ['Reload', 'Copy Details', 'Quit'], defaultId: 0, cancelId: 0 }); if (r.response === 1) { clipboard.writeText(report([E.toFault()], false)); return ask() } if (r.response === 2) app.quit(); else if (!w.isDestroyed()) w.reload() }; ask();
   });
   win.webContents.on('unresponsive', () => note('the editor window stopped responding', 'APP-002'));
+  win.on('close', e => {
+    if (allowClose || process.env.EDITOR_TEST || win?.webContents.isDestroyed()) return;
+    e.preventDefault();
+    if (win && !win.webContents.isDestroyed()) win.webContents.send('menu', 'quit');
+  });
   win.on('closed', () => { win = null });
 }
 
@@ -54,8 +63,14 @@ function buildMenu() {
       { label: 'Open Recent', submenu: recents().filter(r => r.ok).map(r => ({ label: r.name, click: () => openFile(r.path) })) },
       { label: 'Save', accelerator: 'CmdOrCtrl+S', click: () => send('save') },
       { label: 'Save As…', accelerator: 'CmdOrCtrl+Shift+S', click: () => send('saveAs') },
+      { label: 'Rename Project…', click: () => send('rename') },
+      { type: 'separator' },
+      { label: 'Clear Cache…', click: () => send('clearCache') },
       { type: 'separator' },
       { label: 'Import Media…', accelerator: 'CmdOrCtrl+I', click: () => send('import') },
+      { label: 'Search Assets', accelerator: 'CmdOrCtrl+K', click: () => send('search') },
+      { label: 'Favorite Media', click: () => send('favorites') },
+      { label: 'Presets', click: () => send('presets') },
       { label: 'Import SVG as Shape…', click: () => send('svg') },
       { label: 'Import CSV Spreadsheet…', click: () => send('csv') },
       { label: 'Import Font…', click: () => send('font') },
@@ -150,9 +165,26 @@ handle('saveText', 'EXP-009', async (_e, name: string, text: string) => {
   const ext = path.extname(name).slice(1), r = await dialog.showSaveDialog(win!, { defaultPath: path.isAbsolute(name) ? name : path.join(projectsDir(), name), filters: [{ name: ext.toUpperCase(), extensions: [ext] }] });
   if (r.canceled || !r.filePath) return null; fs.writeFileSync(r.filePath, text); return r.filePath;
 });
-handle('saveProject', 'PRJ-004', async (_e, file: string | null, text: string) => {
+/** o mesmo arquivo? No APFS o realpath devolve a caixa pedida, então a comparação é pelo inode */
+const samePath = (a: string, b: string) => { try { const x = fs.statSync(a), y = fs.statSync(b); return x.dev === y.dev && x.ino === y.ino } catch { return false } };
+/** troca o nome no mesmo disco. No APFS, mudar só a caixa da letra pede um arquivo no meio */
+function renameInPlace(from: string, to: string) {
+  if (fs.existsSync(to) && samePath(from, to)) {
+    if (path.basename(from) === path.basename(to)) return;
+    const tmp = path.join(path.dirname(from), `.rename-${process.pid}-${Date.now()}.json`);
+    fs.renameSync(from, tmp);
+    try { fs.renameSync(tmp, to) } catch (e) { try { fs.renameSync(tmp, from) } catch { /* não deu para voltar: o arquivo ficou com o nome temporário */ } throw e }
+    return;
+  }
+  fs.renameSync(from, to);
+}
+handle('saveProject', 'PRJ-004', async (_e, file: string | null, text: string, suggest?: string) => {
   if (!file) {
-    const r = await dialog.showSaveDialog(win!, { defaultPath: path.join(projectsDir(), 'project.json'), filters: [{ name: 'Project', extensions: ['json'] }] });
+    const sug = typeof suggest === 'string' ? suggest : '';
+    const def = sug.startsWith('/')
+      ? path.join(path.dirname(sug), (cleanName(path.basename(sug)) || 'Untitled') + '.json')
+      : path.join(projectsDir(), (cleanName(sug) || 'Untitled') + '.json');
+    const r = await dialog.showSaveDialog(win!, { defaultPath: def, filters: [{ name: 'Project', extensions: ['json'] }] });
     if (r.canceled || !r.filePath) return null; file = r.filePath;
   }
   hide([file]);
@@ -160,6 +192,26 @@ handle('saveProject', 'PRJ-004', async (_e, file: string | null, text: string) =
   const to = fs.existsSync(file) ? fs.realpathSync(file) : file, tmp = to + '.tmp'; if (fs.existsSync(to)) fs.accessSync(to, fs.constants.W_OK);
   try { fs.writeFileSync(tmp, text); fs.renameSync(tmp, to) } catch (e) { fs.rmSync(tmp, { force: true }); throw e }
   return file;
+});
+/** renomeia o .json e a cópia ao lado. Não substitui outro projeto. exists/bad não são erro */
+handle('renameProject', 'PRJ-010', (_e, file: string, stem: string) => {
+  if (!file || !fs.existsSync(file)) throw new AvantikError('PRJ-001');
+  const name = cleanName(stem); if (!name) return { bad: true };
+  const dest = path.join(path.dirname(file), name + '.json');
+  if (fs.existsSync(dest) && !samePath(file, dest)) return { exists: true };
+  if (path.basename(file) === path.basename(dest)) return file;
+  renameInPlace(file, dest);
+  const autoFrom = autoFile(file), autoTo = autoFile(dest);
+  if (autoFrom !== autoTo && fs.existsSync(autoFrom)) try {
+    if (fs.existsSync(autoTo) && !samePath(autoFrom, autoTo)) fs.rmSync(autoTo, { force: true }); // sobra de um nome que não é mais um projeto
+    renameInPlace(autoFrom, autoTo);
+  } catch (e) { note(e, 'PRJ-005') }
+  try {
+    const L = recList().map(r => r.path === file ? { path: dest, at: Date.now() } : r).filter((r, i, a) => a.findIndex(x => x.path === r.path) === i);
+    if (!L.some(r => r.path === dest)) L.unshift({ path: dest, at: Date.now() });
+    fs.writeFileSync(recFile(), JSON.stringify(L.slice(0, 10))); buildMenu();
+  } catch (e) { note(e, 'APP-004') }
+  return dest;
 });
 const VIDEO = ['mp4', 'mov', 'm4v', 'webm', 'mkv', 'avi', 'mts', 'm2ts', 'ts', 'wmv', 'flv', 'f4v', 'mpg', 'mpeg', 'vob', 'mxf', '3gp', '3g2', 'ogv', 'hevc', 'h264', '264', '265', 'dv', 'asf', 'rm', 'rmvb', 'y4m', 'divx'];
 const AUDIO = ['mp3', 'wav', 'm4a', 'aac', 'ogg', 'oga', 'opus', 'flac', 'aif', 'aiff', 'aifc', 'caf', 'wma', 'ac3', 'eac3', 'amr', 'm4b', 'mka', 'ape', 'dts'];
@@ -213,6 +265,13 @@ handle('thumbs', 'MED-007', (_e, file: string) => thumbs(file));
 handle('image', 'MED-008', (_e, file: string) => image(file));
 /** caminho que a prévia consegue tocar; avisa o andamento quando precisa criar um proxy */
 handle('prepare', 'MED-005', (e, file: string, o: any = {}) => playable(file, p => { if (!e.sender.isDestroyed()) e.sender.send('prepareProgress', file, p) }, o));
+/** máscara de pessoa. O andamento volta para a janela que pediu; um pedido novo cancela o anterior */
+handle('matteBuild', 'MED-010', (e, file: string, q: string, spans: { a: number; b: number }[]) => buildMatte(file, q, spans, p => { if (!e.sender.isDestroyed()) e.sender.send('matteProgress', p, file) }));
+handle('matteCancel', 'MED-010', () => { cancelMatte(); return true }, true);
+handle('matteInfo', 'MED-010', (_e, file: string, q: string) => matteInfo(file, q), true);
+handle('matteFrame', 'MED-010', (_e, file: string, q: string, t: number) => matteFrame(file, q, t), true);
+handle('finishQuit', 'APP-004', () => { allowClose = true; if (win && !win.isDestroyed()) win.close(); else app.quit(); return true }, true);
+handle('clearCache', 'APP-008', () => { if (sessions.size) return { busy: true }; emptyMattes(); emptyCache(); return { busy: false } });
 /** dá para codificar sem o chip? */
 handle('softEncode', 'APP-003', () => !!softFFmpeg());
 handle('track', 'MED-006', (_e, file: string) => track(file));
@@ -227,13 +286,25 @@ handle('openSVG', 'IMP-007', async () => {
   return { name: path.basename(r.filePaths[0], '.svg'), text: fs.readFileSync(r.filePaths[0], 'utf8') };
 });
 
-handle('chooseOut', 'EXP-005', async (_e, ext: string, perRow: boolean) => {
+const expDirFile = () => path.join(app.getPath('userData'), 'export-dir.txt');
+/** última pasta de exportação. Falha ao gravar não impede o arquivo de sair */
+function rememberedDir() { try { const d = fs.readFileSync(expDirFile(), 'utf8').trim(); if (d && fs.existsSync(d) && fs.statSync(d).isDirectory()) return d } catch { /* ainda não há pasta, ou ela saiu do disco */ } return '' }
+function rememberDir(d: string) { try { fs.writeFileSync(expDirFile(), d) } catch (e) { note(e, 'EXP-005') } }
+/** Nome.ext, e se já existir, Nome (1).ext, Nome (2).ext… antes do ponto */
+function freeName(dir: string, stem: string, ext: string) {
+  const base = cleanName(stem) || 'Untitled';
+  for (let i = 0; i < 10000; i++) { const f = path.join(dir, `${base}${i ? ` (${i})` : ''}.${ext}`); if (!fs.existsSync(f)) return f }
+  return path.join(dir, `${base} (${Date.now()}).${ext}`);
+}
+handle('chooseOut', 'EXP-005', async (_e, ext: string, perRow: boolean, name?: string, near?: string) => {
+  const nearOk = near && fs.existsSync(near) && fs.statSync(near).isDirectory() ? near : '';
+  const dir = rememberedDir() || nearOk || app.getPath('videos');
   if (perRow) {
-    const r = await dialog.showOpenDialog(win!, { title: 'Folder for the videos', properties: ['openDirectory', 'createDirectory'] });
-    return r.canceled ? null : r.filePaths[0];
+    const r = await dialog.showOpenDialog(win!, { title: 'Folder for the videos', defaultPath: dir, properties: ['openDirectory', 'createDirectory'] });
+    if (r.canceled || !r.filePaths[0]) return null; rememberDir(r.filePaths[0]); return r.filePaths[0];
   }
-  const r = await dialog.showSaveDialog(win!, { defaultPath: 'animation.' + ext, filters: [{ name: 'Video', extensions: [ext] }] });
-  return r.canceled ? null : r.filePath;
+  const r = await dialog.showSaveDialog(win!, { defaultPath: freeName(dir, name || 'Untitled', ext), filters: [{ name: 'Video', extensions: [ext] }] });
+  if (r.canceled || !r.filePath) return null; rememberDir(path.dirname(r.filePath)); return r.filePath;
 });
 handle('cancelExport', 'EXP-002', () => { cancelExport = true });
 handle('exportVideo', 'EXP-002', async (e, json: string, out: string, opts: ExportOpts) => {
@@ -345,7 +416,7 @@ export async function renderVideo(json: string, out: string, opts: ExportOpts, p
   const renderPart = async (rw: BrowserWindow, idx: number) => {
     const [a, b] = parts[idx], w0 = Math.max(0, a - WARM), wc = rw.webContents, wcId = wc.id;
     // cada clipe de vídeo tem o seu leitor, aberto pouco antes de o clipe entrar e fechado quando sai
-    const readers = new Map<string, Promise<Frames>>(), firstOf = (c: any) => Math.max(w0, Math.ceil(span(c)[0] * fps - 1e-4));
+    const readers = new Map<string, Promise<Frames>>(), firstOf = (c: any) => Math.max(w0, Math.ceil(span(c)[0] * fps - 1e-4)), winOf = (c: any) => liveSpan(P, c);
     const open = (c: any) => {
       let R = readers.get(c.id); if (R) return R;
       R = (async () => {
@@ -353,7 +424,7 @@ export async function renderVideo(json: string, out: string, opts: ExportOpts, p
         return new Frames(file, info, { raw: isGraded(c), speed: rate(c), at: srcAt(c, Math.max(0, firstOf(c) / fps - c.start)), dur: Math.max(1 / fps, left), fps, scale: Math.max(mx('w') / info.w, mx('h') / info.h) * maxScale(P, c) * k });
       })(); R.catch(() => { }) /* aberto antes da hora: quem pede o quadro recebe o erro */; readers.set(c.id, R); return R;
     };
-    sessions.set(wcId, async (id, i) => { const c = byId.get(id), R = await open(c), I = await probe(P.media[c.media].path); return { w: R.w, h: R.h, yuv: R.yuv && { matrix: I.matrix, full: I.full, rot: I.rot, deep: I.pix.includes('10') }, hdr: I.hdr, data: await R.get(i - firstOf(c)) } });
+    sessions.set(wcId, async (id, i) => { const c = byId.get(id), R = await open(c), I = await probe(P.media[c.media].path); return { w: R.w, h: R.h, yuv: R.yuv && { matrix: I.matrix, full: I.full, rot: I.rot, deep: I.pix.includes('10') }, hdr: I.hdr, data: await R.get(Math.max(0, i - firstOf(c))) } });
     const ff = opts.still ? { code: null as number | null, err: '', closed: Promise.resolve(0), write: async (_: Uint8Array) => { }, finish() { }, kill() { } } : new Pipe(['-y', '-v', 'error', '-f', 'rawvideo', '-pix_fmt', 'bgra', '-s', `${W}x${H}`, '-r', String(fps), '-i', '-',
       // converte com a matriz BT.709 e etiqueta o arquivo, para as cores não mudarem de um player para outro
       '-vf', `scale=out_color_matrix=bt709:out_range=tv,format=${pix},setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709`, ...venc, ...tags, '-video_track_timescale', String(Math.round(fps * 1000)), partFile(idx)], { bin: pro || chip ? FFMPEG : softFFmpeg()! }); procs.add(ff);
@@ -361,9 +432,9 @@ export async function renderVideo(json: string, out: string, opts: ExportOpts, p
     try {
       for (let i = w0; i < b; i++) {
         if (halted() || ff.code !== null) break;
-        for (const c of vids) { const f = firstOf(c); if (f < b && i >= f - 15 && i / fps < span(c)[1]) open(c) }
+        for (const c of vids) { const w = winOf(c), f = Math.ceil(w[0] * fps - 1e-4); if (f < b && i >= f - 15 && i / fps < w[1]) open(c) }
         await page(wc, `window.__seek(${i / fps}, ${i})`);
-        for (const [id, R] of readers) { const c = byId.get(id); if (i / fps >= span(c)[1]) { R.then(r => r.close(), () => { }); readers.delete(id) } }
+        for (const [id, R] of readers) { const c = byId.get(id); if (i / fps >= winOf(c)[1]) { R.then(r => r.close(), () => { }); readers.delete(id) } }
         if (i < a) continue;
         // a captura pode chegar com a imagem de um instante antes: só vale quando o marcador mostra este quadro
         let im: NativeImage | undefined, d!: Buffer, ok = false;
@@ -396,9 +467,9 @@ export async function renderVideo(json: string, out: string, opts: ExportOpts, p
     const args: string[] = [], fil: string[] = [];
     for (const [i, c] of aud.entries()) {
       // dentro de um aninhado, só entra o trecho que ele mostra
-      const [a, b] = span(c), cut = a > c.start || b < c.start + c.dur - 1e-6 ? `atrim=start=${(a - c.start).toFixed(6)}:duration=${(b - a).toFixed(6)},asetpts=PTS-STARTPTS,` : '';
+      const [a, b] = span(c), tail = fxTail(c), cut = a > c.start + 1e-6 || b < c.start + c.dur - 1e-6 || tail > 1e-4 ? `atrim=start=${Math.max(0, a - c.start).toFixed(6)}:duration=${(b - a + tail).toFixed(6)},asetpts=PTS-STARTPTS,` : '';
       const ms = Math.round(a * 1000), file = P.media[c.media].path;
-      if (needsFx(c) || upGain(c)) { // equalizador, compressor ou volume animado passam pelo mesmo grafo da prévia
+      if (needsFx(c) || upGain(c)) { // equalizador, compressor, reverberação, distorção ou volume animado: o mesmo grafo da prévia
         const f = path.join(dir, `som-${i}.f32`); fs.writeFileSync(f, ''); sinks.set(wc.id, b => fs.appendFileSync(f, b));
         await page(wc, `window.__bake(${JSON.stringify(c.id)}, ${JSON.stringify(file)})`);
         args.push('-f', 'f32le', '-ar', '48000', '-ac', '2', '-i', f); fil.push(`[${i}:a:0]${cut}adelay=${ms}|${ms}[a${i}]`); continue;
@@ -461,7 +532,7 @@ if (ri >= 0) {
   }).catch(x => { const e = note(x, 'EXP-002', 'error'); console.log(`\n${e.code} ${e.title}${e.about ? ': ' + e.about : ''}\n${e.text} ${e.hint}${e.detail ? '\n' + e.detail : ''}`); app.exit(1) });
   app.on('window-all-closed', () => { });
 } else {
-  app.whenReady().then(() => { startLog(); startRun(); try { cleanCache() } catch (e) { note(e, 'APP-008') } buildMenu(); createWindow(); initMcp(() => win, stillOf, projectsDir) });
+  app.whenReady().then(() => { startLog(); startRun(); try { cleanCache(); cleanMattes() } catch (e) { note(e, 'APP-008') } initLibrary(); buildMenu(); createWindow(); initMcp(() => win, stillOf, projectsDir) });
   app.on('window-all-closed', () => app.quit());
   app.on('activate', () => { if (!win) createWindow() });
 }

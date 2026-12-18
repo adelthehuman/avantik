@@ -4,14 +4,16 @@
 import { note } from '../errors';
 import { Node, Reel, Pose, Ease, flip, powIn, powOut, steps } from './anim';
 import {
-  Clip, Project, Xf, EF, XF, FILTERS, SHAPES, raw, compose, rgba, usesFilter, polyClip, fillText,
+  Clip, Project, Xf, EF, easeFn, XF, FILTERS, SHAPES, raw, compose, rgba, usesFilter, polyClip, fillText,
   set3D, topOf, Hom, flat, span, marked,
-  BASE, MASKK, isMedia, trackMeta, shapePath, byId, FONTS_GOOGLE, FONTQ, rate, srcAt,
+  BASE, MASKK, isMedia, isA, trackMeta, shapePath, byId, FONTS_GOOGLE, FONTQ, rate, srcAt,
+  cropRect, cropPlace, liveSpan, transHold, transOff, holdLt,
 } from './model';
 import { pathD } from './path';
-import { gain, Rig } from './audio';
+import { fadeAt, fxOn, gain, gainHold, Rig } from './audio';
 import { isGraded } from './grade';
 import { POSE, usesMask, usesBlur, needsPose, blur, makeMask, drawMask, resetMotion, copyGhosts, FXCHAIN } from './motion';
+import { canShake, clipShake, countText, hasLayerShake } from './count';
 import type { VideoHost, VItem } from '../editor/player';
 
 export const ENGINE_CSS = `
@@ -25,7 +27,10 @@ export const ENGINE_CSS = `
 .hf-root .fill{position:absolute;inset:0;background:var(--bgi);border-radius:calc(var(--rad,0)*1px)}
 .hf-root .ps{position:absolute;inset:0;width:100%;height:100%;overflow:visible;pointer-events:none}
 .hf-root .txt{display:block;white-space:pre;line-height:1.2;letter-spacing:calc(var(--ls,0)*1px)}
-.hf-root .media{display:block;width:100%;height:100%}
+.hf-root .frm{position:absolute;inset:0;overflow:hidden}
+.hf-root .media{position:absolute;left:0;top:0;display:block}
+.hf-root .trn{position:absolute;left:0;top:0;width:0;height:0;transform-origin:0 0}
+.hf-root .trn.d3{transform-style:preserve-3d}
 .hf-root .lay{position:absolute;inset:0;pointer-events:none;border-radius:inherit}
 .hf-root .vig{background:radial-gradient(ellipse 75% 75%,transparent 35%,#000 135%);opacity:var(--vig)}
 .hf-root .grn{opacity:var(--grn);background-position:calc(var(--gx,0)*137px) calc(var(--gx,0)*91px)}
@@ -59,6 +64,7 @@ function noise() {
 }
 
 export type Entry = { c: Clip; V: HTMLElement; G?: HTMLElement; /** animações do clipe */ sub: Reel; media?: HTMLMediaElement; cv?: HTMLCanvasElement; img?: HTMLImageElement; kids: boolean;
+  /** recorte: a caixa que esconde a mídia. transição: o invólucro que desliza, sem mexer no x/y do clipe */ frm?: HTMLElement; trn?: HTMLElement;
   /** 3D: pv = câmera da árvore (só no clipe do topo), K = escala em profundidade, X = camadas da espessura */ pv?: HTMLElement; K?: HTMLElement; X?: HTMLElement;
   /** posição do clipe em qualquer instante, para motion blur e máscaras */ pt?: Pose;
   /** motion blur: amostras, ou filtro quando não dá para copiar */ gh?: { g: HTMLElement; L: HTMLElement[] }; bf?: { el: HTMLElement; was: string };
@@ -83,6 +89,7 @@ export class Engine {
   els = new Map<string, Entry>();
   opts: EngineOpts;
   t = 0;
+  /** velocidade da prévia (1 ou 2). A exportação desenha quadro a quadro e não usa isto */ playAt = 1;
   d3 = new Set<string>();
   private sig = ''; private playing = false;
   private pose = false; private late: Entry[] = [];
@@ -117,11 +124,13 @@ export class Engine {
       const div = (cls: string, par: HTMLElement) => { const d = document.createElement('div'); d.className = cls; par.append(d); return d };
       const d3 = this.d3.has(c.id), ext = d3 && c.p.th > 0 && c.type !== 'null'; let pv: HTMLElement | undefined, K: HTMLElement | undefined, X: HTMLElement | undefined, Q: HTMLElement | undefined;
       if (d3 && !byId(P, c.parent)) into = pv = div('hf-cam', into);
+      // a transição mexe neste invólucro. O x e o y do clipe continuam só com os keyframes
+      const trn = c.type === 'audio' ? null : div(d3 ? 'trn d3' : 'trn', into), host = trn || into;
       if (kids.length || ext) {
-        Gr = div(d3 ? 'hf-sp' : 'grp', into); Gr.id = 'g_' + c.id;
+        Gr = div(d3 ? 'hf-sp' : 'grp', host); Gr.id = 'g_' + c.id;
         if (d3) { K = div('hf-sp hf-sz', Gr); if (ext) X = div('hf-sp', K); K.append(V); if (kids.length) { Q = div('hf-sp', K); if (ext) Q.style.transform = `translateZ(${c.p.th / 2}px)` } } else Gr.append(V);
-      } else into.append(V);
-      const e: Entry = { c, V, G: Gr, sub: new Reel(), kids: kids.length > 0, pv, K, X };
+      } else host.append(V);
+      const e: Entry = { c, V, G: Gr, sub: new Reel(), kids: kids.length > 0, pv, K, X, trn: trn || undefined };
       if (c.type === 'video' || c.type === 'audio') e.media = oldMedia.get(c.id);
       const was = oldCv.get(c.id); if (was && isMedia(c)) { e.cv = was.cv; e.img = was.img }
       this.els.set(c.id, e);
@@ -140,10 +149,12 @@ export class Engine {
   private arm() { this.late = this.pose ? [...this.els.values()].filter(e => usesBlur(e.c) || usesMask(e.c)) : [] }
   private finish(t: number) {
     const get = (id: string) => this.els.get(id);
-    for (const e of this.late) { if (t < e.c.start - 1e-6 || t >= e.c.start + e.c.dur || marked(this.P, e.c, 'off')) continue; if (e.mk) drawMask(e, t); if (usesBlur(e.c)) blur(this.P, get, this.d3, e, t) }
+    for (const e of this.late) { const [a, b] = liveSpan(this.P, e.c); if (t < a - 1e-6 || t >= b || marked(this.P, e.c, 'off')) continue; if (e.mk) drawMask(this.P, e, t); if (usesBlur(e.c)) blur(this.P, get, this.d3, e, t) }
   }
   /** valor atual de uma propriedade de um elemento */
   private val(el: Element, k: string) { return this.nodes.get(el)?.num(k) ?? (k === 'scale' || k === 'opacity' ? 1 : 0) }
+  /** tremor neste quadro. A seleção acompanha; o x gravado no clipe não muda */
+  private jitter(c: Clip) { return clipShake(this.P, c, isFinite(this.t) ? this.t : 0) }
   /** o quadro do vídeo mudou: atualiza as amostras do motion blur */
   painted(id: string) { const e = this.els.get(id); if (e) copyGhosts(e) }
 
@@ -184,11 +195,14 @@ export class Engine {
       let N = V.firstElementChild as HTMLElement | null; if (!N?.classList.contains('nst')) { V.innerHTML = ''; N = document.createElement('div'); N.className = 'nst'; V.append(N) }
       N.style.cssText = `width:${p.w}px;height:${p.h}px`;
     } else if (tx) {
-      const typed = c.inA.k === 'type' || c.outA.k === 'type';
-      const s = fillText(P, String(p.text), this.opts.row);
+      // contador ligado: o número toma o lugar do texto. A máquina de escrever e o {{coluna}} ficam de fora até desligar
+      const typed = !p.num && (c.inA.k === 'type' || c.outA.k === 'type');
+      const lt0 = Math.max(0, (isFinite(this.t) ? this.t : 0) - c.start);
+      const s = p.num ? countText(c, lt0) : fillText(P, String(p.text), this.opts.row);
       const span = document.createElement('span'); span.className = 'txt';
       if (typed) for (const ch of [...s]) { if (ch === '\n') span.append('\n'); else { const i = document.createElement('i'); i.className = 'ch'; i.style.fontStyle = 'inherit'; i.textContent = ch; span.append(i) } }
       else span.textContent = s;
+      if (p.num) span.style.fontVariantNumeric = 'tabular-nums';
       span.style.textAlign = p.align || 'center'; if (p.lh !== 1.2) span.style.lineHeight = String(p.lh);
       if (p.ftype !== 'solid') { span.style.background = 'var(--bgi)'; span.style.webkitBackgroundClip = 'text'; (span.style as any).backgroundClip = 'text'; span.style.color = 'transparent' }
       else span.style.color = 'var(--c1)';
@@ -197,22 +211,24 @@ export class Engine {
       V.style.fontFamily = `"${p.font}", system-ui, sans-serif`; V.style.fontWeight = String(p.weight); V.style.fontStyle = p.ital ? 'italic' : '';
     } else if (isMedia(c) || c.type === 'audio') {
       const url = this.opts.mediaUrl(c.media || '');
-      const host = this.opts.video, gi = c.type === 'image' && isGraded(c) && (host || this.opts.canvas);
-      const canvas = () => { if (!e.cv) { e.cv = document.createElement('canvas'); e.cv.className = 'media' } if (V.firstChild !== e.cv) V.replaceChildren(e.cv); e.cv.style.objectFit = p.fit; return e.cv };
+      // foto com cor, ou com recorte de pessoa, vai para o canvas. Sem isso a máscara não tem onde furar
+      const host = this.opts.video, gi = c.type === 'image' && (isGraded(c) || !!c.p.cut) && (host || this.opts.canvas);
+      // a mídia inteira fica maior que a caixa quando há recorte; .frm esconde o que passa. A sombra continua no clipe
+      const frame = () => { let f = e.frm; if (!f) { f = e.frm = document.createElement('div'); f.className = 'frm' } if (V.firstChild !== f) V.replaceChildren(f); return f };
+      const canvas = () => { if (!e.cv) { e.cv = document.createElement('canvas'); e.cv.className = 'media' } const f = frame(); if (e.cv.parentElement !== f) f.replaceChildren(e.cv); return e.cv };
       if (gi) {
-        canvas(); if (!e.img) { e.img = new Image(); e.img.onload = () => { if (host) this.render(this.t) } }
+        canvas(); if (!e.img) { e.img = new Image(); e.img.onload = () => { if (this.els.get(c.id)) this.render(this.t) } }
         if (url && e.img.getAttribute('src') !== url) e.img.src = url;
       } else if (host && c.type === 'video') {
         const cv = canvas(), tag = host.rt(c.media) || !url ? 'AUDIO' : 'VIDEO';
         if (e.media && e.media.tagName !== tag) { e.media.pause(); this.opts.rig?.drop(e.media); e.media = undefined }
         if (!e.media) { e.media = document.createElement(tag) as HTMLMediaElement; e.media.preload = 'auto' }
         if (url ? e.media.getAttribute('src') !== url : e.media.hasAttribute('src')) { if (url) e.media.src = url; else { e.media.removeAttribute('src'); e.media.load() } }
-        const ps = this.opts.poster?.(c.media || ''); if (ps && !cv.dataset.on) { cv.style.background = `url("${ps}") center/${p.fit === 'fill' ? '100% 100%' : p.fit} no-repeat` }
+        const ps = this.opts.poster?.(c.media || ''); if (ps && !cv.dataset.on) cv.style.background = `url("${ps}") 0 0 / 100% 100% no-repeat`;
       } else if (c.type === 'image') {
-        let im = V.querySelector('img');
-        if (!im) { V.innerHTML = ''; im = document.createElement('img'); im.className = 'media'; im.alt = ''; V.append(im) }
+        const f = frame(); let im = f.querySelector('img');
+        if (!im) { im = document.createElement('img'); im.className = 'media'; im.alt = ''; f.replaceChildren(im); im.onload = () => { if (this.els.get(c.id)) this.render(this.t) } }
         if (url && im.getAttribute('src') !== url) im.src = url;
-        im.style.objectFit = p.fit;
       } else if (this.opts.canvas && c.type === 'video') {
         canvas();
       } else if (this.opts.canvas) { /* o som da exportação é mixado pelo ffmpeg */
@@ -252,10 +268,11 @@ export class Engine {
     if (th) S.forEach((n, i) => n.set({ z: i ? -th / 2 + th * (i - 1) / L.length : th / 2 }));
     if (e.G) e.G.style.transformOrigin = '0px 0px'; TS.set(xf);
     for (const n of OP) n.set(evars);
-    const off = !!trackMeta(P, c).off, a0 = Math.round(c.start * 1e7) / 1e7, b0 = Math.round((c.start + c.dur) * 1e7) / 1e7;
+    const off = !!trackMeta(P, c).off, [la, lb] = liveSpan(P, c), aL = Math.round(la * 1e7) / 1e7, bL = Math.round(lb * 1e7) / 1e7;
     for (const n of S) n.set({ visibility: 'hidden' });
-    // animações do clipe
-    const R = e.sub; if (!off) R.step(a0, b0, t => { const v = (t >= a0 || c.start <= 0) && t < b0 ? 'inherit' : 'hidden'; for (const n of S) n.put('visibility', v) });
+    // animações do clipe. A transição alarga a visibilidade sem mudar o começo nem a duração na timeline
+    const R = e.sub; if (!off) R.step(aL, bL, t => { const v = t >= aL - 1e-4 && t < bL ? 'inherit' : 'hidden'; for (const n of S) n.put('visibility', v) });
+    this.armTrans(e, R);
     const o: Record<string, number> = { ...xf, z: r0.z - th / 2, rotationX: r0.rx, rotationY: r0.ry, width: r0.w, height: r0.h, fontSize: r0.size, '--pp': r0.persp }; for (const k of MASKK) o[k] = r0[k];
     const pt = this.pose ? new Pose(o) : undefined; e.pt = pt;
     const tw = (N: Node[], k: string, v0: any, v1: any, d: number, f: Ease, at: number) => { for (const n of N) R.add(n, k, v0, v1, at, d, f); if (pt && POSE.has(k)) pt.add(k, v0, v1, at, d, f) };
@@ -266,7 +283,7 @@ export class Engine {
       if (nP && own && (k === 'x' || k === 'y')) R.add(nP, k === 'x' ? '--ox' : '--oy', v0, v1, at, d, f);
     };
     /** trechos entre os keyframes de uma propriedade */
-    const keys = (a: any[], f: (v0: any, v1: any, d: number, ez: Ease, at: number) => void) => { for (let i = 0; i < a.length - 1; i++) { const d = a[i + 1].t - a[i].t, at = c.start + a[i].t; if (d > 0) f(a[i].v, a[i + 1].v, d, EF[a[i].e || 'smooth'] || EF.linear, at) } };
+    const keys = (a: any[], f: (v0: any, v1: any, d: number, ez: Ease, at: number) => void) => { for (let i = 0; i < a.length - 1; i++) { const d = a[i + 1].t - a[i].t, at = c.start + a[i].t; if (d > 0) f(a[i].v, a[i + 1].v, d, easeFn(a[i]), at) } };
     if (c.type === 'fx') {
       for (const k of Object.keys(SVGF)) SVGF[k].set(0).forEach(([q], i) => {
         const el = V.querySelector(`[data-f="${k}"]${q}`); if (!el) return;
@@ -311,6 +328,17 @@ export class Engine {
         if (!flat) twx(q, v0, v1, d, f, at); else if (c.type !== 'null') tw(tgtOf(q), q, v0, v1, d, f, at);
       }
     }
+    // o número vale o clipe inteiro: antes e depois da janela ele fica parado no começo ou no fim
+    if (tx && p.num) R.step(aL, bL, t => {
+      const s = countText(c, t - c.start);
+      const put = (root: ParentNode) => { const sp = root.querySelector(':scope > .txt'); if (sp && sp.textContent !== s) sp.textContent = s };
+      put(V); if (e.X) for (const n of e.X.children) put(n);
+    });
+    // o tremor soma no mesmo transform de x, y e rotação. O do clipe é o dele; o da camada de efeito vem das pistas de cima
+    if ((c.type !== 'fx' && p.skOn && canShake(c.type)) || hasLayerShake(P, c)) R.step(aL, bL, t => {
+      const s = clipShake(P, c, t);
+      TS.nudge(s ? s.x : 0, s ? s.y : 0, s ? s.r : 0); TS.flush();
+    });
   }
 
   /** espessura: cópias da silhueta empilhadas atrás da face, na cor da lateral */
@@ -344,15 +372,49 @@ export class Engine {
   render(t: number) {
     this.t = t;
     for (const e of this.els.values()) e.sub.seek(t);
+    for (const e of this.els.values()) if (isMedia(e.c)) this.place(e);
     this.finish(t);
     const host = this.opts.video; if (!host) return; const L: VItem[] = [];
     for (const e of this.els.values()) {
-      const c = e.c; if (!e.cv || !(c.type === 'video' || (e.img && isGraded(c))) || marked(this.P, c, 'off')) continue;
-      const [a, b] = span(c), show = t >= a && t < b; if (!show && !(this.playing && a < b && t < a && t > a - .6)) continue; // abre o próximo clipe um pouco antes
-      const o = show ? this.world(c) : null, lt = Math.max(0, Math.max(t, a) - c.start); let s = Math.abs(o?.scale || 1); for (let u = show ? c.up : undefined; u; u = u.up) s *= Math.abs(this.world(u)?.scale || 1);
+      const c = e.c; if (!e.cv || !(c.type === 'video' || (c.type === 'image' && (isGraded(c) || c.p.cut))) || marked(this.P, c, 'off')) continue;
+      const [a, b] = liveSpan(this.P, c), show = t >= a && t < b; if (!show && !(this.playing && a < b && t < a && t > a - .6)) continue; // abre o próximo clipe um pouco antes
+      const o = show ? this.world(c) : null, lt = holdLt(c, Math.max(t, a)); let s = Math.abs(o?.scale || 1); for (let u = show ? c.up : undefined; u; u = u.up) s *= Math.abs(this.world(u)?.scale || 1);
       L.push({ c, cv: e.cv, media: e.media, img: c.type === 'image' ? e.img : undefined, t: srcAt(c, lt), lt, show, w: (o?.w || c.p.w) * s, h: (o?.h || c.p.h) * s, after: () => copyGhosts(e) });
     }
     host.sync(L, this.playing);
+  }
+  /** tamanho da fonte para o encaixe. Sem medida, usa a caixa do clipe */
+  private srcSize(e: Entry) {
+    const c = e.c, m = this.P.media[c.media || '']; if (m?.w && m?.h) return { w: m.w, h: m.h };
+    const im = (e.img || e.V.querySelector('img')) as HTMLImageElement | null; if (im?.naturalWidth) return { w: im.naturalWidth, h: im.naturalHeight };
+    const v = e.media as HTMLVideoElement | undefined; if (v?.videoWidth) return { w: v.videoWidth, h: v.videoHeight };
+    if (e.cv && e.cv.width > 1 && e.cv.height > 1) return { w: e.cv.width, h: e.cv.height };
+    return { w: Math.max(1, c.p.w), h: Math.max(1, c.p.h) };
+  }
+  /** põe a mídia inteira dentro da caixa, do mesmo jeito na prévia e na exportação */
+  private place(e: Entry) {
+    const c = e.c, w = Math.max(1, this.val(e.V, 'width')), h = Math.max(1, this.val(e.V, 'height')), src = this.srcSize(e);
+    const box = cropPlace(c.p.fit || 'cover', w, h, src.w, src.h, cropRect(c.p));
+    const roots = [e.V, ...(e.X ? [...e.X.children] as HTMLElement[] : [])];
+    for (const root of roots) {
+      const el = root.querySelector(':scope > .frm > .media') as HTMLElement | null; if (!el) continue;
+      el.style.width = box.w + 'px'; el.style.height = box.h + 'px'; el.style.left = box.x + 'px'; el.style.top = box.y + 'px';
+    }
+  }
+  /** a transição escreve no invólucro depois do flush, para não brigar com os keyframes de x, y e escala */
+  private armTrans(e: Entry, R: Reel) {
+    const tr = e.trn, c = e.c; if (!tr || isA(c)) return;
+    const h = transHold(this.P, c); if (h.pre < 1e-4 && h.post < 1e-4) { tr.style.transform = ''; tr.style.opacity = ''; return }
+    const [W, H] = c.fr || [this.P.W, this.P.H], end = c.start + c.dur, a = c.start - h.pre, b = end + h.post;
+    R.step(a - 1e-4, b + 1e-4, t => {
+      let dx = 0, dy = 0, s = 1, op = 1, on = false;
+      if (h.pre > 0 && h.inK && t >= c.start - h.pre && t < c.start + h.pre) { const o = transOff(h.inK, (t - (c.start - h.pre)) / (2 * h.pre), true, W, H); dx += o.dx; dy += o.dy; s *= o.s; op *= o.op; on = true }
+      if (h.post > 0 && h.outK && t >= end - h.post && t < end + h.post) { const o = transOff(h.outK, (t - (end - h.post)) / (2 * h.post), false, W, H); dx += o.dx; dy += o.dy; s *= o.s; op *= o.op; on = true }
+      if (!on || (Math.abs(dx) < .05 && Math.abs(dy) < .05 && Math.abs(s - 1) < 1e-3 && op > .999)) { tr.style.transform = ''; tr.style.opacity = ''; return }
+      const TS = e.G || e.V, x = this.val(TS, 'x'), y = this.val(TS, 'y');
+      tr.style.transform = `translate(${(x + dx).toFixed(3)}px,${(y + dy).toFixed(3)}px) scale(${s.toFixed(4)}) translate(${(-x).toFixed(3)}px,${(-y).toFixed(3)}px)`;
+      tr.style.opacity = op < .999 ? op.toFixed(4) : '';
+    });
   }
 
   /** transformação no mundo (já com o pai) para seleção e arrasto no palco */
@@ -361,11 +423,11 @@ export class Engine {
     const tx0 = c.type === 'text', sz = () => ({ w: tx0 ? e.V.offsetWidth : this.val(e.V, 'width'), h: tx0 ? e.V.offsetHeight : this.val(e.V, 'height'), op: this.val(e.X && e.pv && !e.kids ? e.pv : e.V, 'opacity') });
     if (this.d3.has(c.id)) {
       const M = this.face(c), H = this.hom(c, M), w = H[8] > 1e-3 ? H[8] : 1e-3;
-      let rot = 0, scale = 1; for (let o: Clip | undefined = c, d = 0; o && d < 64; o = byId(this.P, o.parent), d++) { const x = this.els.get(o.id)!, T = x.G || x.V; rot += this.val(T, 'rotation'); scale *= this.val(T, 'scale') }
+      let rot = 0, scale = 1; for (let o: Clip | undefined = c, d = 0; o && d < 64; o = byId(this.P, o.parent), d++) { const x = this.els.get(o.id)!, T = x.G || x.V; rot += this.val(T, 'rotation') + (this.jitter(o)?.r || 0); scale *= this.val(T, 'scale') }
       return { x: H[2] / w, y: H[5] / w, rot, scale, ...sz(), H };
     }
-    const TS = e.G || e.V, gp = (el: Element, p: string) => this.val(el, p);
-    const loc: Xf = { x: gp(TS, 'x'), y: gp(TS, 'y'), rot: gp(TS, 'rotation'), scale: gp(TS, 'scale') };
+    const TS = e.G || e.V, gp = (el: Element, p: string) => this.val(el, p), j = this.jitter(c);
+    const loc: Xf = { x: gp(TS, 'x') + (j?.x || 0), y: gp(TS, 'y') + (j?.y || 0), rot: gp(TS, 'rotation') + (j?.r || 0), scale: gp(TS, 'scale') };
     const par = c.parent && byId(this.P, c.parent);
     const P = par && dep < 16 ? this.world(par, dep + 1) : null;
     const o = compose(P, loc);
@@ -374,9 +436,9 @@ export class Engine {
   }
   /** matriz 3D da face da frente de um clipe, no espaço da composição (sem a perspectiva) */
   face(c: Clip, dep = 0): DOMMatrix {
-    const e = this.els.get(c.id)!, T = e.G || e.V, g = (p: string) => this.val(T, p), par = byId(this.P, c.parent), th = e.X ? +c.p.th : 0, s = g('scale') || 1e-4;
-    return (par && dep < 64 ? this.face(par, dep + 1) : new DOMMatrix()).translate(g('x'), g('y'), g('z'))
-      .rotateAxisAngle(0, 0, 1, g('rotation')).rotateAxisAngle(0, 1, 0, g('rotationY')).rotateAxisAngle(1, 0, 0, g('rotationX')).scale(s, s, s).translate(0, 0, th / 2);
+    const e = this.els.get(c.id)!, T = e.G || e.V, g = (p: string) => this.val(T, p), par = byId(this.P, c.parent), th = e.X ? +c.p.th : 0, s = g('scale') || 1e-4, j = this.jitter(c);
+    return (par && dep < 64 ? this.face(par, dep + 1) : new DOMMatrix()).translate(g('x') + (j?.x || 0), g('y') + (j?.y || 0), g('z'))
+      .rotateAxisAngle(0, 0, 1, g('rotation') + (j?.r || 0)).rotateAxisAngle(0, 1, 0, g('rotationY')).rotateAxisAngle(1, 0, 0, g('rotationX')).scale(s, s, s).translate(0, 0, th / 2);
   }
   /** homografia do plano M visto pela câmera da árvore do clipe */
   hom(c: Clip, M: DOMMatrix): Hom {
@@ -398,20 +460,28 @@ export class Engine {
     this.playing = playing;
     for (const e of this.els.values()) {
       const m = e.media; if (!m) continue;
-      const c = e.c, [a, b] = span(c), on = t >= a && t < b;
-      if (!on) { if (!m.paused) m.pause(); continue }
-      const target = srcAt(c, t - c.start), sp = rate(c); if (m.playbackRate !== sp) m.playbackRate = sp; m.preservesPitch = !c.p.vari;
-      const vol = marked(this.P, c, 'mute') ? 0 : Math.max(0, gain(c, t)), off = !vol;
-      if (!this.opts.rig?.sync(m, c, vol, playing)) { m.muted = off; m.volume = Math.min(1, vol) }
+      const c = e.c, [a, b] = span(c), on = t >= a && t < b, rv = fxOn(c.p).rv, muted = marked(this.P, c, 'mute');
+      if (!on) {
+        if (!m.paused) m.pause();
+        // o clipe acabou, mas a sala continua: o elemento entra em silêncio e o ganho de saída fica no volume, sem o fade.
+        // um salto grande esvazia a sala; atravessar o fim do clipe, quadro a quadro, não
+        if (rv) this.opts.rig?.sync(m, c, muted || !playing ? 0 : Math.max(0, gainHold(c, Math.max(t, a))), playing, 0, playing && Math.abs(t - this.t) > .35);
+        continue;
+      }
+      const target = srcAt(c, t - c.start), sp = rate(c) * (playing ? this.playAt : 1); if (m.playbackRate !== sp) m.playbackRate = sp; m.preservesPitch = !c.p.vari;
+      const vol = muted ? 0 : Math.max(0, rv ? gainHold(c, t) : gain(c, t)), pre = rv ? fadeAt(c, t - c.start) : 1, off = !vol;
+      const jump = playing && !m.paused && Math.abs(m.currentTime - target) > .3 * Math.max(1, sp);
+      // false: o elemento ainda toca sozinho, com o volume limitado a 1. true: o ganho do grafo é o dono do volume
+      if (!this.opts.rig?.sync(m, c, vol, playing, pre, jump)) { m.muted = off; m.volume = Math.min(1, vol) }
       if (playing) {
         if (m.paused) { m.currentTime = target; m.play().catch(e => { if (e.name !== 'AbortError') note(e, 'AUD-004') }) } // AbortError: pausou antes de começar
-        else if (Math.abs(m.currentTime - target) > .25 * Math.max(1, sp)) m.currentTime = target;
+        else if (Math.abs(m.currentTime - target) > .25 * Math.max(1, sp)) m.currentTime = target; // sp já inclui a velocidade da prévia
       } else { if (!m.paused) m.pause(); if (Math.abs(m.currentTime - target) > .03) m.currentTime = target }
     }
   }
   /** clipes desenhados em canvas no tempo t (exportação) */
   canvases(t: number) {
-    return [...this.els.values()].filter(e => e.cv && (e.c.type === 'video' || isGraded(e.c)) && t >= span(e.c)[0] - 1e-6 && t < span(e.c)[1] - 1e-6 && !marked(this.P, e.c, 'off')).map(e => ({ c: e.c, cv: e.cv!, img: e.c.type === 'image' ? e.img : undefined }));
+    return [...this.els.values()].filter(e => e.cv && (e.c.type === 'video' || (e.c.type === 'image' && (isGraded(e.c) || e.c.p.cut))) && t >= liveSpan(this.P, e.c)[0] - 1e-6 && t < liveSpan(this.P, e.c)[1] - 1e-6 && !marked(this.P, e.c, 'off')).map(e => ({ c: e.c, cv: e.cv!, img: e.c.type === 'image' ? e.img : undefined }));
   }
   /** imagens que o export precisa esperar carregar */
   images() { return [...this.els.values()].flatMap(e => e.img ? [e.img] : []) }

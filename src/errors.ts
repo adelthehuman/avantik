@@ -13,6 +13,8 @@ export const CATALOG = {
   'APP-006': ['System fonts could not be listed', 'The font list shows only the standard fonts.', 'Reopen Avantik. You can also import a font file from the File menu.'],
   'APP-007': ['That could not be opened', 'macOS did not open the requested page or folder.', 'Try again, or open it yourself.'],
   'APP-008': ['Old temporary files could not be cleaned', 'Avantik could not remove some old preview files.', 'Nothing is lost. Restart your Mac if disk space is running low.'],
+  'APP-009': ['The library could not be saved', 'Avantik could not write a preset or a favorite.', 'Check that your disk is not full and that you can write to your Library folder.'],
+  'APP-010': ['A library file is missing', 'A file this preset or favorite needs is no longer there.', 'Save the preset again, or add the favorite again.'],
 
   'PRJ-001': ['Project not found', 'The project file is no longer in that folder.', 'Use File > Open to find it. It may have been moved, renamed or deleted.'],
   'PRJ-002': ['This is not a valid project', 'The file is damaged or was not made by Avantik.', 'If there is a file ending in .autosave.json next to it, open that one to get your work back.'],
@@ -23,6 +25,7 @@ export const CATALOG = {
   'PRJ-007': ['The session could not be kept', 'Avantik could not store the open project for the next launch.', 'Save the project before you quit.'],
   'PRJ-008': ['The example could not be opened', 'The example project is missing from the app.', 'Reinstall Avantik.'],
   'PRJ-009': ['The disk is full', 'There was no room to save the project. Your changes are still open.', 'Free up some space and save again, or use File > Save As on another disk.'],
+  'PRJ-010': ['The project could not be renamed', 'Avantik could not change the file name. The project is still open under the old name.', 'Close anything that has the file open, or use File > Save As.'],
 
   'MED-001': ['Media not found', 'A file used in this project is no longer in its folder.', 'Put it back, or put a copy in the same folder as the project and open the project again.'],
   'MED-002': ['Format not recognized', 'Avantik does not know how to open this kind of file.', 'Convert it to MP4, MOV, MP3, WAV, PNG or JPG and import it again.'],
@@ -33,6 +36,7 @@ export const CATALOG = {
   'MED-007': ['A thumbnail could not be made', 'The clip shows without its picture on the timeline.', 'Nothing to do. The video itself is not affected.'],
   'MED-008': ['The image could not be converted', 'macOS could not convert this image.', 'Open it in Preview, export it as PNG or JPG and import that file.'],
   'MED-009': ['The file changed while in use', 'The file was replaced, cut short or disconnected while Avantik was reading it.', 'Wait for the copy or download to finish, reconnect the disk and open the project again.'],
+  'MED-010': ['The mask could not be made', 'Avantik could not separate the person from the background.', 'Try Balanced, or another file. Making a person mask works on a Mac.'],
 
   'AUD-001': ['The sound could not be read', 'The picture works, but the sound of this file does not play in the preview.', 'Convert the sound to AAC or WAV and import the file again.'],
   'AUD-002': ['The waveform could not be drawn', 'The clip shows without its waveform on the timeline.', 'Nothing to do. If the clip is also silent, convert the sound to WAV.'],
@@ -66,7 +70,7 @@ export const CATALOG = {
 export type Code = keyof typeof CATALOG;
 /** o erro do sistema diz mais que o lugar onde aconteceu: arquivo que sumiu, sem permissão, disco cheio */
 const FILE: Record<string, Code> = { ENOENT: 'MED-001', EACCES: 'MED-004', EPERM: 'MED-004' }, SYS: Record<string, Record<string, Code>> = {
-  MED: FILE, AUD: FILE, EXP: { ENOSPC: 'EXP-006' }, 'EXP-005': { ENOSPC: 'EXP-006' }, 'PRJ-003': { ENOENT: 'PRJ-001' }, 'PRJ-004': { ENOSPC: 'PRJ-009' }, 'IMP-001': { ENOENT: 'IMP-002', EACCES: 'IMP-007', EPERM: 'IMP-007' },
+  MED: FILE, AUD: FILE, EXP: { ENOSPC: 'EXP-006' }, 'EXP-005': { ENOSPC: 'EXP-006' }, 'PRJ-003': { ENOENT: 'PRJ-001' }, 'PRJ-004': { ENOSPC: 'PRJ-009' }, 'PRJ-010': { ENOSPC: 'PRJ-009' }, 'IMP-001': { ENOENT: 'IMP-002', EACCES: 'IMP-007', EPERM: 'IMP-007' }, 'APP-009': { ENOSPC: 'PRJ-009', ENOENT: 'APP-010', EACCES: 'MED-004', EPERM: 'MED-004' },
 };
 
 /** o que atravessa de um processo para outro: o Electron só leva a mensagem de um Error, então o erro vai como dado */

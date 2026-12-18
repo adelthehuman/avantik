@@ -27,7 +27,7 @@ export function cutRange(P: Project, a: number, b: number, o: Opts): CutReport {
     if (o.synced(c)) {
       const L = a - s > E, R = e - b > E; if (!L && !R) { gone.add(c.id); continue }
       const r = R ? (L ? clone(c) : c) : null;
-      if (r) { cutIn(r, b - s); r.start = a; r.dur = r6(at(e - d) - a); if (L) { r.id = uid(); r.inA = { k: 'none', d: r.inA.d }; r.p.fi = 0; add.push(r); split.push(c.id, r.id) } else short.push(c.id) }
+      if (r) { cutIn(r, b - s); r.start = a; r.dur = r6(at(e - d) - a); if (L) { r.id = uid(); r.inA = { k: 'none', d: r.inA.d }; r.p.fi = 0; delete r.trans; add.push(r); split.push(c.id, r.id) } else short.push(c.id) }
       if (L) { c.dur = r6(a - s); if (R) { c.outA = { k: 'none', d: c.outA.d }; c.p.fo = 0 } else short.push(c.id) } continue;
     }
     const ns = map(s), ne = map(e); if (ne - ns < E) { gone.add(c.id); continue }

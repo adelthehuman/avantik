@@ -9,6 +9,7 @@
   "scripts": {
     "build": "node build.mjs",
     "typecheck": "tsc --noEmit",
+    "check": "node tools/check.mjs",
     "start": "node build.mjs && electron .",
     "app": "node build.mjs && node pack.mjs",
     "render": "node build.mjs && electron . --render"

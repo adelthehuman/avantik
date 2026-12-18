@@ -20,15 +20,20 @@ Não gosta de IA? Sem problema. A conexão fica desligada até você ligar, e o 
 - Velocidade do clipe de 0,25x a 4x, que mantém o tom da voz e leva junto legendas e artes
 - Atalhos de teclado familiares para quem vem do CapCut, e copiar e colar de clipes e da aparência deles
 - Keyframes, animações prontas, vínculos, nulos e 3D com câmera
-- Timelines aninhadas, com até 3 níveis
+- Editor de curvas dos keyframes, com suavização Bézier personalizada
+- Contador numérico animado no texto, e tremor em qualquer clipe ou como camada de efeito
+- Timelines aninhadas, com até 3 níveis, que podem virar presets reutilizáveis
+- Mídias favoritas e recentes que acompanham você entre projetos, com uma busca para tudo
 - Formas, caneta, importação de SVG e qualquer fonte instalada no Mac
 - Máscaras, motion blur, modos de mesclagem e camadas de efeitos (separação RGB, brilho, grão, vinheta)
+- Recorte, e recorte de pessoa em vídeo e foto (no próprio Mac, com o Vision da Apple)
+- Transições no corte: deslizar nas quatro direções, zoom in e zoom out
 - Cor com LUTs `.cube`, e vídeo HDR (HLG/PQ) convertido para cor padrão em tempo real
-- Equalizador e compressor, idênticos na prévia e na exportação
+- Equalizador, compressor, reverberação e distorção, idênticos na prévia e na exportação, com medidor de nível da mix
 - Versões a partir de uma planilha CSV, como os modelos com dados do After Effects
 - Exportação rápida, em paralelo e pelo chip do Mac: H.264, HEVC, ProRes, e ProRes 4444 com transparência
 - Exportação de legendas em `.srt` e `.txt`
-- Conexão com o Claude (MCP), com aviso de estado na barra de cima
+- Conexão com o Claude (MCP), com aviso de estado na barra de cima. Uma chamada muda vários clipes ou grava uma animação inteira
 - Salvamento automático com recuperação após queda, e erros claros, com código e registro local
 
 ## O que vem por aí

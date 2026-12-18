@@ -1,5 +1,6 @@
 // Compila o app: processo principal, ponte, editor e renderizador.
 import { build } from 'esbuild';
+import { spawnSync } from 'node:child_process';
 import { cpSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 
 mkdirSync('dist', { recursive: true });
@@ -13,6 +14,13 @@ const [, , , mcp] = await Promise.all([
   build({ ...common, entryPoints: ['src/render/render.ts'], outfile: 'dist/render.js', format: 'iife' }),
 ]);
 cpSync('static', 'dist', { recursive: true });
+// máscara de pessoa: o helper do Vision vai junto com o dist, e o pack copia os dois
+if (process.platform === 'darwin') {
+  const r = spawnSync('swiftc', ['-O', '-o', 'dist/matte', 'tools/matte.swift'], { stdio: 'inherit' });
+  // sem as ferramentas de linha de comando do Xcode o app sai igual, só sem o recorte de pessoa (MED-010)
+  if (r.error?.code === 'ENOENT') console.warn('swiftc não encontrado: o recorte de pessoa fica de fora. Instale com xcode-select --install');
+  else if (r.error || r.status) { console.error(r.error || 'swiftc falhou'); process.exit(r.status || 1) }
+}
 // licenças das bibliotecas que foram para dentro do mcp.js: têm de acompanhar o app
 const libs = [...new Set(Object.keys(mcp.metafile.inputs).map(f => /^.*node_modules\/(?:@[^/]+\/)?[^/]+/.exec(f)?.[0]).filter(Boolean))].sort();
 writeFileSync('dist/mcp-licenses.txt', libs.map(d => {

@@ -2,6 +2,7 @@
 // o da tela, então cada clipe ganha uma "pose" (anim.ts): os mesmos movimentos em números, em qualquer
 // instante. O motor desenha as duas depois das animações, e tudo sai igual na prévia e na exportação.
 import { Clip, Project, Hom, byId, homAp, homMul, topOf, MASKK } from './model';
+import { clipShake } from './count';
 import { pathD } from './path';
 import type { Entry } from './engine';
 
@@ -14,12 +15,17 @@ export const needsPose = (P: Project) => P.clips.some(c => usesMask(c) || usesBl
 
 type Get = (id: string) => Entry | undefined;
 type Pose = Record<string, number>;
-const at = (e: Entry, t: number): Pose => e.pt!.at(t);
+/** pose no instante amostrado, com o tremor daquele instante (não o do quadro atual) */
+const at = (P: Project, e: Entry, t: number): Pose => {
+  const o = e.pt!.at(t), s = clipShake(P, e.c, t);
+  if (s) { o.x += s.x; o.y += s.y; o.rotation += s.r }
+  return o;
+};
 
 /** plano do clipe -> tela no instante t (a mesma conta do engine.hom, mas a partir das poses) */
 function hom(P: Project, get: Get, d3: Set<string>, c: Clip, t: number): { H: Hom; p: Pose } | null {
   const chain: [Entry, Pose][] = []; let k: Clip | undefined = c, n = 0;
-  while (k && n++ < 64) { const q = get(k.id); if (!q?.pt) return null; chain.unshift([q, at(q, t)]); k = byId(P, k.parent) }
+  while (k && n++ < 64) { const q = get(k.id); if (!q?.pt) return null; chain.unshift([q, at(P, q, t)]); k = byId(P, k.parent) }
   const p = chain[chain.length - 1][1];
   if (!d3.has(c.id)) {
     let H: Hom = [1, 0, 0, 0, 1, 0, 0, 0, 1];
@@ -123,6 +129,7 @@ export function blur(P: Project, get: Get, d3: Set<string>, e: Entry, t: number)
   // passos grandes entre as amostras: um desfoque mínimo tira o efeito de degraus
   G.g.style.filter = D / N > 2.5 ? dirBlur(e, dx / N / k0 * .4, dy / N / k0 * .4) : '';
   if (tx) { const A = own(V)[0]?.querySelectorAll<HTMLElement>('.ch'); if (A?.length) for (const g of G.L) g.querySelectorAll<HTMLElement>('.ch').forEach((q, i) => { q.style.opacity = A[i].style.opacity }) } // texto digitado letra a letra
+  if (tx && c.p.num) { const s = V.querySelector(':scope > .txt')?.textContent ?? ''; for (const g of G.L) { const sp = g.querySelector('.txt'); if (sp && sp.textContent !== s) sp.textContent = s } } // o contador muda; a cópia é reaproveitada
   if (!V.classList.contains('mbon')) V.classList.add('mbon');
   copyGhosts(e);
 }
@@ -137,8 +144,8 @@ export function makeMask(e: Entry) {
 }
 /** caixa da máscara em pixels, relativa ao centro do clipe */
 export const maskBox = (p: Record<string, any>, w: number, h: number) => ({ x: p.mX / 100 * w, y: p.mY / 100 * h, w: Math.max(.01, p.mW / 100 * w), h: Math.max(.01, p.mH / 100 * h) });
-export function drawMask(e: Entry, t: number) {
-  const K = e.mk; if (!K) return; const o = at(e, t), tx = e.c.type === 'text', w = tx ? e.V.offsetWidth : o.width, h = tx ? e.V.offsetHeight : o.height, B = maskBox(o, w, h);
+export function drawMask(P: Project, e: Entry, t: number) {
+  const K = e.mk; if (!K) return; const o = at(P, e, t), tx = e.c.type === 'text', w = tx ? e.V.offsetWidth : o.width, h = tx ? e.V.offsetHeight : o.height, B = maskBox(o, w, h);
   const sig = [w, h, B.x, B.y, B.w, B.h, o.mRot, o.mRad, o.mFe].map(v => v.toFixed(3)).join(); if (sig === K.sig) return; K.sig = sig;
   const set = (el: Element, A: Record<string, any>) => { for (const k in A) el.setAttribute(k, String(A[k])) }, reg = { x: -w / 2, y: -h / 2, width: 2 * w, height: 2 * h };
   set(K.m, reg); set(K.bg, reg); set(K.f, reg); const T = `translate(${w / 2 + B.x} ${h / 2 + B.y}) rotate(${o.mRot})`, g = e.c.p.mask;
