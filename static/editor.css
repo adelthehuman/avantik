@@ -236,6 +236,8 @@ body.tool-blade .lane,body.tool-blade .tc,body.tool-blade .edge,body.tool-blade 
 /* prévia da mídia escolhida, por cima do palco */
 #poolv{position:absolute;inset:0;z-index:7;background:var(--stage);padding:16px;display:grid;grid-template:minmax(0,1fr)/minmax(0,1fr)}#poolv[hidden]{display:none}
 #poolv video,#poolv img{width:100%;height:100%;min-height:0;object-fit:contain}
+.reel{display:grid;grid-template-rows:minmax(0,1fr) auto;gap:10px;min-height:0}.reel canvas{width:100%;height:100%;min-height:0;object-fit:contain}
+.rc{display:flex;align-items:center;gap:10px}.rc input{flex:1;min-width:0;min-height:0;padding:0}.rt{flex:none;font-size:12.5px;font-variant-numeric:tabular-nums;color:var(--mut)}
 #poolv .au{place-self:center;width:min(420px,100%);display:grid;gap:18px;justify-items:center;color:var(--ok)}#poolv .au svg{width:72px;height:72px}#poolv audio{width:100%}
 #poolv .cap{position:absolute;left:16px;top:16px;max-width:calc(100% - 32px);display:flex;gap:6px;padding:4px 10px;border-radius:6px;background:rgba(0,0,0,.72);font-size:12.5px;pointer-events:none}#poolv .cap .mn{margin:0;color:var(--ink)}#poolv .cap b{flex:none;font-weight:600;color:var(--acc2)}
 .mi.on .th{border-color:var(--acc);box-shadow:inset 0 0 0 1px var(--acc)}.mi.folder .th{color:var(--mut)}
