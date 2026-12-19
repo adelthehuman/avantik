@@ -23,13 +23,15 @@ Single-key shortcuts don't work while you are typing in a field. On some keyboar
 | C | Blade tool. Click a clip to split every unlocked clip at that time |
 | S | Split the selected clips at the playhead |
 | ⇧C | Split all unlocked clips at the playhead |
-| Q | Cut from the start of the clip to the playhead |
-| W | Cut from the playhead to the end of the clip |
+| Q | Trim from the start of the clip to the playhead. The gap stays |
+| W | Trim from the playhead to the end of the clip |
 | Delete | Delete the selected clips |
 | ⇧Delete | Delete and close the gap on the same track |
 | Z | Detach the audio of the selected video |
 
-On the main video, Q and W close the gap and move the other unlocked tracks along.
+Q only trims. On the main video, W still closes the gap and moves the other unlocked tracks along.
+
+On the first video track, Q and W also delete every clip on the other tracks that starts inside the part that was removed. A locked track stays. A clip that starts exactly where that part ends stays. Dragging a clip edge does not delete those clips.
 
 ## Selecting
 

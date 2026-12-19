@@ -17,6 +17,8 @@ Não gosta de IA? Sem problema. A conexão fica desligada até você ligar, e o 
 ## O que ele já faz
 
 - Timeline com várias pistas, cortes que fecham o espaço, divisão, ímã e 200 passos de desfazer
+- Q só apara e deixa o buraco. W ainda fecha o buraco no vídeo principal. Na primeira pista de vídeo, os dois também apagam os clipes das outras pistas que começam no trecho que saiu
+- Ligação faz as outras pistas seguirem a primeira de vídeo. Sem espaços mantém essa pista sem buracos. Soltar nela empurra os clipes da frente. A janela de mídias ordena, cria pastas, mostra a prévia do item escolhido e troca a mídia de um clipe quando se solta nela uma mídia do mesmo tipo
 - Velocidade do clipe de 0,25x a 4x, que mantém o tom da voz e leva junto legendas e artes
 - Atalhos de teclado familiares para quem vem do CapCut, e copiar e colar de clipes e da aparência deles
 - Keyframes, animações prontas, vínculos, nulos e 3D com câmera
@@ -39,7 +41,7 @@ Não gosta de IA? Sem problema. A conexão fica desligada até você ligar, e o 
 - Lista de legendas que acompanha a timeline: edição ali mesmo, ⌘Enter para a segunda linha, Enter para dividir a legenda na palavra que o Whisper ouviu
 - Pistas de legenda que ficam sempre na frente de todas as outras, um botão que dá a todas as legendas a posição e a escala da que você ajustou, e um botão de TUDO MAIÚSCULO que guarda o texto original
 - Interface em inglês ou português do Brasil, três tamanhos de interface e um lugar só para ver e limpar caches e modelos baixados
-- Conexão com o Claude (MCP), com aviso de estado na barra de cima. Uma chamada muda vários clipes ou grava uma animação inteira
+- Conexão com o Claude (MCP), com aviso de estado na barra de cima. Uma chamada muda vários clipes ou grava uma animação inteira. Ela respeita a ligação e o sem espaços, e organiza as pastas de mídia
 - Salvamento automático com recuperação após queda, e erros claros, com código e registro local
 
 ## O que vem por aí

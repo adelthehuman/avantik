@@ -10,6 +10,8 @@ const OWN = new Set(['x', 'y', 'w', 'h', 'text', 'mute']);
 interface Ctx {
   P(): Project; t(): number; picks(): Clip[]; /** o principal da seleção */ cur(): Clip | null; locked(c: Clip): boolean; lockedTrack(i: number, au: boolean): boolean; nTracks(au: boolean): number; del(): void;
   overlap(tr: number, s: number, d: number, ex: string, au?: boolean): boolean; freeTrack(s: number, d: number, ex: string, au?: boolean, from?: number): number;
+  /** encaixa um clipe na V1 (empurra ou emenda). false: a V1 não aceita, e a colagem segue o caminho antigo */
+  fitV1(c: Clip): boolean;
   /** aninhados abertos, do de fora para o de dentro */ open(): string[]; loadMedia(id: string): void; toast(s: string): void; done(ids: string[]): void;
   /** ninguém está digitando, com texto selecionado ou com uma janela aberta */ idle(): boolean;
 }
@@ -34,6 +36,7 @@ export function makeClipboard(X: Ctx) {
     const t0 = Math.min(...clips.map(c => c.start)), at = Math.round(X.t() * P.fps) / P.fps, ids: Record<string, string> = {}; for (const c of clips) ids[c.id] = uid();
     for (const c of clips.sort((x, y) => x.track - y.track)) { // na mesma pista, se houver lugar; senão, na primeira livre acima dela
       const au = isA(c); c.id = ids[c.id]; c.start = r6(at + c.start - t0); c.parent = c.parent ? ids[c.parent] || (P.clips.some(o => o.id === c.parent) ? c.parent : null) : null;
+      if (!au && c.track === 0 && !X.lockedTrack(0, false) && X.fitV1(c)) { P.clips.push(c); continue }
       if (c.track >= X.nTracks(au) || X.lockedTrack(c.track, au) || X.overlap(c.track, c.start, c.dur, c.id, au)) c.track = X.freeTrack(c.start, c.dur, c.id, au, au ? 0 : Math.min(c.track, X.nTracks(au)));
       P.clips.push(c);
     }

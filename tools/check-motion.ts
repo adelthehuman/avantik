@@ -6,7 +6,7 @@ import { bezEase, easeFn, kv, mk, normProject, setEase, type Clip, type Project 
 import { adoptPreset, packNest } from '../src/library/place';
 import { addFavorite, clearFavorites, deletePreset, listFavorites, listPresets, readPreset, savePreset, writeWorkspace, readWorkspace } from '../src/library/store';
 import { applyBatch, applyEffects, planCurve } from '../src/mcp/curves';
-import { Refuse, TOOLS, checkArgs } from '../src/mcp/spec';
+import { INSTRUCTIONS, Refuse, TOOLS, checkArgs } from '../src/mcp/spec';
 
 let failed = 0;
 const ok = (cond: unknown, msg: string) => { if (!cond) { failed++; console.error('FAIL', msg) } };
@@ -139,6 +139,11 @@ ok(accepts('apply_preset', { name: 'Card' }), 'apply_preset accepts a name');
 ok(accepts('inspect_project', { props: ['x', 'op'], keys: true, limit: 20 }), 'inspect_project accepts a field list');
 ok(accepts('project_state', {}), 'project_state accepts an empty request');
 ok(TOOLS.some(t => t.name === 'list_presets') && TOOLS.some(t => t.name === 'set_keyframes'), 'old and new tools are both listed');
+ok(accepts('update_clips', { updates: [{ id: 'a', media: 'm1', start: 1 }] }), 'update_clips can replace media');
+ok(accepts('import_media', { paths: ['/tmp/a.mp4'], bin: 'B-roll' }), 'import_media accepts a folder');
+ok(accepts('set_media_bins', { create: [{ name: 'B-roll', parent: null }], rename: [{ id: 'f', name: 'Cuts' }], delete: ['f'], move: [{ id: 'm', bin: null }] }), 'set_media_bins accepts create, rename, delete and move');
+ok(refuses('set_media_bins', { nope: 1 }), 'set_media_bins refuses an unknown field');
+ok(INSTRUCTIONS.includes('set_media_bins') && INSTRUCTIONS.includes('No gaps') && INSTRUCTIONS.includes('trim_clips'), 'instructions mention folders, No gaps and trim');
 
 // ---------- presets e favoritos ----------
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'avantik-motion-'));

@@ -23,6 +23,7 @@ import { AvantikError, note } from '../errors';
 import { makeMcp } from './mcp';
 import { bare, makeNests } from './nest';
 import { cutRange, hasSource, isCover, source } from './cut';
+import { applyV1Moves, followersIn, followersOf, isV1, packedTargets, relieve, rippleTargets, v1HasMedia, type Place } from './link';
 import { canSpeed, setSpeed } from './speed';
 import { makeClipboard } from './clipboard';
 import { makeGraph } from './graph';
@@ -41,6 +42,8 @@ const ICON = {
 let P: Project; watch(() => P && nst.whole());
 let sel: string | null = null, t = 0, playing = false, playRate = 1, pps = 90, hist: string[] = [], fut: string[] = [], last = '', ks = 1;
 let file: string | null = null, dirty = false, projName = 'Untitled';
+/** invalida trabalhos assíncronos quando outro projeto toma o lugar do atual */
+let projectEpoch = 0;
 /** vários clipes selecionados. `sel` é o principal (o do painel); o conjunto só vale enquanto o contém */
 let multi = new Set<string>();
 /** aninhados: P é sempre a timeline aberta, que pode ser a de dentro de um deles. O projeto inteiro é nst.whole() */
@@ -56,14 +59,24 @@ if (trackH !== 'compact' && trackH !== 'normal' && trackH !== 'expanded') trackH
 { const n = +(localStorage.getItem('pps') || ''); if (n >= 2 && n <= 400) pps = n }
 /** preferências da janela. Não entram no projeto, no desfazer nem na sessão. */
 let prefsOn = false, wantGraph: boolean | null = null, wantTab = '', prefT: any;
+/** modos de edição. Desligados, o projeto e a conexão com o Claude ficam como estavam. */
+let linkOn = localStorage.getItem('link') === '1', packOn = localStorage.getItem('pack') === '1';
+const POOL_SORTS = ['added', 'newest', 'name', 'namez', 'type', 'dur'] as const;
+type PoolSort = (typeof POOL_SORTS)[number];
+const poolSortOf = (v: string | null): PoolSort => (POOL_SORTS as readonly string[]).includes(v || '') ? v as PoolSort : 'added';
+let poolSort = poolSortOf(localStorage.getItem('poolSort'));
+let poolFolder: string | null = null, poolSel: string | null = null;
 function savePrefs() {
   localStorage.setItem('pool', poolOn ? '1' : '0');
+  localStorage.setItem('link', linkOn ? '1' : '0');
+  localStorage.setItem('pack', packOn ? '1' : '0');
+  localStorage.setItem('poolSort', poolSort);
   if (trackH) localStorage.setItem('trackH', trackH); else localStorage.removeItem('trackH');
   localStorage.setItem('layout', lay);
   if (pvw) localStorage.setItem('layoutw', String(Math.round(pvw))); else localStorage.removeItem('layoutw');
   localStorage.setItem('pps', String(Math.round(pps)));
   if (!prefsOn) return;
-  const w = { trackH, pps: Math.round(pps), poolOn, graphOn: graph.isOpen(), libTab: lib.tab(), openSecs: [...openSecs], tab, lay, pvw: pvw || 0 };
+  const w = { trackH, pps: Math.round(pps), poolOn, graphOn: graph.isOpen(), libTab: lib.tab(), openSecs: [...openSecs], tab, lay, pvw: pvw || 0, linkOn, packOn, poolSort };
   clearTimeout(prefT); prefT = setTimeout(() => { api.workspaceSet(w).catch((e: unknown) => note(e, 'APP-004')) }, 450);
 }
 /** ferramenta da timeline. A continua sendo a ação de selecionar para a frente, não uma ferramenta. */
@@ -132,12 +145,13 @@ function matteAt(info: MaskInfo, srcT: number) {
 function fetchMatte(file: string, q: string, i: number) {
   const hk = mattePair(file, q), k = hk + '\0' + i; if (matteFrames.has(k) || matteFlying.has(k)) return;
   const info = matteInfoCache.get(hk); if (!info || matteAt(info, i / info.fps) < 0) return; matteFlying.add(k);
+  const epoch = projectEpoch;
   api.matteFrame(file, q, i / info.fps).then((r: { w: number; h: number; data: Uint8Array } | null) => {
-    matteFlying.delete(k);
+    if (epoch !== projectEpoch) return; matteFlying.delete(k);
     matteFrames.set(k, r?.data ? { w: r.w, h: r.h, px: r.data, i } : { w: 0, h: 0, px: new Uint8Array(), i });
     while (matteFrames.size > 32) matteFrames.delete(matteFrames.keys().next().value!);
     vhost.repaint(); // um quadro vazio também: a prévia estava esperando e tem de mostrar o quadro inteiro
-  }).catch(() => { matteFlying.delete(k); matteFrames.set(k, { w: 0, h: 0, px: new Uint8Array(), i }); vhost.repaint() });
+  }).catch(() => { if (epoch !== projectEpoch) return; matteFlying.delete(k); matteFrames.set(k, { w: 0, h: 0, px: new Uint8Array(), i }); vhost.repaint() });
 }
 function wantMatte(c: Clip, srcT: number, playing: boolean): MaskPx | null | undefined {
   if ((c.type !== 'video' && c.type !== 'image') || !c.p.cut) return null;
@@ -147,8 +161,8 @@ function wantMatte(c: Clip, srcT: number, playing: boolean): MaskPx | null | und
   const hk = mattePair(file, q);
   if (!matteInfoCache.has(hk)) {
     if (!matteFlying.has(hk)) {
-      matteFlying.add(hk);
-      api.matteInfo(file, q).then((info: MaskInfo | null) => { matteFlying.delete(hk); const ok = info?.segs?.length ? info : null; matteInfoCache.set(hk, ok); vhost.repaint(); if (ok) fillMattes() }).catch(() => { matteFlying.delete(hk); matteInfoCache.set(hk, null); vhost.repaint() });
+      matteFlying.add(hk); const epoch = projectEpoch;
+      api.matteInfo(file, q).then((info: MaskInfo | null) => { if (epoch !== projectEpoch) return; matteFlying.delete(hk); const ok = info?.segs?.length ? info : null; matteInfoCache.set(hk, ok); vhost.repaint(); if (ok) fillMattes() }).catch(() => { if (epoch !== projectEpoch) return; matteFlying.delete(hk); matteInfoCache.set(hk, null); vhost.repaint() });
     }
     return undefined;
   }
@@ -497,12 +511,39 @@ function moveTrack(au: boolean, from: number, gap: number) {
   for (const o of P.clips) if (isA(o) === au) o.track = o.track === from ? to : from < o.track && o.track <= to ? o.track - 1 : to <= o.track && o.track < from ? o.track + 1 : o.track;
   eng.build(P); commit(); renderTL(); renderInsp(); draw();
 }
-/** vídeos vão para a pista principal (V1), um depois do outro */
-function placeVideo(c: Clip) {
-  if (P.vt[0]?.lock || P.clips.some(o => !isA(o) && o.track === 0 && !isMedia(o))) insertTrack(0);
-  c.track = 0;
-  if (overlap(0, c.start, c.dur, c.id)) c.start = ft(Math.max(...P.clips.filter(o => !isA(o) && o.track === 0).map(o => o.start + o.dur)));
+/** a V1 aceita encaixe: não está travada e não tem clipe que não seja mídia */
+function v1Open() { return !P.vt[0]?.lock && !P.clips.some(o => !isA(o) && o.track === 0 && !isMedia(o)) }
+function placeMap(): Map<string, Place> { const m = new Map<string, Place>(); for (const c of P.clips) m.set(c.id, { start: c.start, dur: c.dur, track: c.track }); return m }
+function startMap() { const m = new Map<string, number>(); for (const c of P.clips) m.set(c.id, c.start); return m }
+const linkOpts = () => ({ link: linkOn, locked });
+/** seguidor que não cabe fica numa pista nova do mesmo tipo: áudio, legenda ou vídeo */
+function parkClip(c: Clip): number {
+  if (!isA(c) && !!metas(false)[c.track]?.cap) return newCapTrack();
+  if (isA(c)) { const at = P.atracks; insertTrack(at, true); return at }
+  const at = P.tracks; insertTrack(at, false); return at;
 }
+/** com No gaps e mídia na V1, emenda essa pista a partir do zero. A ligação leva os seguidores. */
+function closeGaps() {
+  if (!packOn || !v1HasMedia(P.clips)) return;
+  relieve(P, applyV1Moves(P, packedTargets(P.clips, [], -1, P.fps, startMap(), locked), linkOpts(), placeMap()), parkClip, locked);
+}
+/** põe o clipe na V1. Com No gaps, o instante escolhe a vaga e a pista emenda. Sem isso, quem está na frente abre espaço. */
+function placeOnV1(c: Clip) {
+  c.track = 0;
+  const base = placeMap(); base.set(c.id, { start: c.start, dur: c.dur, track: 0 });
+  const starts = startMap(); starts.set(c.id, c.start);
+  if (packOn) {
+    const targets = packedTargets([...P.clips, c], [c.id], c.start, P.fps, starts, locked);
+    c.start = targets.get(c.id) ?? ft(c.start); targets.delete(c.id);
+    relieve(P, applyV1Moves(P, targets, linkOpts(), base), parkClip, locked); return;
+  }
+  const r = rippleTargets(P.clips, c.start, c.dur, new Set([c.id]), locked, P.fps);
+  if (r === 'blocked') { const ends = P.clips.filter(isV1).map(o => o.start + o.dur); c.start = ft(ends.length ? Math.max(...ends) : c.start); return }
+  if (r !== 'fit') relieve(P, applyV1Moves(P, r, linkOpts(), base), parkClip, locked);
+}
+function landV1(c: Clip) { if (!v1Open()) { insertTrack(0); c.track = 0; return } placeOnV1(c) }
+/** vídeos vão para a pista principal (V1) */
+function placeVideo(c: Clip) { landV1(c) }
 /** lugar na timeline: numa pista ou, com track nulo, numa pista nova no vão `gap` */
 interface At { au: boolean; start: number; track: number | null; gap: number }
 function addClips(list: Clip[], to: At | null = null) {
@@ -511,6 +552,7 @@ function addClips(list: Clip[], to: At | null = null) {
   for (const c of list) {
     const here = to && to.au === isA(c) ? to : null; c.start = here ? here.start : at;
     if (here) {
+      if (!here.au && here.track === 0 && !isA(c)) { landV1(c); P.clips.push(c); continue }
       let k = here.track; if (k === null || k >= nTracks(here.au) || metas(here.au)[k]?.lock || overlap(k, c.start, c.dur, c.id, here.au)) { k = Math.min(here.gap, nTracks(here.au)); insertTrack(k, here.au); here.track = k }
       c.track = k; P.clips.push(c); continue;
     }
@@ -562,23 +604,39 @@ function split(at = t, all = false) {
   for (const c of L) { const b = cutOne(c, at); N.push(b); if (c.id === main) sel = b.id }
   if (!N.some(b => b.id === sel)) sel = N[0].id; multi = new Set(N.map(b => b.id)); eng.build(P); commit(); renderAll();
 }
-/** Q corta do início do clipe até a playhead; W, da playhead até o fim. O vídeo principal fecha o buraco e leva as outras pistas junto, como no Premiere. */
+/** apaga os clipes de outras pistas que começam em [a, b). Pista travada fica. Os filhos de quem sai são reencaixados. */
+function deleteFollowers(a: number, b: number) {
+  const gone = new Set(followersIn(P.clips, a, b).filter(c => !locked(c)).map(c => c.id)); if (!gone.size) return;
+  for (const ch of P.clips) if (ch.parent && gone.has(ch.parent) && !gone.has(ch.id)) reparent(ch, null);
+  P.clips = P.clips.filter(c => !gone.has(c.id));
+  if (sel && gone.has(sel)) sel = null; for (const id of gone) multi.delete(id);
+}
+/** Q apara o começo e deixa o buraco. W, no vídeo principal, ainda fecha o buraco. Nos dois, o trecho tirado da V1 leva os clipes que começam nele. */
 function trimTo(side: 'q' | 'w') {
   const r6 = (v: number) => +v.toFixed(6), T = r6(Math.round(t * P.fps) / P.fps), E = 1e-4, under = P.clips.filter(c => c.start < T - E && c.start + c.dur > T + E), free = under.filter(c => !locked(c));
   const low = (L: Clip[]) => [...L].sort((a, b) => a.track - b.track)[0], chosen = free.filter(c => isSel(c.id));
   const base = low(free.filter(c => c.type === 'video')) || low(free.filter(c => c.type === 'nest')) || low(free.filter(c => c.type === 'audio')), main = chosen.find(c => c.id === sel) || chosen[0] || base || low(free.filter(c => c.type !== 'null' && c.type !== 'fx'));
   if (!main) { toast(under.length ? 'That track is locked' : 'Put the playhead inside a clip'); return }
   const cutIn = (c: Clip, d: number) => { c.start = r6(c.start + d); c.dur = r6(c.dur - d); c.srcIn = r6(srcAt(c, d)); shiftKf(c.kf, -d) };
-  if (main !== base && !(hasSource(main) && base && source(main) === source(base))) { // texto, forma, música…: só apara, sem mexer no resto
-    for (const c of chosen.length ? chosen : [main]) if (side === 'q') cutIn(c, T - c.start); else c.dur = r6(T - c.start);
-    eng.build(P); commit(); renderAll(); return;
+  const plain = side === 'q' || (main !== base && !(hasSource(main) && base && source(main) === source(base)));
+  if (plain) { // Q nunca fecha o buraco. Texto, forma e música também só apararam
+    const jobs: { c: Clip; q: boolean; d: number; span?: [number, number] }[] = [];
+    for (const c of chosen.length ? chosen : [main]) {
+      if (side === 'q') { const d = r6(T - c.start); if (d <= E) continue; jobs.push({ c, q: true, d, span: isV1(c) ? [c.start, r6(c.start + d)] : undefined }) }
+      else { const end = r6(c.start + c.dur); if (end - T <= E) continue; jobs.push({ c, q: false, d: 0, span: isV1(c) ? [T, end] : undefined }) }
+    }
+    if (!jobs.length) { toast('Put the playhead inside a clip'); return }
+    for (const j of jobs) if (j.span) deleteFollowers(j.span[0], j.span[1]);
+    for (const j of jobs) if (P.clips.includes(j.c)) { if (j.q) cutIn(j.c, j.d); else j.c.dur = r6(T - j.c.start) }
+    closeGaps(); eng.build(P); commit(); renderAll(); return;
   }
-  const a = side === 'q' ? main.start : T, b = side === 'q' ? T : r6(main.start + main.dur);
+  const end = r6(main.start + main.dur);
+  if (isV1(main)) deleteFollowers(T, end); // o rabo tirado da V1, antes do corte fechar o buraco
   const uses = new Map<string, number>(); for (const c of P.clips) if (hasSource(c) && source(c)) uses.set(source(c), (uses.get(source(c)) || 0) + 1);
-  // fala e vídeo já cortados perdem o mesmo trecho; música e fundos, usados inteiros uma vez só, seguem contínuos e terminam antes
-  cutRange(P, a, b, { main, locked, reparent, synced: c => hasSource(c) && (c === main || source(c) === source(main) || (uses.get(source(c)) || 0) > 1) });
+  cutRange(P, T, end, { main, locked, reparent, synced: c => hasSource(c) && (c === main || source(c) === source(main) || (uses.get(source(c)) || 0) > 1) });
+  closeGaps();
   if (sel && !cur()) { sel = null; multi = new Set() }
-  eng.build(P); commit(); renderAll(); setTime(r6(a)); follow();
+  eng.build(P); commit(); renderAll(); setTime(T); follow();
 }
 // ---------- aninhados ----------
 /** troca a timeline aberta, sem virar um passo do desfazer */
@@ -616,11 +674,25 @@ function dup() {
   sel = N[main].id; multi = new Set(N.map(b => b.id)); eng.build(P); commit(); renderAll();
 }
 function del(ripple: boolean) {
-  const all = picks(), L = all.filter(c => !locked(c)), gone = new Set(L.map(c => c.id)); if (!L.length) { if (all.length) toast('That track is locked'); return }
+  const all = picks(), L = all.filter(c => !locked(c)); if (!L.length) { if (all.length) toast('That track is locked'); return }
+  const gone = new Set(L.map(c => c.id));
+  if (linkOn) for (const c of L) if (isV1(c) && c.media) for (const f of followersOf(P.clips, c, gone)) if (!locked(f)) gone.add(f.id);
   for (const ch of P.clips.filter(o => o.parent && gone.has(o.parent) && !gone.has(o.id))) reparent(ch, null);
   P.clips = P.clips.filter(o => !gone.has(o.id));
-  if (ripple) for (const c of L.sort((a, b) => b.start - a.start)) for (const o of P.clips) if (isA(o) === isA(c) && o.track === c.track && o.start >= c.start + c.dur - 1e-6) o.start = ft(o.start - c.dur);
-  sel = null; eng.build(P); commit(); renderAll();
+  if (ripple) {
+    const v1 = L.filter(isV1);
+    if (linkOn && !packOn && v1.length) {
+      const base = placeMap(), targets = new Map<string, number>();
+      for (const o of P.clips) if (isV1(o) && !locked(o)) { let d = 0; for (const c of v1) if (o.start >= c.start + c.dur - 1e-6) d += c.dur; if (d > 1e-6) targets.set(o.id, ft(o.start - d)) }
+      relieve(P, applyV1Moves(P, targets, linkOpts(), base), parkClip, locked);
+    }
+    for (const c of L.sort((a, b) => b.start - a.start)) {
+      if (isV1(c) && (packOn || linkOn)) continue;
+      for (const o of P.clips) if (isA(o) === isA(c) && o.track === c.track && o.start >= c.start + c.dur - 1e-6) o.start = ft(o.start - c.dur);
+    }
+  }
+  closeGaps();
+  sel = null; multi = new Set(); eng.build(P); commit(); renderAll();
 }
 function select(id: string | null) { selectMany(id ? [id] : []) }
 function selectMany(ids: string[], main: string | null = ids[ids.length - 1] || null) {
@@ -813,6 +885,8 @@ function dragClip(e: PointerEvent, c: Clip, mode: string) {
   const x0 = cx(e), s0 = c.start, d0 = c.dur, tr0 = c.track, src0 = c.srcIn || 0, sp = rate(c), kf0 = JSON.stringify(c.kf), F = fr(), th = 8 / pps;
   const G = (mode === 'move' ? picks().filter(o => !locked(o)) : [c]).map(o => ({ o, s: o.start, tr: o.track })), ids = new Set(G.map(g => g.o.id)), mine = G.filter(g => isA(g.o) === au), many = picks().length > 1;
   const sMin = Math.min(...G.map(g => g.s)), tMin = Math.min(...mine.map(g => g.tr)), tMax = Math.max(...mine.map(g => g.tr));
+  const baseAll = placeMap(), baseStarts = startMap();
+  const restoreAll = () => { for (const [id, b] of baseAll) { const o = byId(P, id); if (o) { o.start = b.start; o.track = b.track } } };
   const clash = (L = G) => L.some(({ o }) => metas(isA(o))[o.track]?.lock || P.clips.some(q => !ids.has(q.id) && isA(q) === isA(o) && q.track === o.track && o.start < q.start + q.dur - 1e-6 && o.start + o.dur > q.start + 1e-6));
   const snaps = [0, t, ...P.clips.filter(o => !ids.has(o.id)).flatMap(o => [o.start, o.start + o.dur])];
   const sn = (v: number) => { for (const s of snaps) if (Math.abs(v - s) < th) return s; return v };
@@ -821,38 +895,66 @@ function dragClip(e: PointerEvent, c: Clip, mode: string) {
   const lo = Math.max(0, ...nb.filter(o => o.start + o.dur <= s0 + 1e-6).map(o => o.start + o.dur));
   const hi = Math.min(1e9, ...nb.filter(o => o.start >= s0 + d0 - 1e-6).map(o => o.start));
   const md = (c.type === 'video' || c.type === 'audio') && c.media && P.media[c.media]?.dur ? P.media[c.media].dur! : nst.length(c);
-  let moved = false, gap: number | null = null;
+  let moved = false, gap: number | null = null, packed = false, lastFollowers = new Set<string>();
+  /** seguidores do trecho original andam o mesmo tanto. Quem já está na seleção anda com ela. */
+  const linkedShift = (delta: number) => {
+    const out = new Set<string>(); if (!linkOn || Math.abs(delta) < 1e-6) return out;
+    for (const g of G) if (isV1(g.o)) for (const f of followersIn(P.clips, g.s, g.s + g.o.dur)) {
+      if (locked(f) || ids.has(f.id) || out.has(f.id)) continue;
+      const fb = baseAll.get(f.id); if (!fb) continue; f.start = ft(fb.start + delta); f.track = fb.track; out.add(f.id);
+    }
+    return out;
+  };
   const mv = (ev: PointerEvent) => {
     if (!moved && Math.abs(cx(ev) - x0) < 3 && Math.abs(ev.clientY - e.clientY) < 6) return;
     moved = true; const dx = (cx(ev) - x0) / pps; let y: number | null = null;
     if (mode === 'move') {
+      restoreAll();
       const ns = rf(Math.max(0, s0 + dx)), a = sn(ns), b = sn(ns + d0) - d0, dt = Math.max(-sMin, (a !== ns ? a : b !== ns ? b : ns) - s0);
-      for (const g of G) { g.o.start = ft(g.s + dt); g.o.track = g.tr }
-      const s = Math.abs(ev.clientY - e.clientY) < 6 ? null : spotAt(ev.clientY, au); gap = null;
-      if (s) {
-        const d = s.track === null ? 0 : clamp(s.track - tr0, -tMin, nTracks(au) - 1 - tMax); for (const g of mine) g.o.track = g.tr + d;
-        // entre pistas, ou em cima de uma ocupada: abre uma pista nova ali
-        if (s.track === null || (d && clash(mine))) { gap = s.gap; y = s.y; for (const g of mine) g.o.track = g.tr }
+      const spot = Math.abs(ev.clientY - e.clientY) < 6 ? null : spotAt(ev.clientY, au);
+      const onV1 = packOn && isV1(c) && (!spot || spot.track === 0);
+      packed = false; gap = null;
+      if (onV1) { // a vaga é o meio dos outros clipes; a pista emenda, sem voltar para o lugar antigo
+        packed = true; const R = $('#ticks').getBoundingClientRect(), at = sn(rf(Math.max(0, (ev.clientX - R.left) / pps)));
+        const targets = packedTargets(P.clips, G.filter(g => isV1(g.o)).sort((p, q) => p.s - q.s).map(g => g.o.id), at, P.fps, baseStarts, locked);
+        lastFollowers = applyV1Moves(P, targets, linkOpts(), baseAll);
+        const prim = (targets.get(c.id) ?? s0) - s0;
+        for (const g of G) if (!isV1(g.o) && !lastFollowers.has(g.o.id)) { g.o.start = ft(g.s + prim); g.o.track = g.tr; lastFollowers.add(g.o.id) }
+      } else {
+        for (const g of G) { g.o.start = ft(g.s + dt); g.o.track = g.tr }
+        if (spot) {
+          const d = spot.track === null ? 0 : clamp(spot.track - tr0, -tMin, nTracks(au) - 1 - tMax); for (const g of mine) g.o.track = g.tr + d;
+          if (spot.track === null || (d && clash(mine))) { gap = spot.gap; y = spot.y; for (const g of mine) g.o.track = g.tr }
+        }
+        lastFollowers = linkedShift(dt);
       }
     } else if (mode === 'l') {
       const min = Math.max(lo, c.type === 'video' || c.type === 'audio' || c.type === 'nest' ? s0 - src0 / sp : 0);
       const ns = clamp(sn(rf(s0 + dx)), min, s0 + d0 - F), d = ns - s0;
       c.start = ft(ns); c.dur = +(ft(s0 + d0) - c.start).toFixed(6); c.srcIn = +(src0 + d * sp).toFixed(6); c.kf = shiftKf(JSON.parse(kf0), -d);
     } else { const ne = clamp(sn(rf(s0 + d0 + dx)), s0 + F, Math.min(hi, s0 + (md - src0) / sp)); c.dur = +(ft(ne) - s0).toFixed(6) }
-    renderTL(); mark(y); if (gap === null && clash()) for (const { o } of G) $(`.tc[data-id="${o.id}"]`)?.classList.add('bad');
+    renderTL(); mark(y); if (!packed && gap === null && clash()) for (const { o } of G) $(`.tc[data-id="${o.id}"]`)?.classList.add('bad');
     if (G.length <= 8) for (const { o } of G) eng.touch(o); updOverlay(); syncInsp();
   };
   dragLoop(e, mv, () => {
     mark(null); if (!moved) { if (many) select(c.id); return }
+    let packDrop = false;
     if (mode === 'move') {
-      if (clash(gap === null ? G : G.filter(g => isA(g.o) !== au))) { for (const g of G) { g.o.start = g.s; g.o.track = g.tr } toast('There is already a clip there') }
+      if (packed) { relieve(P, lastFollowers, parkClip, locked); packDrop = true }
+      else if (clash(gap === null ? G : G.filter(g => isA(g.o) !== au))) { restoreAll(); toast('There is already a clip there') }
       else if (gap !== null) {
         const at = gap, T = [...new Set(mine.map(g => g.tr))].sort((a, b) => a - b); for (const _ of T) insertTrack(at, au);
         for (const g of mine) g.o.track = at + T.indexOf(g.tr);
-        // a pista de onde o clipe saiu some se ficou vazia e não tem nome
         for (const k of T.map(q => q >= at ? q + T.length : q).reverse()) if (!metas(au)[k]?.name && !P.clips.some(o => isA(o) === au && o.track === k)) cutTrack(k, au);
+        relieve(P, lastFollowers, parkClip, locked);
+        if (packOn && !isA(c) && baseAll.get(c.id)?.track === 0 && c.track !== 0) packDrop = true;
+      } else {
+        relieve(P, lastFollowers, parkClip, locked);
+        if (packOn && !isA(c) && baseAll.get(c.id)?.track === 0 && c.track !== 0) packDrop = true;
       }
     }
+    if ((mode === 'l' || mode === 'r') && isV1(c)) packDrop = true;
+    if (packDrop) closeGaps();
     eng.build(P); commit(); renderTL(); draw();
   });
 }
@@ -868,11 +970,13 @@ function aim(x: number, y: number, au: boolean, dur: number): At {
   const T = $('#ticks').getBoundingClientRect(), th = 8 / pps; let s = Math.max(0, Math.round((x - T.left) / pps * P.fps) / P.fps);
   for (const q of [0, t, ...P.clips.flatMap(o => [o.start, o.start + o.dur])]) if (Math.abs(q - s) < th) { s = q; break }
   const p = spotAt(y, au, true)!, ok = p.track !== null && !metas(au)[p.track]?.lock && !overlap(p.track, s, dur, '', au);
+  // na V1 o clipe entra no meio e empurra os de diante, em vez de abrir uma pista
+  if (!au && p.track === 0 && !metas(false)[0]?.lock && !ok) { mark(null, p.row ? { row: p.row, start: s, dur } : null); return { au, start: ft(s), track: 0, gap: p.gap } }
   mark(ok ? null : p.y, ok ? { row: p.row!, start: s, dur } : null); return { au, start: ft(s), track: ok ? p.track : null, gap: p.gap };
 }
 const overTL = (e: { clientX: number; clientY: number }) => { const r = $('#tl').getBoundingClientRect(); return e.clientX > r.left && e.clientX < r.right && e.clientY > r.top && e.clientY < r.bottom };
 /** arrastar um item da barra lateral: solta na timeline (pista ou vão) ou no palco (posição) */
-function dragNew(e: PointerEvent, label: string, dur: number, drop: (to: At | null, at: number[] | null) => void, au = false) {
+function dragNew(e: PointerEvent, label: string, dur: number, drop: (to: At | null, at: number[] | null, ev?: PointerEvent) => void, au = false, bins = false) {
   if (e.button) return; let moved = false, to: At | null = null; const g = $('#ghost');
   dragLoop(e, ev => {
     if (!moved && Math.hypot(ev.clientX - e.clientX, ev.clientY - e.clientY) < 6) return;
@@ -882,7 +986,8 @@ function dragNew(e: PointerEvent, label: string, dur: number, drop: (to: At | nu
     mark(null); g.hidden = true; document.body.classList.remove('grab'); if (!moved) return;
     const no = (q: Event) => { q.stopPropagation(); q.preventDefault() }; addEventListener('click', no, { capture: true, once: true }); setTimeout(() => removeEventListener('click', no, true), 50); // soltar em cima do botão não conta como clique
     if (ev.type === 'pointercancel') return; const r = $('#stage').getBoundingClientRect(), on = ev.clientX > r.left && ev.clientX < r.right && ev.clientY > r.top && ev.clientY < r.bottom;
-    if (to || on) drop(to, on ? pt(ev).map(Math.round) : null);
+    const bin = bins && (document.elementFromPoint(ev.clientX, ev.clientY) as HTMLElement | null)?.closest('[data-bin]');
+    if (bin) drop(null, null, ev); else if (to || on) drop(to, on ? pt(ev).map(Math.round) : null, ev);
   });
 }
 // botão + entre os nomes das pistas
@@ -1327,8 +1432,18 @@ $('#insp').addEventListener('change', e => {
   if (el.hasAttribute('data-par')) { if (reparent(c, el.value)) { eng.build(P); commit(); renderAll() } else renderInsp(); return }
   if (el.dataset.c === 'start' || el.dataset.c === 'dur') {
     const v = parseFloat(el.value); if (!isFinite(v)) { syncInsp(); return }
+    const prev = c.start, prevDur = c.dur;
     if (el.dataset.c === 'start') c.start = ft(Math.max(0, v)); else c.dur = +clamp(v, fr(), c.type === 'nest' ? Math.max(fr(), nst.length(c) - (c.srcIn || 0)) : 1e9).toFixed(6);
-    if (overlap(c.track, c.start, c.dur, c.id, isA(c))) c.track = freeTrack(c.start, c.dur, c.id, isA(c));
+    if (el.dataset.c === 'start' && isV1(c) && linkOn) {
+      const delta = c.start - prev;
+      if (Math.abs(delta) > 1e-6) {
+        const ids = new Set<string>();
+        for (const f of followersIn(P.clips, prev, prev + prevDur, new Set([c.id]))) if (!locked(f)) { f.start = ft(f.start + delta); ids.add(f.id) }
+        relieve(P, ids, parkClip, locked);
+      }
+    }
+    if (isV1(c) && packOn) closeGaps();
+    else if (overlap(c.track, c.start, c.dur, c.id, isA(c))) c.track = freeTrack(c.start, c.dur, c.id, isA(c));
   }
   if (el.dataset.a) { (c as any)[el.dataset.a].k = el.value; if (el.value === 'type' || el.value === 'blurIn') eng.build(P) }
   if (el.dataset.ad) { const v = parseFloat(el.value); if (isFinite(v)) (c as any)[el.dataset.ad].d = f3(clamp(v, .05, c.dur)) }
@@ -1450,10 +1565,11 @@ function needVoice(id: string): Promise<{ voice: string; rest: string }> {
   const file = P.media[id]?.path; if (!file) return Promise.reject(new AvantikError('AUD-006', 'no file'));
   if (!voicing[id]) {
     const epoch = mediaEpoch; voicePct[id] = 0; voiceHint();
-    voicing[id] = api.voice(file).then((v: { voice: string; rest: string }) => { if (epoch === mediaEpoch) { voiced[id] = v; rebuilt(id); eng.syncMedia(t, playing) } return v }, (e: unknown) => {
+    const task = api.voice(file).then((v: { voice: string; rest: string }) => { if (epoch === mediaEpoch) { voiced[id] = v; rebuilt(id); eng.syncMedia(t, playing) } return v }, (e: unknown) => {
       if (epoch === mediaEpoch) { voiceFail.add(id); const x = AvantikError.from(e, 'AUD-006'); x.about = P.media[id]?.name; tellError(x) }
       throw e;
-    }).finally(() => { delete voicing[id]; delete voicePct[id]; voiceHint() });
+    }).finally(() => { if (voicing[id] === task) { delete voicing[id]; delete voicePct[id] } voiceHint() });
+    voicing[id] = task;
   }
   return voicing[id];
 }
@@ -1491,19 +1607,25 @@ async function proxy(id: string, force = false, epoch = mediaEpoch) {
   R.pct = undefined; R.poster = undefined; rebuilt(id);
 }
 async function addLUTs(paths: string[], c = cur()) {
+  const target = P, epoch = projectEpoch;
   let last = ''; for (const p of paths) {
-    const name = p.split('/').pop()!.replace(/\.cube$/i, ''); try { cubes[p] = parseCube(await api.readLUT(p)) } catch (e) { showError(e, 'IMP-001', name); continue }
-    last = Object.keys(P.luts).find(k => P.luts[k].path === p) || uid(); P.luts[last] = { name, path: p };
+    const name = p.split('/').pop()!.replace(/\.cube$/i, ''); try { cubes[p] = parseCube(await api.readLUT(p)) } catch (e) { if (epoch === projectEpoch && P === target) showError(e, 'IMP-001', name); continue }
+    if (epoch !== projectEpoch || P !== target) return;
+    last = Object.keys(target.luts).find(k => target.luts[k].path === p) || uid(); target.luts[last] = { name, path: p };
   }
-  if (!last) return; if (c && isMedia(c)) { c.p.lut = last; eng.touch(c); vhost.repaint() } else toast('LUT added. Pick it under Effects > Color and LUT on a video or photo'); commit(); renderInsp();
+  if (!last || epoch !== projectEpoch || P !== target) return; if (c && isMedia(c) && target.clips.includes(c)) { c.p.lut = last; eng.touch(c); vhost.repaint() } else toast('LUT added. Pick it under Effects > Color and LUT on a video or photo'); commit(); renderInsp();
 }
-async function importSVG() { const r = await api.openSVG(); if (r) shapes.importSVG(r.text, r.name) }
+async function importSVG() { const target = P, epoch = projectEpoch, r = await api.openSVG(); if (r && epoch === projectEpoch && P === target) shapes.importSVG(r.text, r.name) }
 /** põe um arquivo na janela de mídias (ou acha o que já está lá) */
 async function register(f: { path: string; name: string; kind: string }): Promise<string | null> { try { return await register_(f) } catch (e) { showError(e, 'MED-003', f.name); return null } }
 async function register_(f: { path: string; name: string; kind: string }): Promise<string> {
+  const target = P, epoch = projectEpoch;
   const remember = (m: { name?: string; dur?: number; w?: number; h?: number } | undefined) => { try { lib.noteImport({ path: f.path, name: m?.name || f.name, kind: f.kind, dur: m?.dur, w: m?.w, h: m?.h }) } catch (e) { note(e, 'APP-004') } };
-  const old = Object.keys(P.media).find(k => P.media[k].path === f.path); if (old) { remember(P.media[old]); return old }
-  const m = await measure(f), id = uid(); P.media[id] = m; loadMedia(id); remember(m); return id;
+  const old = Object.keys(target.media).find(k => target.media[k].path === f.path); if (old) { remember(target.media[old]); return old }
+  const m = await measure(f); if (epoch !== projectEpoch || P !== target) return '';
+  const id = uid(); m.added = Date.now();
+  if (poolFolder && (target.bins || []).some(b => b.id === poolFolder)) m.bin = poolFolder;
+  target.media[id] = m; loadMedia(id); remember(m); return id;
 }
 /** lê tamanho e duração, sem mexer no projeto */
 async function measure(f: { path: string; name: string; kind: string }): Promise<any> {
@@ -1519,12 +1641,15 @@ async function measure(f: { path: string; name: string; kind: string }): Promise
 const sizeOf = async (url: string): Promise<[number, number]> => { const im = new Image(); await new Promise<unknown>((k, no) => { im.onload = k; im.onerror = () => no(new AvantikError('MED-003', 'the image did not decode')); im.src = url }); return [im.naturalWidth || 800, im.naturalHeight || 600] };
 /** clipe novo a partir de um item da janela de mídias */
 async function clipOf(id: string): Promise<Clip> {
-  const m: any = P.media[id]; if (!m.w && m.kind !== 'audio') { if (m.kind === 'image') [m.w, m.h] = await sizeOf(ready[id]?.url || m.url || ''); else { const i = await api.info(m.path); m.w = i.w || 1280; m.h = i.h || 720; m.dur ||= i.dur } }
-  if (m.kind === 'audio' && !m.dur && m.path) m.dur = (await api.info(m.path)).dur; const nw = m.w || 1, nh = m.h || 1;
-  const s = m.kind === 'video' ? Math.min(P.W / nw, P.H / nh) : Math.min(1, .6 * P.W / nw, .6 * P.H / nh);
-  return mk(m.kind, { name: m.name, w: Math.round(nw * s), h: Math.round(nh * s), dur: f3(m.kind === 'image' ? 4 : m.dur || 5), media: id }, P.W, P.H);
+  const target = P, epoch = projectEpoch, m: any = target.media[id]; if (!m) throw new AvantikError('MED-003', 'media is no longer in this project');
+  const W = target.W, H = target.H; if (!m.w && m.kind !== 'audio') { if (m.kind === 'image') [m.w, m.h] = await sizeOf(ready[id]?.url || m.url || ''); else { const i = await api.info(m.path); m.w = i.w || 1280; m.h = i.h || 720; m.dur ||= i.dur } }
+  if (m.kind === 'audio' && !m.dur && m.path) m.dur = (await api.info(m.path)).dur;
+  if (epoch !== projectEpoch || P !== target || target.media[id] !== m) throw new AvantikError('MED-003', 'project changed while loading media');
+  const nw = m.w || 1, nh = m.h || 1;
+  const s = m.kind === 'video' ? Math.min(W / nw, H / nh) : Math.min(1, .6 * W / nw, .6 * H / nh);
+  return mk(m.kind, { name: m.name, w: Math.round(nw * s), h: Math.round(nh * s), dur: f3(m.kind === 'image' ? 4 : m.dur || 5), media: id }, W, H);
 }
-async function useMedia(id: string, to: At | null = null, at: number[] | null = null) { let c: Clip; try { c = await clipOf(id) } catch (e) { const x = AvantikError.from(e, 'MED-003'); x.about = P.media[id]?.name; showError(x); return } if (at) { c.p.x = at[0]; c.p.y = at[1] } addClip(c, to) }
+async function useMedia(id: string, to: At | null = null, at: number[] | null = null) { const target = P, epoch = projectEpoch; let c: Clip; try { c = await clipOf(id) } catch (e) { if (epoch === projectEpoch && P === target) { const x = AvantikError.from(e, 'MED-003'); x.about = target.media[id]?.name; showError(x) } return } if (epoch !== projectEpoch || P !== target || !target.media[id]) return; if (at) { c.p.x = at[0]; c.p.y = at[1] } addClip(c, to) }
 
 /* ---------- janela de mídias ---------- */
 const pics: Record<string, string> = {}; let poolOn = localStorage.getItem('pool') !== '0', poolK = 'all', poolQ = '', poolSig = '';
@@ -1537,14 +1662,127 @@ function showCaps(on = !capOn) {
 function showPool(on = !poolOn) { if (on && capOn) { capOn = false; document.body.classList.toggle('capon', false); $('#bcaps').setAttribute('aria-pressed', 'false') } poolOn = on; document.body.classList.toggle('poolon', on); $('#bmedia').setAttribute('aria-pressed', String(on)); savePrefs(); if (P) { poolSig = ''; if (lib.isProject()) renderPool(); else lib.refresh(); layout() } }
 const mmss = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 const ICA = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.800" stroke-linecap="round"><path d="M3 12h2M7 8v8M11 5v14M15 9v6M19 7v10"/></svg>';
+const FOLDER = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M3 6.5h6l2 2H21v9.5H3z"/></svg>';
+let previewId: string | null = null;
+const folderOf = (id: string | null) => id ? (P.bins || []).find(b => b.id === id) || null : null;
+/** abre uma pasta da janela. A busca volta ao que está nessa pasta */
+function openFolder(id: string | null) {
+  poolFolder = id && folderOf(id) ? id : null; poolSel = null;
+  if (poolQ) { poolQ = ''; const inp = $('#poolq') as HTMLInputElement | null; if (inp) inp.value = '' }
+  showPreview(null); renderPool();
+}
+function poolChrome(on: boolean) {
+  $('#poolbar')?.classList.toggle('on', on); $('#poolcrumb')?.classList.toggle('on', on);
+  if (!on) { const box = $('#poolv'); box.classList.remove('on'); box.hidden = true; box.querySelectorAll('video,audio').forEach(el => (el as HTMLMediaElement).pause()) }
+}
+/** a prévia do item escolhido. Não redesenha a lista: isso cortaria o arraste */
+function showPreview(id: string | null) {
+  poolSel = id;
+  for (const el of $$('#pooll .mi[data-mid]')) el.classList.toggle('on', !!id && el.dataset.mid === id);
+  const box = $('#poolv'); if (!box) return;
+  if (!id || !P?.media[id] || !lib.isProject()) {
+    previewId = null; box.querySelectorAll('video,audio').forEach(el => (el as HTMLMediaElement).pause());
+    box.innerHTML = ''; box.hidden = true; box.classList.remove('on'); return;
+  }
+  const wasHidden = box.hidden || !box.classList.contains('on');
+  box.hidden = false; box.classList.add('on');
+  if (previewId === id && box.childElementCount) { if (wasHidden) { const m = box.querySelector('video,audio') as HTMLMediaElement | null; void m?.play().catch(() => {}) } return }
+  previewId = id; const m = P.media[id], src = m.path ? api.fileUrl(m.path) : (m.url || '');
+  if (!src) { box.innerHTML = ''; return }
+  if (m.kind === 'image') box.innerHTML = `<img src="${esc(src)}" alt="">`;
+  else if (m.kind === 'video') box.innerHTML = `<video src="${esc(src)}" controls muted autoplay playsinline></video>`;
+  else box.innerHTML = `<audio src="${esc(src)}" controls autoplay></audio>`;
+}
+function syncModes() {
+  $('#blink')?.setAttribute('aria-pressed', String(linkOn));
+  $('#bpack')?.setAttribute('aria-pressed', String(packOn));
+  const s = $('#poolsort') as HTMLSelectElement | null; if (s && s.value !== poolSort) s.value = poolSort;
+}
+function setLink(on: boolean) { linkOn = on; syncModes(); savePrefs() }
+/** ligar No gaps emenda a V1 na hora, num passo só do desfazer. Abrir um projeto não emenda */
+function setPack(on: boolean) { packOn = on; syncModes(); savePrefs(); if (!on || !P) return; closeGaps(); eng.build(P); commit(); renderAll() }
+function renderCrumbs() {
+  const el = $('#poolcrumb'); if (!el) return;
+  const up: { id: string; name: string }[] = [], seen = new Set<string>(); let id = poolFolder;
+  while (id && !seen.has(id)) { seen.add(id); const b = folderOf(id); if (!b) break; up.unshift(b); id = b.parent }
+  const chain = [{ id: '', name: 'Media' }, ...up];
+  el.innerHTML = chain.map((b, i) => { const name = `<span class="mn">${esc(b.name)}</span>`, last = i === chain.length - 1; return last ? `<b aria-current="page">${name}</b>` : `<button type="button" data-fold="${b.id || 'root'}">${name}</button><i aria-hidden="true">›</i>` }).join('');
+}
+async function newFolder() {
+  const n = await askText('New folder', '', 'Folders only organize the media window of this project.'); if (n === null) return;
+  const name = n.trim().slice(0, 80) || 'Folder', parent = poolFolder && folderOf(poolFolder) ? poolFolder : null;
+  (P.bins ||= []).push({ id: uid(), name, parent }); commit();
+}
+async function renameFolder(id: string) {
+  const b = folderOf(id); if (!b) return; const n = await askText('Rename folder', b.name, 'This only changes the folder name.'); if (n === null) return;
+  const name = n.trim().slice(0, 80); if (!name || name === b.name) return; b.name = name; commit();
+}
+/** apaga a pasta. O que estava nela, e as pastas de dentro, sobem para a pasta de cima. A mídia não sai do projeto */
+function deleteFolder(id: string) {
+  const list = P.bins; if (!list) return; const b = list.find(x => x.id === id); if (!b) return; const parent = b.parent;
+  for (const k of list) if (k.parent === id) k.parent = parent;
+  for (const m of Object.values(P.media)) if (m.bin === id) { if (parent) m.bin = parent; else delete m.bin }
+  const rest = list.filter(x => x.id !== id); if (rest.length) P.bins = rest; else delete P.bins;
+  if (poolFolder === id) poolFolder = parent; commit();
+}
+function moveToBin(id: string, bin: string | null) {
+  const m = P.media[id]; if (!m || (bin && !folderOf(bin))) return; if ((m.bin || null) === bin) return;
+  if (bin) m.bin = bin; else delete m.bin; commit();
+}
+function folderMenu(e: MouseEvent, id: string) {
+  if (!folderOf(id)) return;
+  openMenu(e.clientX, e.clientY, [
+    { label: 'Open', run: () => openFolder(id) },
+    { label: 'Rename folder', run: () => { void renameFolder(id) } },
+    { label: 'Delete folder', run: () => deleteFolder(id) },
+  ]);
+}
+/** soltar mídia do mesmo tipo em cima de um clipe troca o arquivo. Mais curta que o clipe: avisa e não troca, nem insere */
+function tryReplace(id: string, ev: PointerEvent): boolean {
+  const tile = (document.elementFromPoint(ev.clientX, ev.clientY) as HTMLElement | null)?.closest('.tc[data-id]') as HTMLElement | null;
+  if (!tile) return false; const c = byId(P, tile.dataset.id), m = P.media[id];
+  if (!c?.media || !m || m.kind !== c.type) return false;
+  if (locked(c)) { toast('That track is locked'); return true }
+  if (c.media === id) return true;
+  if (m.kind !== 'image') {
+    const have = m.dur || 0, need = c.dur * rate(c);
+    if (have + 1 / P.fps < need) {
+      const p = document.createElement('p'), s = document.createElement('span');
+      s.className = 'mn'; s.setAttribute('translate', 'no'); s.textContent = m.name;
+      p.append(s, document.createTextNode(` is shorter than this clip (${have.toFixed(2)} s of media, ${need.toFixed(2)} s needed), so it was not replaced.`));
+      dialog('Shorter media', [p], [['OK', closeDlg, true]]); return true;
+    }
+  }
+  const old = P.media[c.media]; c.media = id; if (m.kind !== 'image') c.srcIn = 0; if (old && c.name === old.name) c.name = m.name;
+  loadMedia(id); eng.touch(c); eng.build(P); commit(); renderAll(); toast('Replaced the clip media'); return true;
+}
 function renderPool() {
-  if (!poolOn || !P || !lib.isProject()) return; const use: Record<string, number> = {}; for (const c of nst.seqs().flatMap(q => q.clips)) if (c.media) use[c.media] = (use[c.media] || 0) + 1;
-  const all = Object.entries(P.media), L = all.filter(([, m]) => (poolK === 'all' || m.kind === poolK) && m.name.toLowerCase().includes(poolQ.toLowerCase()));
-  const sig = JSON.stringify([poolK, poolQ, all.length, L.map(([id, m]) => [id, m.name, use[id], pics[id], ready[id]?.err, ready[id]?.miss, m.dur])]); if (sig === poolSig) return; poolSig = sig;
+  if (!poolOn || !P || !lib.isProject()) return; poolChrome(true);
+  if (poolFolder && !folderOf(poolFolder)) poolFolder = null;
+  const use: Record<string, number> = {}; for (const c of nst.seqs().flatMap(q => q.clips)) if (c.media) use[c.media] = (use[c.media] || 0) + 1;
+  const all = Object.entries(P.media), q = poolQ.toLowerCase(), scoped = !q && poolK === 'all';
+  const folders = (poolK === 'all' ? (P.bins || []) : []).filter(b => b.name.toLowerCase().includes(q) && (scoped ? b.parent === poolFolder : true)).sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }) || a.id.localeCompare(b.id));
+  const order = new Map(all.map(([id], i) => [id, i])), num = (id: string, m: { added?: number }) => m.added ?? order.get(id)!;
+  const L = all.filter(([, m]) => (poolK === 'all' || m.kind === poolK) && m.name.toLowerCase().includes(q) && (scoped ? (m.bin || null) === poolFolder : true));
+  L.sort((a, b) => {
+    const [ia, ma] = a, [ib, mb] = b; let d = 0;
+    if (poolSort === 'name') d = ma.name.localeCompare(mb.name, undefined, { sensitivity: 'base' });
+    else if (poolSort === 'namez') d = mb.name.localeCompare(ma.name, undefined, { sensitivity: 'base' });
+    else if (poolSort === 'type') d = ma.kind.localeCompare(mb.kind) || ma.name.localeCompare(mb.name, undefined, { sensitivity: 'base' });
+    else if (poolSort === 'dur') d = (ma.kind === 'image' ? 0 : ma.dur || 0) - (mb.kind === 'image' ? 0 : mb.dur || 0) || ma.name.localeCompare(mb.name, undefined, { sensitivity: 'base' });
+    else if (poolSort === 'newest') d = num(ib, mb) - num(ia, ma);
+    else d = num(ia, ma) - num(ib, mb);
+    return d || ia.localeCompare(ib);
+  });
+  const sig = JSON.stringify([poolK, poolQ, poolSort, poolFolder, (P.bins || []).map(b => [b.id, b.name, b.parent]), folders.map(b => b.id), L.map(([id, m]) => [id, m.name, m.bin || '', m.added || 0, use[id] || 0, pics[id] || '', ready[id]?.err || '', ready[id]?.miss ? 1 : 0, m.dur || 0])]);
+  const paint = () => { if (poolSel && !P.media[poolSel]) poolSel = null; showPreview(poolSel) };
+  if (sig === poolSig) { paint(); return } poolSig = sig;
   $('#poolk').innerHTML = [['all', 'All'], ['video', 'Video'], ['image', 'Photo'], ['audio', 'Audio']].map(([k, l]) => `<button data-pk="${k}" aria-pressed="${k === poolK}">${l}</button>`).join('');
-  $('#poolx').hidden = !all.some(([id]) => !use[id]);
-  $('#pooll').innerHTML = L.map(([id, m]) => { const pic = pics[id] || (m.kind === 'image' ? m.url : ''), e = ready[id]?.err; return `<div class="mi" role="button" tabindex="0" data-mid="${esc(id)}" title="${esc(m.name)}${e ? ' — ' + esc(e) : ''}"><span class="th">${pic ? `<img src="${esc(pic)}" alt="" draggable="false">` : m.kind === 'audio' ? ICA : ''}${m.dur && m.kind !== 'image' ? `<em>${mmss(m.dur)}</em>` : ''}${use[id] ? `<b title="Used in ${use[id]} ${use[id] > 1 ? 'clips' : 'clip'}">${use[id]}</b>` : ''}${e ? `<u>${ready[id].miss ? 'missing' : 'error'}</u>` : ''}<button data-add-m title="Add at the playhead" aria-label="Add ${esc(m.name)} at the playhead">+</button><button data-rm-m title="Remove from the project" aria-label="Remove ${esc(m.name)} from the project">×</button></span><span class="mn">${esc(m.name)}</span></div>` }).join('')
-    || `<p class="hint">${all.length ? 'Nothing matches this filter.' : 'Import videos, photos and sounds, or drop them here. Then drag them to the timeline or the preview.'}</p>`;
+  $('#poolx').hidden = !all.some(([id]) => !use[id]); renderCrumbs();
+  const tiles = folders.map(b => `<div class="mi folder" role="button" tabindex="0" data-bin="${esc(b.id)}" title="${esc(b.name)}"><span class="th">${FOLDER}</span><span class="mn">${esc(b.name)}</span></div>`).join('');
+  const items = L.map(([id, m]) => { const pic = pics[id] || (m.kind === 'image' ? m.url : ''), e = ready[id]?.err; return `<div class="mi${poolSel === id ? ' on' : ''}" role="button" tabindex="0" data-mid="${esc(id)}" title="${esc(m.name)}${e ? ' — ' + esc(e) : ''}"><span class="th">${pic ? `<img src="${esc(pic)}" alt="" draggable="false">` : m.kind === 'audio' ? ICA : ''}${m.dur && m.kind !== 'image' ? `<em>${mmss(m.dur)}</em>` : ''}${use[id] ? `<b title="Used in ${use[id]} ${use[id] > 1 ? 'clips' : 'clip'}">${use[id]}</b>` : ''}${e ? `<u>${ready[id].miss ? 'missing' : 'error'}</u>` : ''}<button data-add-m title="Add at the playhead" aria-label="Add ${esc(m.name)} at the playhead">+</button><button data-rm-m title="Remove from the project" aria-label="Remove ${esc(m.name)} from the project">×</button></span><span class="mn">${esc(m.name)}</span></div>` }).join('');
+  const hint = !all.length && !(P.bins || []).length ? 'Import videos, photos and sounds, or drop them here. Then drag them to the timeline or the preview.' : (q || poolK !== 'all' ? 'Nothing matches this filter.' : 'This folder is empty.');
+  $('#pooll').innerHTML = tiles + items || `<p class="hint">${hint}</p>`; paint();
 }
 function rmMedia(ids: string[]) {
   const out = (c: Clip) => !!c.media && ids.includes(c.media), C = nst.seqs().flatMap(q => q.clips.filter(out)), go = () => { closeDlg(); for (const q of nst.seqs()) { const gone = new Set(q.clips.filter(out).map(c => c.id)); if (!gone.size) continue; q.clips = q.clips.filter(c => !gone.has(c.id)); for (const c of q.clips) if (c.parent && gone.has(c.parent)) c.parent = null } for (const id of ids) delete P.media[id]; if (sel && !cur()) select(null); eng.build(P); commit(); renderAll() };
@@ -1552,45 +1790,79 @@ function rmMedia(ids: string[]) {
   dialog('Remove media', [`<p>${esc(P.media[ids[0]].name)} is used in ${C.length} ${C.length > 1 ? 'clips' : 'clip'} on the timeline. Removing it also deletes ${C.length > 1 ? 'those clips' : 'that clip'}. The file on disk stays where it is.</p>`], [['Cancel', closeDlg], ['Remove', go, true]]);
 }
 /** importar para a janela, sem mexer na timeline */
+async function chooseMediaImport(toPool = true, to: At | null = null) {
+  const epoch = projectEpoch, target = P;
+  const list = await api.importMedia();
+  if (epoch !== projectEpoch || P !== target || !list?.length) return;
+  if (toPool) await importPool(list); else await addMediaFiles(list, to);
+}
 async function importPool(list: { path: string; name: string; kind: string }[]) {
-  showPool(true); let n = 0; const rest: typeof list = []; for (const f of list) if (['image', 'video', 'audio'].includes(f.kind)) { if (await register(f)) n++ } else rest.push(f);
-  if (rest.length) await addMediaFiles(rest); if (n) { commit(); renderPool(); toast(`${n} ${n > 1 ? 'files' : 'file'} in the media window`) }
+  const epoch = projectEpoch, target = P; showPool(true); let n = 0; const rest: typeof list = []; for (const f of list) if (['image', 'video', 'audio'].includes(f.kind)) { if (await register(f)) n++; if (epoch !== projectEpoch || P !== target) return } else rest.push(f);
+  if (rest.length) await addMediaFiles(rest); if (epoch !== projectEpoch || P !== target) return; if (n) { commit(); renderPool(); toast(`${n} ${n > 1 ? 'files' : 'file'} in the media window`) }
 }
 $('#pool').addEventListener('click', async e => {
   const g = e.target as HTMLElement, it = g.closest('[data-mid]') as HTMLElement | null, k = g.closest('[data-pk]') as HTMLElement | null;
   if (g.id === 'poolc') return showPool(false);
   if (lib.onClick(e)) return;
-  if (k) { poolK = k.dataset.pk!; return renderPool() } if (g.id === 'pooli') return importPool(await api.importMedia());
+  const fold = g.closest('[data-fold]') as HTMLElement | null;
+  if (fold) return openFolder(fold.dataset.fold === 'root' ? null : fold.dataset.fold || null);
+  const bin = g.closest('[data-bin]') as HTMLElement | null;
+  if (bin && !g.closest('button')) return openFolder(bin.dataset.bin || null);
+  if (k) { poolK = k.dataset.pk!; return renderPool() } if (g.id === 'pooli') return chooseMediaImport(true)
   if (g.id === 'poolx') { const u = new Set(nst.seqs().flatMap(q => q.clips.map(c => c.media))); return rmMedia(Object.keys(P.media).filter(id => !u.has(id))) }
   if (it && g.closest('[data-add-m]')) return useMedia(it.dataset.mid!); if (it && g.closest('[data-rm-m]')) return rmMedia([it.dataset.mid!]);
 });
 $('#pool').addEventListener('dblclick', e => { if (!lib.isProject()) return; const g = e.target as HTMLElement, it = g.closest('[data-mid]') as HTMLElement | null; if (it && !g.closest('button')) useMedia(it.dataset.mid!) });
-$('#pool').addEventListener('keydown', e => { if (!lib.isProject()) return; const g = e.target as HTMLElement; if (g.dataset.mid && (e.key === 'Enter' || e.key === 'Delete' || e.key === 'Backspace')) { e.preventDefault(); e.stopPropagation(); if (e.key === 'Enter') useMedia(g.dataset.mid); else rmMedia([g.dataset.mid]) } });
+$('#pool').addEventListener('keydown', e => {
+  if (!lib.isProject()) return; const g = e.target as HTMLElement;
+  if (g.dataset.bin && e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); openFolder(g.dataset.bin); return }
+  if (g.dataset.mid && (e.key === 'Enter' || e.key === 'Delete' || e.key === 'Backspace')) { e.preventDefault(); e.stopPropagation(); if (e.key === 'Enter') useMedia(g.dataset.mid); else rmMedia([g.dataset.mid]) }
+});
 $('#poolq').addEventListener('input', e => { poolQ = (e.target as HTMLInputElement).value; if (lib.isProject()) renderPool(); else lib.render() });
-$('#pooll').addEventListener('pointerdown', e => { if (!lib.isProject() || e.button) return; const g = e.target as HTMLElement, it = g.closest('[data-mid]') as HTMLElement | null; if (!it || g.closest('button')) return; const id = it.dataset.mid!, m = P.media[id]; dragNew(e, m.name, m.kind === 'image' ? 4 : m.dur || 5, (to, at) => useMedia(id, to, at), m.kind === 'audio') });
+$('#pooll').addEventListener('pointerdown', e => {
+  if (!lib.isProject() || e.button) return; const g = e.target as HTMLElement;
+  if (g.closest('button') || g.closest('[data-bin]')) return;
+  const it = g.closest('[data-mid]') as HTMLElement | null; if (!it) return; const id = it.dataset.mid!, m = P.media[id]; if (!m) return; showPreview(id);
+  dragNew(e, m.name, m.kind === 'image' ? 4 : m.dur || 5, (to, at, ev) => {
+    if (ev) {
+      const hit = document.elementFromPoint(ev.clientX, ev.clientY) as HTMLElement | null;
+      const bin = hit?.closest('[data-bin]') as HTMLElement | null;
+      if (bin?.dataset.bin) { moveToBin(id, bin.dataset.bin); return }
+      if (tryReplace(id, ev)) return;
+    }
+    void useMedia(id, to, at);
+  }, m.kind === 'audio', true);
+});
+$('#blink').onclick = () => setLink(!linkOn);
+$('#bpack').onclick = () => setPack(!packOn);
+$('#poolsort').addEventListener('change', () => { poolSort = poolSortOf(($('#poolsort') as HTMLSelectElement).value); savePrefs(); if (P) renderPool() });
+$('#poolnew').onclick = () => { void newFolder() };
 const overPool = (e: { clientX: number; clientY: number }) => { if (!poolOn) return false; const r = $('#pool').getBoundingClientRect(); return e.clientX >= r.left && e.clientX < r.right && e.clientY >= r.top && e.clientY < r.bottom };
 
 async function addMediaFiles(list: { path: string; name: string; kind: string }[], to: At | null = null) {
+  const epoch = projectEpoch, target = P;
   for (const f of list as (typeof list[0] & { fault_?: any })[]) {
+    if (epoch !== projectEpoch || P !== target) return;
     if (f.fault_) { showError(AvantikError.of(f.fault_)); continue }
-    if (f.kind === 'project') { await openPath(f.path); continue }
+    if (f.kind === 'project') { await openPath(f.path); if (epoch !== projectEpoch || P !== target) return; continue }
     if (f.kind === 'csv') { try { setCSV(await api.readText(f.path), f.name) } catch (e) { showError(e, 'IMP-007', f.name) } continue }
     if (f.kind === 'font') { P.fonts.push({ family: f.name.replace(/\.(ttf|otf|woff2?)$/i, '').replace(/[-_]+/g, ' '), path: f.path, url: api.fileUrl(f.path) }); eng.build(P); commit(); toast('Font imported: ' + P.fonts[P.fonts.length - 1].family); continue }
     if (f.kind === 'lut') { await addLUTs([f.path]); continue }
     if (!f.kind) { showError('not a known media file', 'MED-002', f.name); continue }
-    const id = await register(f); if (!id) continue; const c = await clipOf(id); // register já leu o tamanho e a duração
+    const id = await register(f); if (epoch !== projectEpoch || P !== target) return; if (!id) continue; const c = await clipOf(id); if (epoch !== projectEpoch || P !== target) return; // register já leu o tamanho e a duração
     const here = to && to.au === isA(c) ? to : null; addClip(c, here); if (here) { here.start = ft(c.start + c.dur); here.track = c.track } // os próximos entram em seguida
   }
 }
-async function importCSV() { const r = await api.openCSV(); if (r) setCSV(r.text, r.name) }
+async function importCSV() { const target = P, epoch = projectEpoch, r = await api.openCSV(); if (r && epoch === projectEpoch && P === target) setCSV(r.text, r.name) }
 function setCSV(text: string, name: string) {
   const rows = parseCSV(text); if (!rows.length) { showError('no rows', 'IMP-005', name); return }
   P.data = { cols: rows[0].map(s => s.trim()), rows: rows.slice(1), row: 0, name };
   eng.build(P); commit(); sel = null; renderInsp(); toast(`Spreadsheet with ${P.data.rows.length} rows and ${P.data.cols.length} columns`);
 }
 async function importFont() {
-  const list = await api.importFont();
-  for (const f of list) P.fonts.push({ family: f.family, path: f.path, url: api.fileUrl(f.path) });
+  const target = P, epoch = projectEpoch, list = await api.importFont();
+  if (epoch !== projectEpoch || P !== target) return;
+  for (const f of list) target.fonts.push({ family: f.family, path: f.path, url: api.fileUrl(f.path) });
   if (list.length) { eng.build(P); commit(); renderInsp(); toast('Font imported: ' + list[0].family + '. It shows at the top of the font list') }
 }
 /** chamado pelo processo principal, que tem permissão para listar as fontes */
@@ -1612,10 +1884,11 @@ addEventListener('dragover', e => { e.preventDefault(); const on = overTL(e), op
 addEventListener('dragleave', e => { if (!e.relatedTarget) { $('#drop').hidden = true; mark(null) } });
 addEventListener('drop', async e => {
   e.preventDefault(); $('#drop').hidden = true; $('#pool').classList.remove('over'); const op = overPool(e), to = overTL(e) ? aim(e.clientX, e.clientY, dragAu(e), 1 / P.fps) : null; mark(null);
+  const epoch = projectEpoch, target = P;
   const paths = [...(e.dataTransfer?.files || [])].map(f => api.pathOf(f)).filter(Boolean);
   if (paths.length) {
     if (op && !lib.isProject()) { if (lib.tab() === 'favorites') await lib.addDropped(paths); else toast('Switch to Project or Favorites to drop files here') }
-    else { const L = await api.classify(paths); if (op) importPool(L); else addMediaFiles(L, to) }
+    else { const L = await api.classify(paths); if (epoch !== projectEpoch || P !== target) return; if (op) importPool(L); else addMediaFiles(L, to) }
   }
 });
 
@@ -1698,7 +1971,7 @@ async function autosaveDisk() {
 setInterval(autosaveDisk, 60_000);
 /** põe na tela um estado não salvo do projeto atual */
 async function loadUnsaved(text: string) {
-  const J = JSON.parse(text); await relink(J, file); nst.load(normProject(J)); fresh(); dirty = true; autosave(); updBtns(); for (const id of Object.keys(P.media)) loadMedia(id);
+  const J = JSON.parse(text); await relink(J, file); const next = normProject(J); releaseProjectResources(); nst.load(next); fresh(); dirty = true; autosave(); updBtns(); for (const id of Object.keys(P.media)) loadMedia(id);
 }
 /** há um estado mais novo que o arquivo salvo? Oferece de volta. mem: a sessão guardada pelo app, com mudanças não salvas */
 async function offerRecovery(crashed: boolean, mem: { text: string; at: number } | null = null) {
@@ -1736,7 +2009,9 @@ async function relink(J: any, path: string | null) {
   for (const m of L) if (N[m.path]) { m.path = N[m.path]; if (m.url) m.url = api.fileUrl(m.path) }
 }
 async function openText(text: string, path: string | null, crashed = false) {
-  try { const J = JSON.parse(text); if (!Array.isArray((J?.proj || J)?.clips)) throw new Error('no clips list'); await relink(J, path); nst.load(normProject(J)) } catch (e) { showError(e, 'PRJ-002', path?.split('/').pop()); if (!P && !crashed) newProject(); return false }
+  let next: Project;
+  try { const J = JSON.parse(text); if (!Array.isArray((J?.proj || J)?.clips)) throw new Error('no clips list'); await relink(J, path); next = normProject(J) } catch (e) { showError(e, 'PRJ-002', path?.split('/').pop()); if (!P && !crashed) newProject(); return false }
+  releaseProjectResources(); nst.load(next);
   if (path?.endsWith('.autosave.json')) path = null; // aberto à mão: ao salvar, pede um nome
   file = path; projName = path ? (cleanName(stemOf(path)) || 'Untitled') : 'Untitled'; fresh(); if (path) api.addRecent(path);
   for (const id of Object.keys(P.media)) loadMedia(id);
@@ -1751,7 +2026,7 @@ async function recoverCrash(down: { file: string | null }) {
   // a sessão pode estar atrasada: se o arquivo salvo é mais novo, vale o arquivo
   if (disk && (!s?.proj || s.file !== disk.path || disk.at >= (s.at || 0))) { if (await openText(disk.text, disk.path, true)) return }
   if (s?.proj) {
-    file = s.file ? await api.findProject(s.file) : null; await relink(s.proj, file); nst.load(normProject(s.proj)); fresh();
+    file = s.file ? await api.findProject(s.file) : null; await relink(s.proj, file); const next = normProject(s.proj); releaseProjectResources(); nst.load(next); fresh();
     if (s.dirty) { dirty = true; autosave(); updBtns() }
     for (const id of Object.keys(P.media)) loadMedia(id);
     await offerRecovery(true, s.dirty ? { text: last, at: s.at || 0 } : null);
@@ -1760,8 +2035,18 @@ async function recoverCrash(down: { file: string | null }) {
   newProject({ session: false }); if (which) { file = which; api.current(file) }
   await offerRecovery(true);
 }
-function fresh(opt?: { session?: boolean }) { api.current(file); diskSnap = ''; sel = null; t = 0; hist = []; fut = []; last = snap(); dirty = false; eng.build(P); updBtns(); if (opt?.session !== false) autosave(); fit(); renderAll(); setTime(0) }
-function newProject(opt?: { session?: boolean }) { const W = P && nst.whole(); nst.load(normProject({ W: W?.W || 1920, H: W?.H || 1080, fps: 30, bg: '#101014', tracks: 3, clips: [] })); file = null; projName = 'Untitled'; fresh(opt) }
+function releaseProjectResources() {
+  if (P) { if (playing) pause(); shapes.stop(); stopTrack() }
+  else { playing = false; trackGen++; trackRun = null }
+  cutGen++; cutRun = null; fillKey = ''; fillFail = ''; api.matteCancel();
+  projectEpoch++; mediaEpoch++;
+  for (const R of [ready, peaks, films, pics, voiced, voicing, voicePct] as Record<string, unknown>[]) for (const id of Object.keys(R)) delete R[id];
+  voiceFail.clear(); matteInfoCache.clear(); matteFrames.clear(); matteFlying.clear(); poolSig = '';
+  vhost.reset(); eng.release();
+}
+function fresh(opt?: { session?: boolean }) {
+  api.current(file); diskSnap = ''; sel = null; poolFolder = null; poolSel = null; t = 0; hist = []; fut = []; last = snap(); dirty = false; eng.build(P); updBtns(); if (opt?.session !== false) autosave(); fit(); renderAll(); setTime(0) }
+function newProject(opt?: { session?: boolean }) { const W = P && nst.whole(), next = normProject({ W: W?.W || 1920, H: W?.H || 1080, fps: 30, bg: '#101014', tracks: 3, clips: [] }); releaseProjectResources(); nst.load(next); file = null; projName = 'Untitled'; fresh(opt) }
 
 /* ---------- exportar ---------- */
 /** legendas em texto (.txt, uma por linha) ou com os tempos (.srt) */
@@ -1984,7 +2269,7 @@ pop.onclick = e => { const b = (e.target as HTMLElement).closest('button'); if (
 for (const b of $$('#tools [data-add]')) b.onclick = () => addClip(fresh_(b));
 for (const box of [pop, $('#tools')]) box.addEventListener('pointerdown', e => {
   const b = (e.target as HTMLElement).closest('[data-add],[data-lib],#bmedia') as HTMLElement | null; if (!b) return;
-  if (b.id === 'bmedia') return dragNew(e, 'Media', 3, async to => addMediaFiles(await api.importMedia(), to)); // solta no lugar e depois escolhe o arquivo
+  if (b.id === 'bmedia') return dragNew(e, 'Media', 3, async to => chooseMediaImport(false, to)); // solta no lugar e depois escolhe o arquivo
   dragNew(e, b.title && !b.querySelector('span') ? b.title : b.textContent!.trim(), 3, (to, at) => { const c = fresh_(b); if (at) { c.p.x = at[0]; c.p.y = at[1] } addClip(c, to) });
 });
 addEventListener('pointerdown', e => { if (!pop.hidden && !(e.target as HTMLElement).closest('#pop,#bshapes')) pop.hidden = true }, true);
@@ -2051,7 +2336,7 @@ api.onMenu(async (cmd: string) => {
   if (cmd === 'open') return open();
   if (cmd === 'save') return save();
   if (cmd === 'saveAs') return save(true);
-  if (cmd === 'import') return importPool(await api.importMedia());
+  if (cmd === 'import') return chooseMediaImport(true);
   if (cmd === 'search') { lib.search(); return }
   if (cmd === 'favorites') { showPool(true); lib.show('favorites'); return }
   if (cmd === 'presets') { showPool(true); lib.show('presets'); return }
@@ -2095,7 +2380,7 @@ function easeHere(k: string) {
 }
 function fullPreview() { (document.fullscreenElement ? document.exitFullscreen() : $('#wrap').requestFullscreen()).catch(e => note(e, 'APP-001')) }
 const board = makeClipboard({
-  P: () => P, t: () => t, picks, cur, locked, del: () => del(false), overlap, freeTrack, nTracks, lockedTrack: (i, au) => !!metas(au)[i]?.lock, open: () => nst.depth() ? nst.trail().map(c => c.nest!) : [], loadMedia, toast,
+  P: () => P, t: () => t, picks, cur, locked, del: () => del(false), overlap, freeTrack, nTracks, lockedTrack: (i, au) => !!metas(au)[i]?.lock, fitV1: c => { if (!v1Open()) return false; placeOnV1(c); return true }, open: () => nst.depth() ? nst.trail().map(c => c.nest!) : [], loadMedia, toast,
   done: ids => { eng.build(P); sel = ids[ids.length - 1] || null; multi = new Set(ids); commit(); renderAll() }, idle: () => !inField() && !errorOpen() && !$('#dlg').classList.contains('on') && !getSelection()?.toString(),
 });
 type MenuItem = { label: string; kbd?: string; run: () => void } | 'sep';
@@ -2168,20 +2453,25 @@ function emptyMenu(e: MouseEvent, au: boolean, i: number) {
   openMenu(e.clientX, e.clientY, items);
 }
 async function insertMediaAt(au: boolean, i: number, x: number) {
+  const epoch = projectEpoch, target = P;
   let list: { path: string; name: string; kind: string }[] = [];
   try { list = await api.importMedia() } catch (err) { showError(err, 'MED-003'); return }
-  if (!list?.length) return;
+  if (epoch !== projectEpoch || P !== target || !list?.length) return;
   const start = timeAt(x), lockedHere = !!metas(au)[i]?.lock;
   addMediaFiles(list, { au, start, track: lockedHere ? null : i, gap: au ? i + 1 : i });
 }
 function mediaMenu(e: MouseEvent, id: string) {
   const m = P.media[id]; if (!m) return;
+  const moves: MenuItem[] = [];
+  if (m.bin) moves.push({ label: 'Move into folder: Media', run: () => moveToBin(id, null) });
+  for (const b of [...(P.bins || [])].sort((a, c) => a.name.localeCompare(c.name, undefined, { sensitivity: 'base' }))) if (b.id !== m.bin) moves.push({ label: `Move into folder: ${b.name}`, run: () => moveToBin(id, b.id) });
   const items: MenuItem[] = [
     { label: 'Add to timeline', kbd: 'Enter', run: () => { void useMedia(id) } },
     ...(m.path ? [{ label: 'Reveal in Finder', run: () => api.reveal(m.path!) } as MenuItem] : []),
     ...(m.path && (m.kind === 'image' || m.kind === 'video' || m.kind === 'audio') ? [{ label: 'Add to Favorites', run: () => { void lib.addDropped([m.path!]) } } as MenuItem] : []),
     { label: 'Rename', run: () => { void renameMedia(id) } },
     { label: 'Show media information', run: () => { void mediaInfo(id) } },
+    ...(moves.length ? ['sep' as MenuItem, ...moves] : []),
     'sep',
     { label: 'Remove from media bin', run: () => rmMedia([id]) },
   ];
@@ -2227,8 +2517,12 @@ $('#tl').addEventListener('contextmenu', e => {
   openMenu(e.clientX, e.clientY, items);
 });
 $('#pooll').addEventListener('contextmenu', e => {
-  const it = (e.target as HTMLElement).closest('[data-mid]') as HTMLElement | null; if (!it) return;
-  e.preventDefault(); mediaMenu(e, it.dataset.mid!);
+  if (!lib.isProject()) return; const g = e.target as HTMLElement;
+  const bin = g.closest('[data-bin]') as HTMLElement | null, it = g.closest('[data-mid]') as HTMLElement | null;
+  e.preventDefault();
+  if (bin?.dataset.bin) folderMenu(e, bin.dataset.bin);
+  else if (it?.dataset.mid) mediaMenu(e, it.dataset.mid!);
+  else openMenu(e.clientX, e.clientY, [{ label: 'New folder', run: () => { void newFolder() } }]);
 });
 addEventListener('pointerdown', e => { if (!(e.target as HTMLElement).closest('#ctx')) closeMenu() }, true);
 addEventListener('keydown', e => { if ($('#ctx').hidden || e.key !== 'Escape') return; e.preventDefault(); e.stopPropagation(); closeMenu() }, true);
@@ -2282,6 +2576,7 @@ const mcp = makeMcp({
   mac: () => api.isMac(), trackMask, trackRun: () => trackRun, makeMask, maskRun: () => cutRun,
   whisperReady: async () => !!(await api.whisperStatus())?.ready, hear: (c, lang) => hearClip(c, lang), rescale: (W, H) => { rescale(W, H); setTimeout(fit) }, splitAudio, capTrack,
   job: () => job, startExport: async (o, out) => { const { hw } = expOpts(await api.softEncode()); return runExport({ size: 0, fps: 0, quality: 'alta', codec: 'h264', ...o, hw }, out) },
+  linkOn: () => linkOn, packOn: () => packOn, v1Open, placeOnV1, closeGaps, deleteFollowers, relieve: (ids: Set<string>) => relieve(P, ids, parkClip, locked),
 });
 function applyWorkspace(w: any) {
   if (!w || typeof w !== 'object') return;
@@ -2294,6 +2589,10 @@ function applyWorkspace(w: any) {
   if (w.tab === 'ctl' || w.tab === 'fx' || w.tab === 'au') tab = w.tab;
   if (typeof w.graphOn === 'boolean') wantGraph = w.graphOn;
   if (w.libTab === 'project' || w.libTab === 'favorites' || w.libTab === 'presets' || w.libTab === 'recent') wantTab = w.libTab;
+  if (typeof w.linkOn === 'boolean') linkOn = w.linkOn;
+  if (typeof w.packOn === 'boolean') packOn = w.packOn;
+  if (typeof w.poolSort === 'string') poolSort = poolSortOf(w.poolSort);
+  syncModes();
   const z = $('#zoom') as HTMLInputElement; if (z) z.value = String(Math.round(pps));
 }
 const graph = makeGraph({
@@ -2301,7 +2600,7 @@ const graph = makeGraph({
 });
 const lib = makeAssets({
   P: () => P, whole: nst.whole, depth: nst.depth, esc, toast, dialog, closeDlg, armClose: fn => { onCloseDlg = fn }, addClip, loadMedia, drag: dragNew,
-  showProject: () => { poolSig = ''; renderPool() }, register, measure, useMedia, warmLut: async (p: string) => { cubes[p] = parseCube(await api.readLUT(p)) },
+  showProject: () => { poolSig = ''; renderPool() }, chrome: poolChrome, register, measure, useMedia, warmLut: async (p: string) => { cubes[p] = parseCube(await api.readLUT(p)) },
   fileUrl: api.fileUrl, reveal: api.reveal, openMenu, prefs: savePrefs, mmss,
 });
 // abertura normal: projeto vazio, sem mexer na sessão, nas cópias nem nos recentes.
@@ -2318,7 +2617,7 @@ applySize(); setLang(uiLang());
     if (wantGraph) graph.setOpen(true);
     if (wantTab && wantTab !== 'project') lib.setTab(wantTab);
   } finally {
-    prefsOn = true; showPool(poolOn); if (P) { graph.sync(); layout() }
+    prefsOn = true; syncModes(); showPool(poolOn); if (P) { graph.sync(); layout() }
   }
   await openPending();
   $('#play').innerHTML = ICON.play;

@@ -109,6 +109,8 @@ export class VideoHost {
       s.src.want(Math.max(0, t), playing); this.paint(s);
     }
   }
+  /** encerra decodificadores e descarta os quadros do projeto anterior */
+  reset() { for (const s of this.st.values()) s.src?.close(); this.st.clear(); this.hold = null; this.playing = false }
   /** redesenha tudo (LUT carregado, tamanho da janela) */
   repaint() { for (const s of this.st.values()) { s.sig = ''; this.paint(s) } }
   private paint(s: St) {

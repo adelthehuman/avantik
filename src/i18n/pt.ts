@@ -19,7 +19,13 @@ export const PT: Record<string, string> = {
   'Properties': 'Propriedades', 'Media you import shows up here, in every project.': 'A mídia que você importar aparece aqui, em todos os projetos.',
   'Projects you open or save will show up here.': 'Os projetos que você abrir ou salvar vão aparecer aqui.', 'Nothing matches.': 'Nada encontrado.',
   'Nothing matches this filter.': 'Nada corresponde a este filtro.',
+  'This folder is empty.': 'Esta pasta está vazia.',
   'Import videos, photos and sounds, or drop them here. Then drag them to the timeline or the preview.': 'Importe vídeos, fotos e sons, ou solte aqui. Depois arraste para a timeline ou para a prévia.',
+  'Sort media': 'Ordenar mídia', 'Date added': 'Data de entrada', 'Newest': 'Mais recentes', 'Name A–Z': 'Nome A–Z', 'Name Z–A': 'Nome Z–A', 'Duration': 'Duração',
+  'New folder': 'Nova pasta', 'Rename folder': 'Renomear pasta', 'Delete folder': 'Apagar pasta', 'Move into folder: Media': 'Mover para a pasta: Mídia',
+  'Folders only organize the media window of this project.': 'As pastas só organizam a janela de mídia deste projeto.',
+  'This only changes the folder name.': 'Isto só muda o nome da pasta.',
+  'Shorter media': 'Mídia mais curta', 'Replaced the clip media': 'A mídia do clipe foi trocada',
   'Switch to Project or Favorites to drop files here': 'Mude para Projeto ou Favoritos para soltar arquivos aqui',
   'Search media, favorites and presets': 'Buscar mídia, favoritos e presets',
   // ---------- transporte e timeline ----------
@@ -30,6 +36,9 @@ export const PT: Record<string, string> = {
   'Split at the playhead (S). ⇧C splits all tracks': 'Dividir no cursor (S). ⇧C divide todas as pistas',
   'Duplicate': 'Duplicar', 'Duplicate (⌘D)': 'Duplicar (⌘D)', 'Nest': 'Aninhar', 'Put the selected clips in a timeline of their own (⌥G)': 'Pôr os clipes selecionados numa timeline própria (⌥G)',
   'Delete': 'Apagar', 'Delete (Delete)': 'Apagar (Delete)', 'Ripple delete': 'Apagar e fechar o espaço', 'Delete and pull the following clips back (⇧Delete)': 'Apagar e puxar os clipes seguintes (⇧Delete)',
+  'Link': 'Ligação', 'No gaps': 'Sem espaços',
+  'Other tracks follow the first video track: a clip that starts inside a V1 clip moves with it, and is removed when that media clip is removed': 'As outras pistas seguem a primeira pista de vídeo: um clipe que começa dentro de um clipe da V1 anda com ele, e sai quando essa mídia sai',
+  'Keep the first video track packed while it has media. A clip that would overlap lands on a new track of its type': 'Mantém a primeira pista de vídeo sem buracos enquanto ela tem mídia. Um clipe que ficaria por cima vai para uma pista nova do mesmo tipo',
   'Graph': 'Curvas', 'Graph editor (G)': 'Editor de curvas (G)', 'Graph editor': 'Editor de curvas', 'Zoom': 'Zoom', 'Horizontal zoom': 'Zoom horizontal', 'Vertical zoom': 'Zoom vertical',
   'Time': 'Tempo', 'Track height': 'Altura das pistas', 'Track height. Changes how tall the rows look, not the edit.': 'Altura das pistas. Muda só a aparência das linhas, não a edição.',
   'Auto': 'Automática', 'Compact': 'Compacta', 'Expanded': 'Expandida', 'Timeline zoom': 'Zoom da timeline',
@@ -284,6 +293,8 @@ export const PT_RULES: [RegExp, string | ((...m: string[]) => string)][] = [
   [/^Motion blur (on|off) for the (\d+) selected clips: click to turn it (on|off)$/, 'Desfoque de movimento $1 nos $2 clipes selecionados: clique para $3'],
   [/^Motion blur (on|off): whole project$/, 'Desfoque de movimento $1: projeto todo'],
   [/^Motion blur (on|off): (\d+) clips?$/, 'Desfoque de movimento $1: $2 clipe(s)'],
+  [/^Move into folder: (.+)$/, 'Mover para a pasta: $1'],
+  [/^is shorter than this clip \(([\d.]+) s of media, ([\d.]+) s needed\), so it was not replaced\.$/, 'é mais curta que este clipe ($1 s de mídia, $2 s necessários), então não foi trocada.'],
 ];
 // as partes "três" e "dois" da regra da forma
 const NUM: Record<string, string> = { three: 'três', two: 'dois' };

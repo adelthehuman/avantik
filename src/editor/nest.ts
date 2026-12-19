@@ -3,7 +3,7 @@
 // aninhado, e mídias, fontes, cores e quadros por segundo são os do projeto. whole() junta tudo de volta para salvar e desfazer.
 import { Clip, f3, isA, Key, levels, mk, NEST_MAX, Project, rate, Seq, topOf, TrackMeta, uid, used, XF } from '../engine/model';
 
-const SEQ = ['W', 'H', 'tracks', 'atracks', 'vt', 'at', 'clips'] as const, ALL = ['fps', 'bg', 'media', 'fonts', 'css', 'data', 'luts', 'nests'] as const;
+const SEQ = ['W', 'H', 'tracks', 'atracks', 'vt', 'at', 'clips'] as const, ALL = ['fps', 'bg', 'media', 'fonts', 'css', 'data', 'luts', 'nests', 'bins'] as const;
 const pick = (P: any): Seq => Object.fromEntries(SEQ.map(k => [k, P[k]])) as any, clone = <T,>(o: T): T => JSON.parse(JSON.stringify(o));
 const E = 1e-4, r6 = (v: number) => +v.toFixed(6);
 

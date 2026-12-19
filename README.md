@@ -17,6 +17,8 @@ Don't like AI? Cool. The connection is off until you turn it on, and Avantik is 
 ## What it does today
 
 - Multi-track timeline with ripple trims, split, snapping and 200-step undo
+- Q trims and leaves the gap. W still closes the gap on the main video. On the first video track, both also delete clips on other tracks that start in the part that was removed
+- Link makes other tracks follow the first video track. No gaps keeps that track packed. Dropping onto that track shifts the clips in front. The media bin sorts, groups files into folders, previews the selection, and replaces a clip when you drop the same kind of media on it
 - Clip speed from 0.25x to 4x that keeps the voice's pitch and moves captions and graphics along
 - Keyboard shortcuts that feel familiar if you come from CapCut, plus copy and paste for clips and for their look
 - Keyframes, animation presets, parenting, nulls and 3D with camera
@@ -39,7 +41,7 @@ Don't like AI? Cool. The connection is off until you turn it on, and Avantik is 
 - A captions list that follows the timeline: edit in place, ⌘Enter for a second line, Enter to split a caption at the word Whisper heard
 - Caption tracks that always stay in front of every other track, one button to give every caption the position and scale of the one you placed, and an ALL CAPS toggle that keeps the original text
 - Interface in English or Brazilian Portuguese, three interface sizes, and one place to see and clear caches and downloaded models
-- Claude connection (MCP), with a status indicator in the top bar. One call can change many clips or write a whole animation
+- Claude connection (MCP), with a status indicator in the top bar. One call can change many clips or write a whole animation. It follows Link and No gaps, and it can organize media folders
 - Autosave with crash recovery, and clear error messages with codes and local logs
 
 ## Coming next

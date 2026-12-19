@@ -9,8 +9,8 @@ export interface LibCtx {
   P(): Project; whole(): Project; depth(): number; esc(s: any): string; toast(s: string): void;
   dialog(title: string, body: (Node | string)[], btns: [string, () => void, boolean?][]): void; closeDlg(): void;
   armClose(fn: (() => void) | null): void; addClip(c: Clip, to: any): void; loadMedia(id: string): void;
-  drag(e: PointerEvent, label: string, dur: number, drop: (to: any, at: number[] | null) => void, au?: boolean): void;
-  showProject(): void;
+  drag(e: PointerEvent, label: string, dur: number, drop: (to: any, at: number[] | null, ev?: PointerEvent) => void, au?: boolean): void;
+  showProject(): void; chrome(on: boolean): void;
   register(f: { path: string; name: string; kind: string }): Promise<string | null>;
   measure(f: { path: string; name: string; kind: string }): Promise<any>;
   useMedia(id: string, to?: any, at?: number[] | null): Promise<void> | void;
@@ -39,7 +39,7 @@ export function makeAssets(X: LibCtx) {
     return `<div class="mi" role="button" tabindex="0" ${o.attrs} title="${X.esc(o.title)}"><span class="th">${pic}${o.badge ? `<em>${X.esc(o.badge)}</em>` : ''}${o.missing ? '<u>missing</u>' : ''}</span><span class="mn">${X.esc(o.title)}</span>${o.sub ? `<span class="mn">${X.esc(o.sub)}</span>` : ''}</div>`;
   }
   function render() {
-    if (isProject()) return; showBtns(); const box = document.querySelector('#pooll') as HTMLElement, bar = document.querySelector('#poolk') as HTMLElement; if (!box) return;
+    if (isProject()) return; X.chrome(false); showBtns(); const box = document.querySelector('#pooll') as HTMLElement, bar = document.querySelector('#poolk') as HTMLElement; if (!box) return;
     const s = query();
     if (tab === 'favorites') {
       const kinds = [['all', 'All'], ['video', 'Video'], ['image', 'Photo'], ['audio', 'Audio']];
@@ -61,7 +61,7 @@ export function makeAssets(X: LibCtx) {
     const rm = document.querySelector('#poolx') as HTMLElement; if (rm) rm.hidden = true;
   }
   const markTabs = () => { for (const b of document.querySelectorAll<HTMLElement>('[data-libtab]')) b.setAttribute('aria-pressed', String(b.dataset.libtab === tab)) };
-  async function go(id: string) { tab = id as Tab; kind = 'all'; showBtns(); markTabs(); X.prefs(); if (tab === 'project') X.showProject(); else { await load(); render() } }
+  async function go(id: string) { tab = id as Tab; kind = 'all'; showBtns(); markTabs(); X.prefs(); if (tab === 'project') { X.chrome(true); X.showProject() } else { X.chrome(false); await load(); render() } }
   function keep(): string[] {
     const W = X.whole(); return [...Object.values(W.media).map(m => m.path), ...Object.values(W.luts).map(l => l.path), ...W.fonts.map(f => f.path)].filter((p): p is string => !!p);
   }
