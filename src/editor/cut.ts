@@ -1,4 +1,4 @@
-// Corte de um trecho em todas as pistas, com o espaço fechado. Usado por W (app.ts) e pela conexão com o Claude (mcp.ts). Q só apara.
+// Corte de um trecho em todas as pistas, com o espaço fechado. Usado pela conexão com o Claude (mcp.ts). Q e W só aparam (trimTo, em app.ts).
 import { Clip, isA, Key, onFrame, Project, rate, uid } from '../engine/model';
 
 const E = 1e-4, r6 = (v: number) => +v.toFixed(6), clone = <T,>(o: T): T => JSON.parse(JSON.stringify(o));

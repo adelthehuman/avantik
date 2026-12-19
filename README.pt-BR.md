@@ -18,7 +18,8 @@ Não gosta de IA? Sem problema. A conexão fica desligada até você ligar, e o 
 
 **Timeline**
 - Timeline com várias pistas, divisão, ímã e até 200 passos de desfazer
-- Q apara o começo do clipe e deixa o buraco. W apara o fim e fecha o buraco no vídeo principal. Na primeira pista de vídeo, os dois também apagam os clipes das outras pistas que começam no trecho que saiu
+- Q apara o começo do clipe e W apara o fim, e o buraco fica. Na primeira pista de vídeo, o Q também apaga os clipes das outras pistas que começam no trecho que saiu
+- Lâmina que divide só o clipe clicado, e ⇧C para dividir todas as pistas na playhead
 - **Ligação** faz as outras pistas seguirem a primeira de vídeo, e **Sem espaços** mantém essa pista sem buracos. Soltar um clipe nela empurra os da frente
 - Velocidade do clipe de 0,25x a 4x, que mantém o tom da voz e leva junto legendas e artes
 - Timelines aninhadas, com até 3 níveis, que podem virar presets reutilizáveis
@@ -26,7 +27,7 @@ Não gosta de IA? Sem problema. A conexão fica desligada até você ligar, e o 
 - Projetos na horizontal, na vertical, quadrados, 4:5 e 4K, com a prévia na lateral para vídeo vertical
 
 **Mídias**
-- Janela de mídias com pastas, ordenação e busca. Clique num arquivo para ver na prévia principal, com som. Solte em cima de um clipe do mesmo tipo para trocar a mídia dele
+- Janela de mídias com pastas, ordenação, busca, e exibição em miniaturas ou em lista. Clique num arquivo para ver na prévia principal, com som. Solte em cima de um clipe do mesmo tipo para trocar a mídia dele
 - Mídias favoritas e recentes que acompanham você entre projetos, com uma busca para tudo
 - Os arquivos originais tocam em tempo real quando o Mac consegue decodificar; quando não, cópias leves são feitas em segundo plano
 
@@ -56,7 +57,7 @@ Não gosta de IA? Sem problema. A conexão fica desligada até você ligar, e o 
 **O app**
 - Conexão com o Claude (MCP), com aviso de estado na barra de cima. Uma chamada muda vários clipes ou grava uma animação inteira. Ela respeita a ligação e o sem espaços, e organiza as pastas de mídia
 - Exportação rápida, em paralelo e pelo chip do Mac
-- Interface em inglês ou português do Brasil, três tamanhos de interface e um lugar só para ver e limpar caches e modelos baixados
+- Interface em inglês ou português do Brasil, três tamanhos de interface, painéis que mudam de tamanho arrastando a borda e um lugar só para ver e limpar caches e modelos baixados
 - Salvamento automático com recuperação após queda, e erros claros, com código e registro local
 
 ## Funciona sem internet
