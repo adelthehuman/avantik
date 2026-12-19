@@ -291,7 +291,8 @@ export function kv(c: Clip, p: string, lt: number): any {
   return COLOR.has(p) ? mixC(k0.v, k1.v, u) : k0.v + (k1.v - k0.v) * u;
 }
 export function raw(c: Clip, lt: number) { const o: any = { ...c.p }; for (const p of ANIM) o[p] = kv(c, p, lt); return o }
-export const total = (P: Project) => Math.max(1, ...P.clips.map(c => c.start + c.dur));
+/** duração do projeto. Com os aninhados abertos (`flat`), o que passa do fim do aninhado não conta: não aparece nem toca */
+export const total = (P: Project) => Math.max(1, ...P.clips.map(c => span(c)[1]));
 const r10 = (v: number) => Math.round(v * 1e10) / 1e10; // só tira o ruído da soma: arredondar mais atrasaria um quadro em tempos como 18,6666…
 /**
  * O projeto com os aninhados abertos: cada clipe de dentro vira um clipe comum, no tempo da timeline de fora, com `up` apontando

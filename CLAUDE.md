@@ -5,7 +5,7 @@ Editor de vídeo e animação para Mac (Electron + TypeScript), com o objetivo d
 ## Comandos
 
 - `npm run typecheck`: confere os tipos (`npx tsc --noEmit --noUnusedLocals` acha código sem uso)
-- `npm run check`: roda as conferências de `tools/check-*.ts` (curvas, presets, contador, tremor, pedidos MCP, palavras do Whisper, rastreamento) no Node, sem Electron. Rode depois de mexer nessas partes
+- `npm run check`: roda as conferências de `tools/check-*.ts` (curvas, presets, contador, tremor, pedidos MCP, palavras do Whisper, rastreamento, duração) no Node, sem Electron. Rode depois de mexer nessas partes
 - `npm run build`: compila para `dist/`. No Mac compila também `tools/matte.swift` (recorte de pessoa), `tools/track.swift` (rastreamento) e `tools/voice.swift` (separação de voz); sem o `swiftc`, o app sai sem esses recursos
 - `npm run app`: gera `Avantik.app` nesta pasta. Antes, confira se o app está fechado: `pgrep -fl "Avantik.app/Contents/MacOS/Electron$"`. Se estiver aberto, peça para a pessoa fechar; não encerre por ela.
 - `npx electron . --render projeto.json saida.mp4 [opções]`: exporta sem abrir a interface
@@ -34,6 +34,7 @@ Fora do `npm run check`, não há testes automáticos da interface. `EDITOR_TEST
 - Aninhados: o conteúdo fica em `P.nests`; motor, som e exportação só veem `flat(P)`, com os clipes de dentro já no tempo de fora (`up`, `span()`, `gain()`, `marked()`). `flat` roda uma vez só: abrir duas vezes o mesmo projeto duplica os tempos. No editor, `P` é a timeline aberta; para salvar, exportar ou procurar no projeto todo, use `nst.whole()` e `nst.seqs()`, e para trocar de projeto, `nst.load()`. Limite de 3 níveis (`NEST_MAX`).
 - Voz (`voice` no clipe): o som do clipe sai de `heard()` (`src/main/voice.ts`) na exportação e de `voiceUrl` na prévia, os mesmos arquivos do cache; o Whisper legenda a voz isolada quando ela está ligada.
 - Interface traduzida: o código escreve em inglês e `src/editor/i18n.ts` troca o texto na tela. Texto novo na interface entra também em `src/i18n/pt.ts` (a chave é o texto exato; texto com números vai em `PT_RULES`), e código de erro novo, em `ERR_PT`. Quem compara `textContent` para não reescrever usa `tr()`. Nada do projeto se traduz: `#root`, nomes de clipes, pistas, mídia e legendas ficam fora (`KEEP`).
+- Duração: sempre `total()` (`model.ts`), que limita cada clipe pelos aninhados em volta (`span`). Somar `start + dur` num projeto já aberto por `flat` estica a exportação.
 - Tempo de clipe: use `ft()` (ou `onFrame`), nunca `f3`, que arredonda para cima e deixa um quadro preto no corte. `align` confere tudo ao abrir, em cada `commit()` e na exportação.
 - Velocidade (`speed` no clipe): tempo de mídia é sempre `srcAt(c, lt)`, e quem move o começo de um clipe soma `d * rate(c)` em `srcIn`.
 - Curvas: uma tabela só (`EF`, em `model.ts`), para imagem, som e cor. A curva de um keyframe sai sempre de `easeFn()`, que inclui a Bézier.
