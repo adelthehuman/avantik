@@ -25,7 +25,7 @@ export const PT: Record<string, string> = {
   'New folder': 'Nova pasta', 'Rename folder': 'Renomear pasta', 'Delete folder': 'Apagar pasta', 'Move into folder: Media': 'Mover para a pasta: Mídia',
   'Folders only organize the media window of this project.': 'As pastas só organizam a janela de mídia deste projeto.',
   'This only changes the folder name.': 'Isto só muda o nome da pasta.',
-  'Media preview': 'Prévia da mídia',
+  'Media preview': 'Prévia da mídia', 'Position': 'Posição',
   'Shorter media': 'Mídia mais curta', 'Replaced the clip media': 'A mídia do clipe foi trocada',
   'Switch to Project or Favorites to drop files here': 'Mude para Projeto ou Favoritos para soltar arquivos aqui',
   'Search media, favorites and presets': 'Buscar mídia, favoritos e presets',

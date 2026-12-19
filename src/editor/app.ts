@@ -12,6 +12,7 @@ import { setLanguage, tr } from './i18n';
 import { makeCaptions } from './captions';
 import { parseCube, Cube } from '../engine/grade';
 import { VideoHost, Vid, config } from './player';
+import { Reel } from './reel';
 import * as fonts from './fonts';
 import { maskBox, usesBlur } from '../engine/motion';
 import { Box, follow as followFace, keysFor, maskBoxIn, Plan, Seen, shared, startAt, steady, tilted, TRACKED, under as videoUnder } from '../engine/track';
@@ -105,7 +106,8 @@ const lutOf = (id: string) => { const L = P.luts[id]; return L ? needCube(L.path
 const hdrOf = (k: 'hlg' | 'pq') => needCube('hdr:' + k, () => api.hdrLut(k), 'for HDR');
 /** geração das cópias de prévia. Um Clear Cache no meio do caminho não pode marcar a mídia nova como erro */
 let mediaEpoch = 0, clearing = false;
-const vhost = new VideoHost({ vid: id => ready[id]?.vid || null, lut: lutOf, hdrLut: hdrOf, read: api.readAt, fail: (id, e) => { if (clearing) return; note(e, 'MED-006'); const R = ready[id]; if (!R?.vid) return; const epoch = mediaEpoch, was = R.real; R.vid = undefined; R.url = undefined; if (was) proxy(id, true, epoch); else { badMedia(id, e, 'MED-005', epoch); renderTL() } }, matte: (c, srcT, playing) => wantMatte(c, srcT, playing) });
+const vidFail = (id: string, e: unknown) => { if (clearing) return; note(e, 'MED-006'); const R = ready[id]; if (!R?.vid) return; const epoch = mediaEpoch, was = R.real; R.vid = undefined; R.url = undefined; if (was) proxy(id, true, epoch); else { badMedia(id, e, 'MED-005', epoch); renderTL() } };
+const vhost = new VideoHost({ vid: id => ready[id]?.vid || null, lut: lutOf, hdrLut: hdrOf, read: api.readAt, fail: vidFail, matte: (c, srcT, playing) => wantMatte(c, srcT, playing) });
 /** 'auto': toca o original; 'leve': usa cópias menores, para Macs mais antigos */
 let lite = localStorage.getItem('previa') === 'leve';
 const rig = new Rig();
@@ -1682,16 +1684,24 @@ function showPreview(id: string | null) {
   for (const el of $$('#pooll .mi[data-mid]')) el.classList.toggle('on', !!id && el.dataset.mid === id);
   const box = $('#poolv'), was = previewId;
   if (!id) {
-    if (!was) return; previewId = null; previewMedia()?.pause(); box.innerHTML = ''; box.hidden = true; return;
+    if (!was) return; previewId = null; stopPreview(); box.innerHTML = ''; box.hidden = true; return;
   }
-  const m = P.media[id], src = ready[id]?.url || (m.path ? api.fileUrl(m.path) : m.url || '');
-  if (was === id && !(box.dataset.bad && box.dataset.bad !== src)) return; // o arquivo que não abriu tenta de novo quando a cópia de prévia fica pronta
-  if (playing) pause(); previewMedia()?.pause(); previewId = id; delete box.dataset.bad; box.hidden = false;
+  const m = P.media[id], R = ready[id], vid = m.kind === 'video' ? R?.vid : undefined;
+  if (vid && reel?.vid === vid && was === id) return reel.sound(R.url); // com `vid`, url é só o som
+  const src = vid ? '' : R?.url || (m.kind === 'video' && m.path ? '' : m.path ? api.fileUrl(m.path) : m.url || ''); // vídeo ainda sem leitor nem cópia: fica o primeiro quadro
+  const key = vid ? 'vid' : src || 'still:' + (pics[id] || ''); if (was === id && !vid && box.dataset.key === key) return;
+  if (playing) pause(); stopPreview(); previewId = id; box.dataset.key = key; box.hidden = false;
   const tag = `<span class="cap"><b>Media preview</b><span class="mn">${esc(m.name)}</span></span>`, still = (u: string) => u ? `<img src="${esc(u)}" alt="">` : '<span></span>';
-  box.innerHTML = (m.kind === 'image' ? still(src) : m.kind === 'video' ? `<video src="${esc(src)}" controls muted autoplay playsinline></video>` : `<div class="au">${ICA}<audio src="${esc(src)}" controls autoplay></audio></div>`) + tag;
-  const v = box.querySelector('video'); if (v) v.onerror = () => { if (previewId !== id || !v.isConnected) return; box.dataset.bad = src; v.outerHTML = still(pics[id!] || '') }; // formato que a janela não toca: fica o primeiro quadro
+  box.innerHTML = (vid ? '' : m.kind === 'image' ? still(src) : m.kind === 'video' ? src ? `<video src="${esc(src)}" controls autoplay playsinline></video>` : still(pics[id] || '') : `<div class="au">${ICA}<audio src="${esc(src)}" controls autoplay></audio></div>`) + tag;
+  if (vid) {
+    reelHost ||= new VideoHost({ vid: k => ready[k]?.vid || null, lut: () => null, hdrLut: hdrOf, read: api.readAt, fail: vidFail, matte: () => null });
+    const name = m.name; reel = new Reel(vid, mk('video', { name, media: id }, P.W, P.H), m.dur || vid.pts.reduce((a, b) => Math.max(a, b), 0), reelHost, e => note(e, 'AUD-001'));
+    box.prepend(reel.el); reel.sound(R.url);
+  }
 }
+let reel: Reel | null = null, reelHost: VideoHost | null = null;
 const previewMedia = () => $('#poolv').querySelector('video,audio') as HTMLMediaElement | null;
+function stopPreview() { reel?.close(); reel = null; previewMedia()?.pause() }
 // clicar em qualquer outro lugar volta para a timeline
 addEventListener('pointerdown', e => { if (previewId && !(e.target as HTMLElement).closest('#poolv,#grip,#ctx,#pooll [data-mid]')) showPreview(null) }, true);
 function syncModes() {
@@ -2544,7 +2554,8 @@ addEventListener('keydown', e => {
     return;
   }
   if (previewId && !/^(Shift|Alt|Control|Meta|CapsLock|Tab)$/.test(K)) { // com a prévia de uma mídia aberta, Espaço toca a mídia; outra tecla volta para a timeline
-    const v = previewMedia(); if ((e.target as HTMLElement).closest('#poolv') && K !== 'Escape') return;
+    const v = previewMedia(), on = e.target as HTMLElement; if (K === ' ' && reel && !on.closest('#poolv button')) { e.preventDefault(); reel.toggle(); return }
+    if (on.closest('#poolv') && K !== 'Escape') return;
     if (K === ' ' && v) { e.preventDefault(); if (v.paused) void v.play().catch(() => {}); else v.pause(); return } // play() recusa quando é pausado logo depois
     showPreview(null); if (K === 'Escape') { e.preventDefault(); return }
   }
