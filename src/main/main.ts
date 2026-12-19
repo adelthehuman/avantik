@@ -16,7 +16,7 @@ import { FFMPEG, ffError, softFFmpeg, probe, playable, poster, thumbs, image, cl
 import { cancelTrack, trackVideo, TrackAsk } from './track';
 import { buildMatte, cancelMatte, cleanMattes, emptyMattes, matteFrame, matteInfo } from './matte';
 import { fxTail, needsFx, upGain } from '../engine/audio';
-import { alignAll, cleanName, flat, liveSpan, marked, rate, span, srcAt } from '../engine/model';
+import { alignAll, cleanName, flat, liveSpan, marked, rate, span, srcAt, total as duration } from '../engine/model';
 import { isGraded } from '../engine/grade';
 
 // O decodificador do macOS clareia os meios-tons dos vídeos (gama 1.96 da Apple) e o arquivo exportado
@@ -35,7 +35,7 @@ let allowClose = false;
 
 function createWindow() {
   win = new BrowserWindow({
-    width: 1480, height: 920, minWidth: 900, minHeight: 600, backgroundColor: '#0d0d10', title: 'Avantik',
+    width: 1480, height: 920, minWidth: 900, minHeight: 600, backgroundColor: '#171719', title: 'Avantik',
     show: !process.env.EDITOR_TEST, // testes automáticos rodam sem aparecer na tela
     webPreferences: { preload: path.join(DIST, 'preload.js'), contextIsolation: true, sandbox: false, offscreen: !!process.env.EDITOR_TEST },
   });
@@ -401,7 +401,7 @@ export async function renderVideo(json: string, out: string, opts: ExportOpts, p
   json = JSON.stringify(src);
   const codec = opts.codec || (opts.transparent ? 'prores4444' : 'h264'), q = opts.quality || 'alta', pro = codec.startsWith('prores');
   const transparent = codec === 'prores4444' && opts.transparent !== false;
-  const fps = opts.fps || P.fps || 30, T = Math.max(1, ...P.clips.map((c: any) => c.start + c.dur));
+  const fps = opts.fps || P.fps || 30, T = duration(P);
   const N = Math.max(1, Math.round(T * fps)), n0 = opts.range ? clampN(Math.round(opts.range[0] * fps), N - 1) : 0, n1 = opts.range ? Math.max(n0 + 1, clampN(Math.round(opts.range[1] * fps), N)) : N, total = n1 - n0;
   const k = opts.size ? opts.size / Math.min(P.W, P.H) : 1, even = (v: number) => Math.max(2, Math.round(v / 2) * 2);
   const W = even(P.W * k), H = even(P.H * k);

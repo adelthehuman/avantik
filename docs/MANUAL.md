@@ -144,6 +144,7 @@ Clipes do tipo `fx` (botão **Efeitos**) mudam tudo o que está nas pistas de ba
 - O clipe aninhado tem posição, escala, 3D, opacidade, efeitos, máscara, motion blur, animações, volume e fades próprios. O que passa da borda do quadro dele é cortado.
 - Clipes ligados por vínculo vão sempre juntos: levar só uma parte da família tiraria os clipes do lugar.
 - Duplicar ou dividir um aninhado mantém o mesmo conteúdo nas cópias: mudar por dentro muda todas. **Make this one independent** separa.
+- A duração do projeto conta só o que aparece na timeline: o conteúdo que passa do fim de um aninhado aparado não estica a exportação.
 - No máximo **3 níveis**, um dentro do outro, para a prévia e a exportação não pesarem demais.
 - Camadas de efeitos e modos de mesclagem dentro de um aninhado só mudam o que está nele.
 - Ao desfazer, posição, escala e rotação passam para os clipes. Opacidade, efeitos, máscara e animações do próprio aninhado ficam de fora, e o app avisa.

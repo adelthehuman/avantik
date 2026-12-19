@@ -2,21 +2,21 @@
   <title>Avantik</title>
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#10162E"/>
-      <stop offset="1" stop-color="#18213F"/>
+      <stop offset="0" stop-color="#1C1A26"/>
+      <stop offset="1" stop-color="#2A2342"/>
     </linearGradient>
     <linearGradient id="legL" x1="0.9" y1="0" x2="0.1" y2="1">
       <stop offset="0" stop-color="#FFFFFF"/>
-      <stop offset="1" stop-color="#DAD9E7"/>
+      <stop offset="1" stop-color="#E2E1E8"/>
     </linearGradient>
     <linearGradient id="legR" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#A3A5C4"/>
-      <stop offset="0.45" stop-color="#D2D3E3"/>
-      <stop offset="1" stop-color="#A4A6C5"/>
+      <stop offset="0" stop-color="#A9A7BC"/>
+      <stop offset="0.45" stop-color="#D6D4E2"/>
+      <stop offset="1" stop-color="#A9A7BC"/>
     </linearGradient>
     <linearGradient id="play" x1="0" y1="0.3" x2="1" y2="0.7">
-      <stop offset="0" stop-color="#3F5EF5"/>
-      <stop offset="1" stop-color="#6B5CF8"/>
+      <stop offset="0" stop-color="#875BFF"/>
+      <stop offset="1" stop-color="#A07DFF"/>
     </linearGradient>
   </defs>
 
