@@ -16,33 +16,83 @@ Não gosta de IA? Sem problema. A conexão fica desligada até você ligar, e o 
 
 ## O que ele já faz
 
-- Timeline com várias pistas, cortes que fecham o espaço, divisão, ímã e 200 passos de desfazer
-- Q só apara e deixa o buraco. W ainda fecha o buraco no vídeo principal. Na primeira pista de vídeo, os dois também apagam os clipes das outras pistas que começam no trecho que saiu
-- Ligação faz as outras pistas seguirem a primeira de vídeo. Sem espaços mantém essa pista sem buracos. Soltar nela empurra os clipes da frente. A janela de mídias ordena, cria pastas, mostra na prévia principal o item clicado e troca a mídia de um clipe quando se solta nela uma mídia do mesmo tipo
+**Timeline**
+- Timeline com várias pistas, divisão, ímã e até 200 passos de desfazer
+- Q apara o começo do clipe e deixa o buraco. W apara o fim e fecha o buraco no vídeo principal. Na primeira pista de vídeo, os dois também apagam os clipes das outras pistas que começam no trecho que saiu
+- **Ligação** faz as outras pistas seguirem a primeira de vídeo, e **Sem espaços** mantém essa pista sem buracos. Soltar um clipe nela empurra os da frente
 - Velocidade do clipe de 0,25x a 4x, que mantém o tom da voz e leva junto legendas e artes
+- Timelines aninhadas, com até 3 níveis, que podem virar presets reutilizáveis
 - Atalhos de teclado familiares para quem vem do CapCut, e copiar e colar de clipes e da aparência deles
+- Projetos na horizontal, na vertical, quadrados, 4:5 e 4K, com a prévia na lateral para vídeo vertical
+
+**Mídias**
+- Janela de mídias com pastas, ordenação e busca. Clique num arquivo para ver na prévia principal, com som. Solte em cima de um clipe do mesmo tipo para trocar a mídia dele
+- Mídias favoritas e recentes que acompanham você entre projetos, com uma busca para tudo
+- Os arquivos originais tocam em tempo real quando o Mac consegue decodificar; quando não, cópias leves são feitas em segundo plano
+
+**Animação e artes**
 - Keyframes, animações prontas, vínculos, nulos e 3D com câmera
 - Editor de curvas dos keyframes, com suavização Bézier personalizada
 - Contador numérico animado no texto, e tremor em qualquer clipe ou como camada de efeito
-- Timelines aninhadas, com até 3 níveis, que podem virar presets reutilizáveis
-- Mídias favoritas e recentes que acompanham você entre projetos, com uma busca para tudo
-- Formas, caneta, importação de SVG e qualquer fonte instalada no Mac
+- Formas, caneta, importação de SVG, e texto com qualquer fonte instalada no Mac, importada de um arquivo ou do Google Fonts
 - Máscaras, motion blur, modos de mesclagem e camadas de efeitos (separação RGB, brilho, grão, vinheta), com máscara animada também nas camadas
-- Rastreamento de rosto e objeto no Mac, sem internet: a máscara acompanha, e dá para desfocar um rosto em movimento
-- Recorte, e recorte de pessoa em vídeo e foto (no próprio Mac, com o Vision da Apple)
 - Transições no corte: deslizar nas quatro direções, zoom in e zoom out
-- Cor com LUTs `.cube`, e vídeo HDR (HLG/PQ) convertido para cor padrão em tempo real
-- Equalizador, compressor, reverberação e distorção, idênticos na prévia e na exportação, com medidor de nível da mix
-- Isolamento de voz no Mac, com o modelo da própria Apple: deixa só a voz, ou tira a voz e mantém a música e o ambiente
 - Versões a partir de uma planilha CSV, como os modelos com dados do After Effects
-- Exportação rápida, em paralelo e pelo chip do Mac: H.264, HEVC, ProRes, e ProRes 4444 com transparência
-- Exportação de legendas em `.srt` e `.txt`
+
+**Imagem**
+- Recorte, e recorte de pessoa em vídeo e foto (no próprio Mac, com o Vision da Apple)
+- Rastreamento de rosto e objeto, sem internet: a máscara acompanha, e dá para desfocar um rosto em movimento
+- Cor com LUTs `.cube`, e vídeo HDR (HLG/PQ) convertido para cor padrão em tempo real
+
+**Som**
+- Equalizador, compressor, reverberação e distorção, idênticos na prévia e na exportação, com medidor de nível da mix
+- Isolamento de voz, com o modelo da própria Apple, no Mac: deixa só a voz, ou tira a voz e mantém a música e o ambiente
+
+**Legendas**
 - Legendas pelo Whisper, no próprio Mac: frases montadas a partir do tempo de cada palavra, com aceleração Metal
 - Lista de legendas que acompanha a timeline: edição ali mesmo, ⌘Enter para a segunda linha, Enter para dividir a legenda na palavra que o Whisper ouviu
 - Pistas de legenda que ficam sempre na frente de todas as outras, um botão que dá a todas as legendas a posição e a escala da que você ajustou, e um botão de TUDO MAIÚSCULO que guarda o texto original
-- Interface em inglês ou português do Brasil, três tamanhos de interface e um lugar só para ver e limpar caches e modelos baixados
+
+**O app**
 - Conexão com o Claude (MCP), com aviso de estado na barra de cima. Uma chamada muda vários clipes ou grava uma animação inteira. Ela respeita a ligação e o sem espaços, e organiza as pastas de mídia
+- Exportação rápida, em paralelo e pelo chip do Mac
+- Interface em inglês ou português do Brasil, três tamanhos de interface e um lugar só para ver e limpar caches e modelos baixados
 - Salvamento automático com recuperação após queda, e erros claros, com código e registro local
+
+## Formatos aceitos
+
+### Importação
+
+| Tipo | Extensões |
+| --- | --- |
+| Vídeo | `.mp4` `.mov` `.m4v` `.mkv` `.webm` `.avi` `.divx` `.wmv` `.asf` `.mts` `.m2ts` `.ts` `.mpg` `.mpeg` `.vob` `.mxf` `.3gp` `.3g2` `.f4v` `.dv` `.rm` `.rmvb` `.y4m` |
+| Áudio | `.mp3` `.wav` `.m4a` `.m4b` `.aac` `.flac` `.ogg` `.oga` `.opus` `.aif` `.aiff` `.aifc` `.caf` `.wma` `.ac3` `.eac3` `.dts` `.mka` |
+| Imagem | `.png` `.jpg` `.jpeg` `.webp` `.avif` `.heic` `.gif` (só o primeiro quadro) `.svg` `.bmp` `.tif` `.tiff` `.psd` `.jp2` `.tga` `.exr` |
+| Outros | Fontes: `.ttf` `.otf` `.woff` `.woff2` · LUTs: `.cube` · Planilhas: `.csv` |
+
+Todos os formatos de vídeo, áudio e imagem desta tabela foram testados exportando um arquivo de amostra com o FFmpeg do próprio app. Codecs de vídeo testados: H.264, H.265, ProRes, DNxHR, AV1, VP8, VP9, MPEG-2, MPEG-4, DV, Motion JPEG, WMV e RealVideo.
+
+O app também aceita estes, com limites:
+- **`.flv`**: funciona ou não conforme o jeito como o arquivo foi codificado.
+- **Vídeo bruto, sem contêiner (`.h264` `.264` `.hevc` `.265`)**: aceito, mas a exportação falha por enquanto. Ponha num `.mp4` antes.
+- **RAW de câmera (`.dng` `.cr2` `.cr3` `.nef` `.arw` `.raf` `.orf` `.rw2`)**: quem converte é o macOS, então depende do modelo da câmera. Ainda não testado.
+- **`.heif` `.ogv` `.amr` `.ape`**: aceitos, mas ainda não testados.
+
+### Exportação
+
+| Formato | Arquivo | Som | Bom para |
+| --- | --- | --- | --- |
+| H.264 | `.mp4` | AAC | Abrir em qualquer lugar |
+| H.265 (HEVC) | `.mp4` | AAC | Arquivos menores |
+| ProRes 422 | `.mov` | PCM sem compressão | Continuar a edição |
+| ProRes 4444 | `.mov` | PCM sem compressão | Fundo transparente |
+
+- **Resolução:** a do projeto, 480p, 720p, 1080p, 1440p ou 4K
+- **Quadros por segundo:** os do projeto, 24, 25, 30, 50 ou 60
+- **Qualidade:** baixa, média, alta ou máxima. O ProRes 422 sai em LT, Standard ou HQ; o ProRes 4444 tem uma qualidade só
+- **Cor:** alcance dinâmico padrão (Rec. 709). Vídeo HDR é convertido
+- **Versões:** um vídeo para cada linha da planilha
+- **Legendas:** `.srt` ou `.txt`
 
 ## O que vem por aí
 
