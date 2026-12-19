@@ -1,6 +1,6 @@
 // Conexão com o Claude, do lado do editor: executa as ferramentas no projeto aberto e mostra o estado na barra de cima.
 // Cada pedido de mudança é tudo ou nada e vira um passo só do desfazer. Passa pelas mesmas funções que a pessoa usa.
-import { ANIM, BASE, byId, Clip, CUT_Q, CutQ, EASES, mkPath, f3, isA, isDesc, isVisual, kv, MASKK, mk, NEST_MAX, normBez, parseCSV, PRESETS, Project, rate, SPEED, srcAt, SHAPES, total, TrackMeta, TRANS, TYPES, uid } from '../engine/model';
+import { ANIM, BASE, byId, Clip, CUT_Q, CutQ, EASES, mkPath, f3, isA, isDesc, isVisual, kv, MASKK, mk, NEST_MAX, normBez, onFrame, parseCSV, PRESETS, Project, rate, SPEED, srcAt, SHAPES, total, TrackMeta, TRANS, TYPES, uid } from '../engine/model';
 import { aimCounter, canShake, counterProof, countText, thouMark } from '../engine/count';
 import { ALIAS, checkProp, GROUPS, QUALITY, Refuse, rulesFor } from '../mcp/spec';
 import { boxOn } from '../engine/track';
@@ -12,6 +12,7 @@ import type { McpState } from '../main/mcp';
 import type { ExpOpts, Job, TrackDone, TrackOpts } from './app';
 import { bare } from './nest';
 import { cutRange, hasSource, source } from './cut';
+import { followersIn, isV1 } from './link';
 import { canSpeed, setSpeed, speedPlan } from './speed';
 import { api, showError } from './faults';
 
@@ -26,6 +27,9 @@ interface Ctx {
   /** Whisper: pronto para transcrever, e as legendas de um clipe (sem pôr no projeto) */ whisperReady(): Promise<boolean>; hear(c: Clip, lang: string): Promise<Clip[] | null>;
   /** muda o tamanho do quadro, levando as posições junto; separa o som de um vídeo num clipe de áudio */ rescale(W: number, H: number): void; splitAudio(c: Clip): Clip; /** pista de legenda livre para estes clipes, criada se preciso */ capTrack(L: Clip[]): number;
   speedOpts: Parameters<typeof setSpeed>[3]; measure(f: { path: string; name: string; kind: string }): Promise<any>; lut(path: string): Promise<void>; loadMedia(id: string): void; saveTo(path: string): Promise<boolean>; captions(): { name: string; n: number; txt: string; srt: string }[]; job(): Job | null; startExport(o: Partial<ExpOpts>, out: string): Promise<Job>;
+  /** modos da janela, não do arquivo: a ligação e o encaixe sem buracos */ linkOn(): boolean; packOn(): boolean;
+  /** a V1 aceita encaixe: não está travada e só tem mídia */ v1Open(): boolean; /** põe o clipe na V1 antes de ele entrar na lista */ placeOnV1(c: Clip): void; closeGaps(): void;
+  /** apaga quem começa em [a, b) nas outras pistas. Pista travada fica */ deleteFollowers(a: number, b: number): void; /** seguidor que ficou em cima de outro vai para uma pista nova do tipo dele */ relieve(ids: Set<string>): void;
 }
 const r6 = (v: number) => +v.toFixed(6), clone = <T,>(o: T): T => JSON.parse(JSON.stringify(o)), E = 1e-4;
 const brief = (c: Clip) => short(c.type === 'text' ? c.p.text : c.name);
@@ -104,6 +108,31 @@ export function makeMcp(X: Ctx) {
     if (X.last() !== before) { mine.push(bare(X.last())); if (mine.length > 200) mine.shift() } const s = say(ids); X.toast(`Claude: ${s} (⌘Z to undo)`); return s[0].toUpperCase() + s.slice(1) + '.';
   }
   const many = (n: number, w = 'clip') => `${n} ${w}${n === 1 ? '' : 's'}`;
+  const modes = () => `Modes: Link ${X.linkOn() ? 'on' : 'off'}, No gaps ${X.packOn() ? 'on' : 'off'}.`;
+  /** pasta pelo id ou pelo nome exato, quando só uma tem esse nome */
+  function folderId(ref: string): string {
+    const bins = P().bins || [], hit = bins.find(b => b.id === ref); if (hit) return hit.id;
+    const named = bins.filter(b => b.name === ref);
+    if (named.length === 1) return named[0].id;
+    if (named.length > 1) no(`Several folders are named ${JSON.stringify(ref)}: ${named.map(b => b.id).join(', ')}. Pass the id.`);
+    no(`There is no folder ${JSON.stringify(ref)}.${bins.length ? ` Folders: ${bins.map(b => `${b.id} ${JSON.stringify(b.name)}`).join(', ')}.` : ' The project has no folders. set_media_bins creates them.'}`);
+  }
+  /** troca o arquivo de um clipe que já tem mídia. Mais curto: recusa o pedido inteiro */
+  function replaceMedia(c: Clip, id: string) {
+    const m = P().media[id]; if (!m) no(`There is no media "${id}". get_project lists them.`);
+    if (!c.media) no(`Clip ${c.id} has no media to replace.`); if (m.kind !== c.type) no(`Media ${id} is ${m.kind}, not ${c.type}.`); if (c.media === id) return;
+    if (m.kind !== 'image') { const have = m.dur || 0, need = c.dur * rate(c); if (have + 1 / P().fps < need) no(`"${m.name}" is shorter than this clip (${have.toFixed(2)} s of media, ${need.toFixed(2)} s needed), so it was not replaced.`) }
+    const old = P().media[c.media]; c.media = id; if (m.kind !== 'image') c.srcIn = 0; if (old && c.name === old.name) c.name = m.name; X.loadMedia(id);
+  }
+  /** mover o início na V1, com a ligação ligada, leva quem começa no trecho antigo. Quem tem o próprio início no pedido fica */
+  function shiftLinked(shifts: { id: string; start: number; dur: number; delta: number }[], own: Set<string>) {
+    if (!X.linkOn() || !shifts.length) return; const moved = new Set<string>();
+    for (const s of shifts) for (const f of followersIn(P().clips, s.start, s.start + s.dur, new Set([s.id]))) {
+      if (meta(isA(f), f.track).lock || moved.has(f.id) || own.has(f.id)) continue;
+      f.start = onFrame(f.start + s.delta, P().fps); moved.add(f.id);
+    }
+    if (moved.size) X.relieve(moved);
+  }
 
   // ---------- leitura ----------
   const extras = (c: Clip) => [c.type !== 'text' && SHAPES.has(c.type) ? c.p.fill : '', c.type === 'text' && c.p.num ? `counter ${c.p.n0}→${c.p.n1}` : '', c.p.skOn && canShake(c.type) ? `shake ${c.p.skI}px` : '', c.p.mask ? `mask ${c.p.mask}${c.p.mInv ? ' inverted' : ''}` : '', c.media ? `media ${c.media}${c.srcIn ? ` from ${f3(c.srcIn)}s` : ''}${rate(c) !== 1 ? ` at ${f3(rate(c))}x` : ''}` : '', Object.keys(c.kf).filter(k => c.kf[k]?.length).length ? 'keyframes: ' + Object.keys(c.kf).filter(k => c.kf[k]?.length).join(',') : '', c.inA.k !== 'none' ? 'in: ' + c.inA.k : '', c.outA.k !== 'none' ? 'out: ' + c.outA.k : '', c.trans ? 'transition: ' + c.trans.k : '', c.parent ? 'parent ' + c.parent : '', c.p.mute ? 'muted' : '', c.nest ? `nest of ${many(P().nests[c.nest]?.clips.length || 0)}, ${f3(X.span(c))} s${c.srcIn ? `, from ${f3(c.srcIn)}s` : ''}${X.shared(c) > 1 ? `, shared by ${X.shared(c)} clips` : ''}` : ''].filter(Boolean).join('; ');
@@ -149,8 +178,11 @@ export function makeMcp(X: Ctx) {
       const p = P(), rows = (au: boolean) => Array.from({ length: count(au) }, (_, i) => { const L = p.clips.filter(c => isA(c) === au && c.track === i), m = meta(au, i); return `${au ? 'A' : 'V'}${i + 1}${m.name ? ` "${m.name}"` : ''}: ${many(L.length)}${[m.cap && 'caption track, always in front', m.lock && 'locked', m.off && 'hidden', m.mute && 'muted', m.view === 'film' && 'thumbnails', m.view === 'wave' && 'waveform'].filter(Boolean).map(s => ', ' + s).join('')}` });
       const M = Object.entries(p.media), T = rows(false).reverse(), empty = T.filter(s => /: 0 clips(,|$)/.test(s)).length;
       const O = X.trail(), L = Object.entries(p.luts);
-      return [`Project: ${X.projName()}${X.dirty() ? ' (not saved)' : ''}`, ...(O.length ? [`Open timeline: ${O.map(c => JSON.stringify(c.name)).join(' > ')}, a nest. Everything below is about it. open_nest with null goes back to the main timeline.`] : []), `Frame: ${p.W}x${p.H}, ${p.fps} fps, background ${p.bg}`, `Duration: ${f3(total(p))} s, ${many(p.clips.length)}`, `Playhead: ${f3(X.t())} s. Selected: ${X.sel().slice(0, 20).join(', ') || 'nothing'}`,
-        `Tracks, front to back:`, ...T.filter(s => !/: 0 clips(,|$)/.test(s)), ...(empty ? [`(${empty} empty video tracks)`] : []), ...rows(true), M.length ? 'Media:' : 'Media: none. import_media adds files.', ...M.slice(0, 200).map(([id, m]) => `${id} | ${m.kind} | ${JSON.stringify(m.name)}${m.dur && m.kind !== 'image' ? ` | ${f3(m.dur)} s` : ''}${m.w && m.kind !== 'audio' ? ` | ${m.w}x${m.h}` : ''}`), ...(M.length > 200 ? [`and ${M.length - 200} more`] : []),
+      const folder = (bin?: string) => { if (!bin) return ''; const b = (p.bins || []).find(x => x.id === bin); return ` | folder ${JSON.stringify(b ? b.name : bin)}` };
+      return [`Project: ${X.projName()}${X.dirty() ? ' (not saved)' : ''}`, ...(O.length ? [`Open timeline: ${O.map(c => JSON.stringify(c.name)).join(' > ')}, a nest. Everything below is about it. open_nest with null goes back to the main timeline.`] : []), `Frame: ${p.W}x${p.H}, ${p.fps} fps, background ${p.bg}`, `Duration: ${f3(total(p))} s, ${many(p.clips.length)}`, `Playhead: ${f3(X.t())} s. Selected: ${X.sel().slice(0, 20).join(', ') || 'nothing'}`, modes(),
+        `Tracks, front to back:`, ...T.filter(s => !/: 0 clips(,|$)/.test(s)), ...(empty ? [`(${empty} empty video tracks)`] : []), ...rows(true),
+        ...(p.bins?.length ? ['Folders:', ...p.bins.map(b => `${b.id} | ${JSON.stringify(b.name)}${b.parent ? ` | inside ${JSON.stringify((p.bins || []).find(x => x.id === b.parent)?.name || b.parent)}` : ''}`)] : []),
+        M.length ? 'Media:' : 'Media: none. import_media adds files.', ...M.slice(0, 200).map(([id, m]) => `${id} | ${m.kind} | ${JSON.stringify(m.name)}${m.dur && m.kind !== 'image' ? ` | ${f3(m.dur)} s` : ''}${m.w && m.kind !== 'audio' ? ` | ${m.w}x${m.h}` : ''}${folder(m.bin)}`), ...(M.length > 200 ? [`and ${M.length - 200} more`] : []),
         ...(L.length ? ['LUTs: ' + L.map(([id, l]) => `${id} = ${JSON.stringify(l.name)}`).join(', ')] : []), ...(p.fonts.length ? ['Project fonts: ' + p.fonts.map(f => f.family).join(', ')] : []), ...(p.data ? [`Spreadsheet: ${p.data.rows.length} rows, columns ${p.data.cols.join(', ')}. Use {{column}} in texts.`] : [])].join('\n');
     },
     list_clips(a) {
@@ -192,13 +224,15 @@ export function makeMcp(X: Ctx) {
       const clips = [...p.clips].sort((x, y) => x.start - y.start || x.track - y.track).slice(0, lim).map(c => viewClip(c, opt));
       return JSON.stringify({
         name: X.projName(), saved: !X.dirty(), frame: { w: p.W, h: p.H, fps: p.fps, bg: p.bg }, duration: f3(total(p)), playhead: f3(X.t()),
+        modes: { link: X.linkOn(), noGaps: X.packOn() },
         open: X.trail().map(c => ({ id: c.id, name: c.name })), tracks: { video: row(false), audio: row(true) }, clips,
         ...(p.clips.length > lim ? { more: p.clips.length - lim } : {}), nests,
-        media: Object.entries(p.media).slice(0, 200).map(([id, m]) => ({ id, kind: m.kind, name: m.name, ...(m.dur && m.kind !== 'image' ? { dur: f3(m.dur) } : {}) })),
+        ...(p.bins?.length ? { bins: p.bins.map(b => ({ id: b.id, name: b.name, parent: b.parent })) } : {}),
+        media: Object.entries(p.media).slice(0, 200).map(([id, m]) => ({ id, kind: m.kind, name: m.name, ...(m.dur && m.kind !== 'image' ? { dur: f3(m.dur) } : {}), ...(m.bin ? { bin: m.bin } : {}) })),
       });
     },
     project_state(a) {
-      if (!a.ids?.length) return JSON.stringify({ clips: P().clips.length, duration: f3(total(P())), playhead: f3(X.t()), selected: X.sel().slice(0, 30), nests: Object.keys(P().nests || {}).length, media: Object.keys(P().media).length, open: X.trail().map(c => c.id) });
+      if (!a.ids?.length) return JSON.stringify({ clips: P().clips.length, duration: f3(total(P())), playhead: f3(X.t()), selected: X.sel().slice(0, 30), nests: Object.keys(P().nests || {}).length, media: Object.keys(P().media).length, link: X.linkOn(), noGaps: X.packOn(), open: X.trail().map(c => c.id) });
       return JSON.stringify({ playhead: f3(X.t()), clips: (a.ids as string[]).map(id => viewClip(clip(id), { props: a.props, keys: !!a.keys })) });
     },
   };
@@ -215,27 +249,56 @@ export function makeMcp(X: Ctx) {
           c.dur = o.dur !== undefined ? length(o.dur) : Math.max(r6(1 / P().fps), fit ? r6(Math.floor((c.dur - c.srcIn) * P().fps + E) / P().fps) : snap(c.dur));
           if (o.parent) { const p = clip(o.parent); if (isA(p) || p.type === 'fx' || au || c.type === 'fx') no('Audio and effect layers cannot have or be a parent.'); c.parent = o.parent; if (c.type !== 'path') { c.p.x = 0; c.p.y = 0 } } // o caminho já vem em pixels do centro do pai
           if (o.props) setProps(c, o.props); if (o.keyframes) for (const curve of o.keyframes) writeCurve(c, curve.prop, planCurve(c, curve.prop, curve.keys || [], curve.mode, P().fps, no)); if (o.name) c.name = o.name; else if (c.type === 'text') c.name = short(c.p.text, 40) || 'Text'; if (o.anim_in) setA(c, 'inA', o.anim_in); if (o.anim_out) setA(c, 'outA', o.anim_out); if (o.transition) setTr(c, o.transition); if (o.mask_path !== undefined) maskPath(c, o.mask_path);
-          if (o.track) { c.track = track(o.track, au); P().clips.push(c) } L.push(c);
+          if (o.track) { c.track = track(o.track, au); if (!au && c.track === 0 && X.v1Open()) X.placeOnV1(c); P().clips.push(c) } L.push(c); // V1 aberta empurra quem está na frente, ou emenda se No gaps está ligado
         });
-        L.forEach((c, i) => { if (!a.clips[i].track) { c.track = X.free(c); P().clips.push(c) } }); check(L); // quem escolheu a pista entra antes de quem aceita qualquer uma
+        L.forEach((c, i) => { if (a.clips[i].track) return; if (c.type === 'video' && X.v1Open()) { X.placeOnV1(c); P().clips.push(c); return } c.track = X.free(c); P().clips.push(c) }); check(L); // quem escolheu a pista entra antes de quem aceita qualquer uma
         return L.map(c => c.id);
       }, ids => `added ${many(ids.length)}`).then(s => s + '\n' + mineIds.map(id => line(clip(id))).join('\n'));
     },
     async update_clips(a) {
       return edit(() => {
-        const moved: Clip[] = [], L: Clip[] = []; grow(a.updates.map((u: any) => u.track)); for (const u of a.updates) {
-          const c = open(clip(u.id)); L.push(c);
+        const moved: Clip[] = [], L: Clip[] = [], own = new Set<string>(), pinned = new Map<string, number>();
+        const origin = new Map<string, { start: number; dur: number; v1: boolean }>(); let pack = false;
+        grow(a.updates.map((u: any) => u.track)); for (const u of a.updates) {
+          const c = open(clip(u.id)); L.push(c); if (!origin.has(c.id)) origin.set(c.id, { start: c.start, dur: c.dur, v1: isV1(c) });
           if (u.parent !== undefined && (u.parent || null) !== (c.parent || null)) { if (u.parent) { const p = clip(u.parent); if (isA(p) || p.type === 'fx' || isA(c) || c.type === 'fx') no('Audio and effect layers cannot have or be a parent.'); if (p === c || isDesc(P(), p, c)) no('That parent would create a loop.') } X.reparent(c, u.parent || null) }
-          if (u.start !== undefined) c.start = time(u.start); if (u.dur !== undefined) c.dur = length(u.dur); if (u.src_in !== undefined) { if (!c.media && !c.nest) no(`Clip ${c.id} has no media.`); c.srcIn = r6(u.src_in) } if (u.track) c.track = track(u.track, isA(c)); if (u.start !== undefined || u.dur !== undefined || u.track || u.src_in !== undefined) moved.push(c);
+          if (u.start !== undefined) { c.start = time(u.start); own.add(c.id) } if (u.dur !== undefined) c.dur = length(u.dur); if (u.src_in !== undefined) { if (!c.media && !c.nest) no(`Clip ${c.id} has no media.`); c.srcIn = r6(u.src_in) } if (u.track) c.track = track(u.track, isA(c));
+          if (u.media !== undefined) replaceMedia(c, u.media);
+          if (u.media !== undefined || u.start !== undefined || u.dur !== undefined || u.track || u.src_in !== undefined) moved.push(c);
           if (u.name !== undefined) c.name = u.name; if (u.props) setProps(c, u.props); if (u.anim_in) setA(c, 'inA', u.anim_in); if (u.anim_out) setA(c, 'outA', u.anim_out); if (u.transition) setTr(c, u.transition); if (u.mask_path !== undefined) maskPath(c, u.mask_path);
-        } check(moved); return L.map(c => c.id);
+        }
+        const shifts: { id: string; start: number; dur: number; delta: number }[] = [];
+        for (const [id, o] of origin) {
+          const c = byId(P(), id); if (!c) continue;
+          if (own.has(id)) pinned.set(id, c.start);
+          if (!o.v1) continue;
+          const delta = c.start - o.start;
+          if (Math.abs(delta) > E) shifts.push({ id, start: o.start, dur: o.dur, delta });
+          if (Math.abs(delta) > E || Math.abs(c.dur - o.dur) > E || !isV1(c)) pack = true;
+        }
+        shiftLinked(shifts, own); if (pack) X.closeGaps();
+        for (const [id, start] of pinned) { const c = byId(P(), id); if (c && !isV1(c)) c.start = start } // o início pedido numa outra pista fica; na V1, No gaps emenda por cima
+        check(moved); return L.map(c => c.id);
       }, ids => `changed ${many(new Set(ids).size)}`);
     },
     async trim_clips(a) {
-      return edit(() => a.trims.map((u: any) => {
-        const c = open(clip(u.id)), s = u.start === undefined ? c.start : time(u.start), e = u.end === undefined ? r6(c.start + c.dur) : time(u.end, 'end'), d = r6(s - c.start); if (e - s < 1 / P().fps - E) no(`Clip ${c.id} would have no length left.`);
-        c.start = s; c.dur = r6(e - s); if (c.media || c.nest) c.srcIn = r6((c.srcIn || 0) + (c.type === 'image' ? 0 : d * rate(c))); for (const K of Object.values(c.kf)) for (const q of K) q.t = r6(q.t - d); check([c]); return c.id;
-      }), ids => `trimmed ${many(ids.length)}`);
+      return edit(() => {
+        const jobs = new Map<string, { c: Clip; start: number; dur: number; srcAdd: number; kf: number }>(), spans: [number, number][] = [];
+        for (const u of a.trims) {
+          const c = open(clip(u.id)), prev = jobs.get(c.id), curS = prev ? prev.start : c.start, curD = prev ? prev.dur : c.dur;
+          const s = u.start === undefined ? curS : time(u.start), e = u.end === undefined ? r6(curS + curD) : time(u.end, 'end'), d = r6(s - curS);
+          if (e - s < 1 / P().fps - E) no(`Clip ${c.id} would have no length left.`);
+          if (isV1(c)) { if (s > curS + E) spans.push([curS, s]); const oldEnd = r6(curS + curD); if (e < oldEnd - E) spans.push([e, oldEnd]) } // o trecho tirado, medido antes de mexer
+          const j = prev || { c, start: s, dur: 0, srcAdd: 0, kf: 0 }; j.start = s; j.dur = r6(e - s); j.kf = r6(j.kf + d);
+          if (c.media || c.nest) j.srcAdd = r6(j.srcAdd + (c.type === 'image' ? 0 : d * rate(c))); jobs.set(c.id, j);
+        }
+        for (const [x, y] of spans) X.deleteFollowers(x, y);
+        const left: Clip[] = []; for (const j of jobs.values()) {
+          if (!P().clips.includes(j.c)) continue;
+          j.c.start = j.start; j.c.dur = j.dur; if (j.c.media || j.c.nest) j.c.srcIn = r6((j.c.srcIn || 0) + j.srcAdd); for (const K of Object.values(j.c.kf)) for (const q of K) q.t = r6(q.t - j.kf); left.push(j.c);
+        }
+        X.closeGaps(); check(left); return left.map(c => c.id);
+      }, ids => `trimmed ${many(ids.length)}`);
     },
     async split_clips(a) {
       const T = time(a.time, 'time'); let out: string[] = [];
@@ -258,6 +321,7 @@ export function makeMcp(X: Ctx) {
           const r = cutRange(P(), x, y, { main: base[0], locked: () => false, reparent: X.reparent, synced: c => hasSource(c) && src.has(source(c)) });
           gone.push(...r.gone); r.split.forEach(id => halves.add(id)); r.short.forEach(id => cutShort.add(id)); cut += y - x;
         }
+        X.closeGaps(); // No gaps emenda a V1 depois. Quem atravessa o corte só encurta: isso fica dentro do cutRange
         return [];
       }, () => `cut ${f3(cut)} s in ${many(R.length, 'piece')}, on all tracks`);
       const on = (S: Set<string>) => [...S].map(id => byId(P(), id)).filter((c): c is Clip => !!c).sort((x, y) => x.start - y.start), list = (h: string, L: string[], n = 60) => L.length ? `\n${h}\n${L.slice(0, n).join('\n')}${L.length > n ? `\nand ${L.length - n} more` : ''}` : '';
@@ -541,18 +605,49 @@ export function makeMcp(X: Ctx) {
 
     // ---------- arquivos. O processo principal já conferiu os caminhos ----------
     async import_media(a) {
+      const bin = typeof a.bin === 'string' && a.bin.trim() ? folderId(a.bin.trim()) : null;
       const F: any[] = await api.classify(a.paths), bad = (n: string, e: unknown): never => { const x = AvantikError.from(e, 'MED-003'); return no(`"${n}": ${x.title}. ${x.text} ${x.hint}`) };
       const add: (() => string)[] = [], fresh: string[] = [], p0 = P(); let sheets = 0;
       for (const f of F) { // lê tudo antes: se um arquivo não serve, nada entra
         const q = JSON.stringify(f.name); if (f.fault_) bad(f.name, AvantikError.of(f.fault_)); if (!f.kind) no(`${q} is not a kind of file Avantik can use.`); if (f.kind === 'project') no(`${q} is a project or another .json file. Ask the person to open it with File > Open.`);
         if (['video', 'image', 'audio'].includes(f.kind)) {
           const id = Object.keys(p0.media).find(k => p0.media[k].path === f.path) || uid(), m = p0.media[id] || await X.measure(f).catch(e => bad(f.name, e));
-          add.push(() => { if (!P().media[id]) { P().media[id] = m; fresh.push(id) } return `${id} | ${m.kind} | ${q}${m.dur && m.kind !== 'image' ? ` | ${f3(m.dur)} s` : ''}${m.w && m.kind !== 'audio' ? ` | ${m.w}x${m.h}` : ''}` });
+          add.push(() => { if (!P().media[id]) { m.added = Date.now(); if (bin) m.bin = bin; P().media[id] = m; fresh.push(id) } return `${id} | ${m.kind} | ${q}${m.dur && m.kind !== 'image' ? ` | ${f3(m.dur)} s` : ''}${m.w && m.kind !== 'audio' ? ` | ${m.w}x${m.h}` : ''}${m.bin ? ` | folder ${JSON.stringify((P().bins || []).find(b => b.id === m.bin)?.name || m.bin)}` : ''}` });
         } else if (f.kind === 'lut') { await X.lut(f.path).catch(e => no(`${q}: ${AvantikError.from(e, 'IMP-001').text}`)); add.push(() => { const id = Object.keys(P().luts).find(k => P().luts[k].path === f.path) || uid(); P().luts[id] = { name: f.name.replace(/\.cube$/i, ''), path: f.path }; return `${id} | LUT | ${q}` }) }
         else if (f.kind === 'csv') { if (sheets++) no('A project uses one spreadsheet. Import a single .csv file.'); const R = parseCSV(await api.readText(f.path).catch((e: unknown) => bad(f.name, e))); if (!R.length) no(`${q} has no rows.`); add.push(() => { P().data = { cols: R[0].map(s => s.trim()), rows: R.slice(1), row: 0, name: f.name }; return `spreadsheet | ${q} | ${R.length - 1} rows | columns ${R[0].join(', ')}` }) }
         else add.push(() => { const family = f.name.replace(/\.(ttf|otf|woff2?)$/i, '').replace(/[-_]+/g, ' '); if (!P().fonts.some(x => x.path === f.path)) P().fonts.push({ family, path: f.path, url: api.fileUrl(f.path) }); return `font | ${JSON.stringify(family)}` });
       }
       let out: string[] = []; const s = await edit(() => { out = add.map(g => g()); return X.sel() }, () => `imported ${many(F.length, 'file')}`); for (const id of fresh) X.loadMedia(id); return s + '\n' + [...new Set(out)].join('\n');
+    },
+    async set_media_bins(a) {
+      const n = (a.create?.length || 0) + (a.rename?.length || 0) + (a.delete?.length || 0) + (a.move?.length || 0);
+      if (!n) no('Say what to do: create, rename, delete or move.');
+      const made: string[] = [];
+      const s = await edit(() => {
+        const bins = () => P().bins || [];
+        for (const o of a.create || []) {
+          const name = String(o.name || '').trim().slice(0, 80) || 'Folder', parent = o.parent ? folderId(String(o.parent)) : null, id = uid();
+          (P().bins ||= []).push({ id, name, parent }); made.push(id);
+        }
+        for (const o of a.rename || []) {
+          const b = bins().find(x => x.id === o.id) || no(`There is no folder "${o.id}".`);
+          const name = String(o.name || '').trim().slice(0, 80); if (!name) no('A folder needs a name.'); b.name = name;
+        }
+        for (const o of a.move || []) {
+          const m = P().media[o.id] || no(`There is no media "${o.id}". get_project lists them.`);
+          if (o.bin === null || o.bin === '') delete m.bin; else m.bin = folderId(String(o.bin));
+        }
+        for (const id of a.delete || []) {
+          const list = P().bins; if (!list?.some(x => x.id === id)) no(`There is no folder "${id}".`);
+          const b = list.find(x => x.id === id)!, parent = b.parent;
+          for (const k of list) if (k.parent === id) k.parent = parent;
+          for (const m of Object.values(P().media)) if (m.bin === id) { if (parent) m.bin = parent; else delete m.bin }
+          const rest = list.filter(x => x.id !== id); if (rest.length) P().bins = rest; else delete P().bins;
+        }
+        return made.filter(id => (P().bins || []).some(b => b.id === id));
+      }, () => 'updated the media folders');
+      const lines = made.filter(id => (P().bins || []).some(b => b.id === id)).map(id => { const b = P().bins!.find(x => x.id === id)!; return `${id} | ${JSON.stringify(b.name)}` });
+      return s + (lines.length ? '\n' + lines.join('\n') : '');
     },
     async save_project(a) { await calm(); await X.saveTo(a.path); return `Saved as ${a.path.split('/').pop()}.` },
     async export_video(a) {

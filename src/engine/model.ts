@@ -19,7 +19,14 @@ export interface Clip {
 }
 /** conteúdo de um aninhado: uma timeline própria. Pode aparecer em mais de um clipe */
 export interface Seq { W: number; H: number; tracks: number; atracks: number; vt: TrackMeta[]; at: TrackMeta[]; clips: Clip[] }
-export interface Media { kind: 'image' | 'video' | 'audio'; name: string; path?: string | null; url?: string | null; dur?: number; w?: number; h?: number }
+export interface Media {
+  kind: 'image' | 'video' | 'audio'; name: string; path?: string | null; url?: string | null; dur?: number; w?: number; h?: number;
+  /** pasta da janela de mídias deste projeto */ bin?: string;
+  /** quando entrou no projeto, em ms. Ausente nos projetos antigos: a ordem da lista vale */
+  added?: number;
+}
+/** pasta da janela de mídias. parent nulo é a raiz */
+export interface Bin { id: string; name: string; parent: string | null }
 export interface FontRef { family: string; path?: string; url?: string }
 export interface DataSet { cols: string[]; rows: string[][]; row: number; name?: string }
 /** estado de uma pista: nome, visuais ocultos, som mudo, travada, e como a pista de vídeo aparece na timeline */
@@ -32,6 +39,8 @@ export interface Project {
   /** arquivos .cube usados no projeto */ luts: Record<string, { name: string; path: string }>;
   nests: Record<string, Seq>;
   /** caminho do aninhado aberto no editor (clipe e sequência). Vai no histórico e na sessão, não no arquivo */ open?: { c: string; n: string }[];
+  /** pastas da janela de mídias. Ausente enquanto não houver nenhuma, para o JSON antigo não mudar */
+  bins?: Bin[];
 }
 
 export const TYPES: Record<string, string> = {
@@ -252,14 +261,39 @@ export function capsUp(S: { tracks: number; vt: TrackMeta[]; clips: Clip[] }): b
   for (const c of S.clips) if (!isA(c)) c.track = to.get(c.track) ?? c.track;
   return true;
 }
+/** pastas válidas, sem ciclo. Tira bin e added que não prestam. Vazio fica de fora do projeto. */
+function normBins(raw: any, media: Record<string, Media>): Bin[] | undefined {
+  const bins: Bin[] = []; const ids = new Set<string>();
+  if (Array.isArray(raw)) for (const b of raw) {
+    const id = typeof b?.id === 'string' ? b.id.trim() : '';
+    if (!id || id.length > 40 || ids.has(id)) continue;
+    ids.add(id);
+    const name = String(b.name || 'Folder').trim().slice(0, 80) || 'Folder';
+    bins.push({ id, name, parent: typeof b.parent === 'string' && b.parent !== id ? b.parent : null });
+  }
+  const by = new Map(bins.map(b => [b.id, b]));
+  for (const b of bins) {
+    if (b.parent && !by.has(b.parent)) b.parent = null;
+    const seen = new Set<string>([b.id]); let p = b.parent;
+    while (p) { if (seen.has(p)) { b.parent = null; break } seen.add(p); p = by.get(p)?.parent ?? null }
+  }
+  for (const m of Object.values(media)) {
+    if (!m || typeof m !== 'object') continue;
+    if (m.bin && !ids.has(m.bin)) delete m.bin;
+    if (m.added != null && !(typeof m.added === 'number' && isFinite(m.added))) delete m.added;
+  }
+  return bins.length ? bins : undefined;
+}
 export function normProject(raw: any): Project {
   const pr = raw.proj ? raw.proj : raw;
   const media = { ...(raw.media || {}), ...(pr.media || {}) };
+  const bins = normBins(pr.bins, media);
   const P: Project = {
     W: pr.W || 1920, H: pr.H || 1080, fps: pr.fps || 30, bg: pr.bg || '#101014', tracks: pr.tracks || 3,
     clips: normClips(pr.clips),
     atracks: pr.atracks || 1, vt: pr.vt || [], at: pr.at || [],
     media, fonts: pr.fonts || [], css: pr.css || '', data: pr.data || null, luts: pr.luts || {}, nests: {},
+    ...(bins ? { bins } : {}),
   };
   for (const [id, q] of Object.entries<any>(pr.nests || {})) P.nests[id] = { W: q.W || P.W, H: q.H || P.H, tracks: q.tracks || 1, atracks: q.atracks || 1, vt: q.vt || [], at: q.at || [], clips: normClips(q.clips) };
   if (pr.open?.length) P.open = pr.open;

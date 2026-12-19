@@ -106,6 +106,17 @@ export class Engine {
     document.head.append(this.styleEl);
   }
 
+  /** solta os elementos de mídia antes de trocar de projeto; clipes diferentes podem reutilizar os mesmos IDs */
+  release() {
+    for (const e of this.els.values()) {
+      for (const m of [e.media, e.snd]) if (m) { m.pause(); m.removeAttribute('src'); m.load(); this.opts.rig?.drop(m) }
+      if (e.img) { e.img.onload = null; e.img.removeAttribute('src') }
+      if (e.cv) { e.cv.width = 0; e.cv.height = 0 }
+    }
+    this.root.replaceChildren(); this.els.clear(); this.d3.clear(); this.late = []; this.nodes = new WeakMap();
+    this.src = this.P = undefined as any; this.sig = ''; this.playing = false; this.pose = false;
+  }
+
   /** reconstrói tudo (carregar, desfazer, mudança de estrutura) */
   build(src: Project) {
     this.src = src; const P = this.P = flat(src);
