@@ -210,7 +210,7 @@ body.grab,body.grab *{cursor:grabbing!important}
 /* motion blur e máscara */
 #bmb{display:flex;align-items:center;gap:7px}#bmb svg{width:17px;height:17px}
 #bmb[aria-pressed=true],#mked[aria-pressed=true],#crped[aria-pressed=true],#bselect[aria-pressed=true],#bblade[aria-pressed=true]{color:var(--acc2);border-color:var(--acc)}
-body.tool-blade .lane,body.tool-blade .tc,body.tool-blade .edge,body.tool-blade .kd{cursor:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='32' height='32' viewBox='0 0 32 32'><path d='M7 27 L18 7 L21 10 L10 30 Z' fill='white' stroke='black' stroke-width='1.2'/><path d='M18 7 L27 5 L22 12 Z' fill='%23ff4d2e' stroke='black' stroke-width='.8'/></svg>") 18 7,crosshair}
+body.tool-blade .lane,body.tool-blade .tc,body.tool-blade .edge,body.tool-blade .kd{cursor:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='32' height='32' viewBox='0 0 32 32'><path d='M7 27 L18 7 L21 10 L10 30 Z' fill='white' stroke='black' stroke-width='1.2'/><path d='M18 7 L27 5 L22 12 Z' fill='%23875bff' stroke='black' stroke-width='.8'/></svg>") 18 7,crosshair}
 #ctx{position:fixed;z-index:45;min-width:220px;max-width:320px;background:var(--pan);border:1px solid var(--line);border-radius:8px;padding:4px;box-shadow:0 12px 40px rgba(0,0,0,.5)}
 #ctx[hidden]{display:none}
 #ctx button{display:flex;width:100%;justify-content:space-between;gap:18px;background:none;border:0;border-radius:5px;min-height:28px;padding:0 8px;font-size:13px;text-align:left}
