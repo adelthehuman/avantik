@@ -18,7 +18,7 @@ Don't like AI? Cool. The connection is off until you turn it on, and Avantik is 
 
 - Multi-track timeline with ripple trims, split, snapping and 200-step undo
 - Q trims and leaves the gap. W still closes the gap on the main video. On the first video track, both also delete clips on other tracks that start in the part that was removed
-- Link makes other tracks follow the first video track. No gaps keeps that track packed. Dropping onto that track shifts the clips in front. The media bin sorts, groups files into folders, previews the selection, and replaces a clip when you drop the same kind of media on it
+- Link makes other tracks follow the first video track. No gaps keeps that track packed. Dropping onto that track shifts the clips in front. The media bin sorts, groups files into folders, shows the file you click in the main preview, and replaces a clip when you drop the same kind of media on it
 - Clip speed from 0.25x to 4x that keeps the voice's pitch and moves captions and graphics along
 - Keyboard shortcuts that feel familiar if you come from CapCut, plus copy and paste for clips and for their look
 - Keyframes, animation presets, parenting, nulls and 3D with camera

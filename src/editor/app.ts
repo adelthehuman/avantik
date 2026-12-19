@@ -547,7 +547,7 @@ function placeVideo(c: Clip) { landV1(c) }
 /** lugar na timeline: numa pista ou, com track nulo, numa pista nova no vão `gap` */
 interface At { au: boolean; start: number; track: number | null; gap: number }
 function addClips(list: Clip[], to: At | null = null) {
-  if (!list.length) return;
+  if (!list.length) return; showPreview(null);
   const at = t >= total(P) - 1e-3 && P.clips.length ? 0 : Math.round(t * P.fps) / P.fps;
   for (const c of list) {
     const here = to && to.au === isA(c) ? to : null; c.start = here ? here.start : at;
@@ -710,7 +710,7 @@ function updPH() { $('#ph').style.left = LAB + t * pps + 'px'; $('#phm').style.l
 function follow() { const S = $('#tl'), x = LAB + t * pps; if (x > S.scrollLeft + S.clientWidth - 40 || x < S.scrollLeft + LAB) S.scrollLeft = Math.max(0, x - LAB - 40) }
 /** A prévia anda de quadro em quadro do projeto: a 24 quadros/s a imagem muda 24 vezes por segundo, como no arquivo exportado. L durante a reprodução dobra o relógio e o som. */
 function play() {
-  if (playing) return; if (t >= total(P) - 1e-3) t = 0; playRate = 1; eng.playAt = 1; vhost.clock = 1; playing = true; $('#play').innerHTML = ICON.pause;
+  if (playing) return; showPreview(null); if (t >= total(P) - 1e-3) t = 0; playRate = 1; eng.playAt = 1; vhost.clock = 1; playing = true; $('#play').innerHTML = ICON.pause;
   let lastT = 0, shown = -1;
   const step = (now: number) => {
     if (!playing) return; t += lastT ? (now - lastT) / 1000 * playRate : 0; lastT = now; const T = total(P);
@@ -976,11 +976,11 @@ function aim(x: number, y: number, au: boolean, dur: number): At {
 }
 const overTL = (e: { clientX: number; clientY: number }) => { const r = $('#tl').getBoundingClientRect(); return e.clientX > r.left && e.clientX < r.right && e.clientY > r.top && e.clientY < r.bottom };
 /** arrastar um item da barra lateral: solta na timeline (pista ou vão) ou no palco (posição) */
-function dragNew(e: PointerEvent, label: string, dur: number, drop: (to: At | null, at: number[] | null, ev?: PointerEvent) => void, au = false, bins = false) {
+function dragNew(e: PointerEvent, label: string, dur: number, drop: (to: At | null, at: number[] | null, ev?: PointerEvent) => void, au = false, bins = false, lift?: () => void) {
   if (e.button) return; let moved = false, to: At | null = null; const g = $('#ghost');
   dragLoop(e, ev => {
     if (!moved && Math.hypot(ev.clientX - e.clientX, ev.clientY - e.clientY) < 6) return;
-    if (!moved) { moved = true; pop.hidden = popfx.hidden = true; g.textContent = label; g.hidden = false; document.body.classList.add('grab') }
+    if (!moved) { moved = true; lift?.(); pop.hidden = popfx.hidden = true; g.textContent = label; g.hidden = false; document.body.classList.add('grab') }
     g.style.left = ev.clientX + 12 + 'px'; g.style.top = ev.clientY + 10 + 'px'; to = null; if (overTL(ev)) to = aim(ev.clientX, ev.clientY, au, dur); else mark(null);
   }, ev => {
     mark(null); g.hidden = true; document.body.classList.remove('grab'); if (!moved) return;
@@ -1659,7 +1659,7 @@ function showCaps(on = !capOn) {
   capOn = on; if (on && poolOn) { poolOn = false; document.body.classList.toggle('poolon', false); $('#bmedia').setAttribute('aria-pressed', 'false'); savePrefs() }
   document.body.classList.toggle('capon', on); $('#bcaps').setAttribute('aria-pressed', String(on)); if (P) { caps.render(true); layout() }
 }
-function showPool(on = !poolOn) { if (on && capOn) { capOn = false; document.body.classList.toggle('capon', false); $('#bcaps').setAttribute('aria-pressed', 'false') } poolOn = on; document.body.classList.toggle('poolon', on); $('#bmedia').setAttribute('aria-pressed', String(on)); savePrefs(); if (P) { poolSig = ''; if (lib.isProject()) renderPool(); else lib.refresh(); layout() } }
+function showPool(on = !poolOn) { if (on && capOn) { capOn = false; document.body.classList.toggle('capon', false); $('#bcaps').setAttribute('aria-pressed', 'false') } poolOn = on; if (!on) showPreview(null); document.body.classList.toggle('poolon', on); $('#bmedia').setAttribute('aria-pressed', String(on)); savePrefs(); if (P) { poolSig = ''; if (lib.isProject()) renderPool(); else lib.refresh(); layout() } }
 const mmss = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 const ICA = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.800" stroke-linecap="round"><path d="M3 12h2M7 8v8M11 5v14M15 9v6M19 7v10"/></svg>';
 const FOLDER = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M3 6.5h6l2 2H21v9.5H3z"/></svg>';
@@ -1673,26 +1673,27 @@ function openFolder(id: string | null) {
 }
 function poolChrome(on: boolean) {
   $('#poolbar')?.classList.toggle('on', on); $('#poolcrumb')?.classList.toggle('on', on);
-  if (!on) { const box = $('#poolv'); box.classList.remove('on'); box.hidden = true; box.querySelectorAll('video,audio').forEach(el => (el as HTMLMediaElement).pause()) }
+  if (!on) showPreview(null);
 }
-/** a prévia do item escolhido. Não redesenha a lista: isso cortaria o arraste */
+/** a prévia do item escolhido, por cima do palco, até a pessoa clicar fora dele. Não redesenha a lista: isso cortaria o arraste */
 function showPreview(id: string | null) {
+  if (!id || !P?.media[id] || !poolOn || !lib.isProject()) id = null;
   poolSel = id;
   for (const el of $$('#pooll .mi[data-mid]')) el.classList.toggle('on', !!id && el.dataset.mid === id);
-  const box = $('#poolv'); if (!box) return;
-  if (!id || !P?.media[id] || !lib.isProject()) {
-    previewId = null; box.querySelectorAll('video,audio').forEach(el => (el as HTMLMediaElement).pause());
-    box.innerHTML = ''; box.hidden = true; box.classList.remove('on'); return;
+  const box = $('#poolv'), was = previewId;
+  if (!id) {
+    if (!was) return; previewId = null; previewMedia()?.pause(); box.innerHTML = ''; box.hidden = true; return;
   }
-  const wasHidden = box.hidden || !box.classList.contains('on');
-  box.hidden = false; box.classList.add('on');
-  if (previewId === id && box.childElementCount) { if (wasHidden) { const m = box.querySelector('video,audio') as HTMLMediaElement | null; void m?.play().catch(() => {}) } return }
-  previewId = id; const m = P.media[id], src = m.path ? api.fileUrl(m.path) : (m.url || '');
-  if (!src) { box.innerHTML = ''; return }
-  if (m.kind === 'image') box.innerHTML = `<img src="${esc(src)}" alt="">`;
-  else if (m.kind === 'video') box.innerHTML = `<video src="${esc(src)}" controls muted autoplay playsinline></video>`;
-  else box.innerHTML = `<audio src="${esc(src)}" controls autoplay></audio>`;
+  const m = P.media[id], src = ready[id]?.url || (m.path ? api.fileUrl(m.path) : m.url || '');
+  if (was === id && !(box.dataset.bad && box.dataset.bad !== src)) return; // o arquivo que não abriu tenta de novo quando a cópia de prévia fica pronta
+  if (playing) pause(); previewMedia()?.pause(); previewId = id; delete box.dataset.bad; box.hidden = false;
+  const tag = `<span class="cap"><b>Media preview</b><span class="mn">${esc(m.name)}</span></span>`, still = (u: string) => u ? `<img src="${esc(u)}" alt="">` : '<span></span>';
+  box.innerHTML = (m.kind === 'image' ? still(src) : m.kind === 'video' ? `<video src="${esc(src)}" controls muted autoplay playsinline></video>` : `<div class="au">${ICA}<audio src="${esc(src)}" controls autoplay></audio></div>`) + tag;
+  const v = box.querySelector('video'); if (v) v.onerror = () => { if (previewId !== id || !v.isConnected) return; box.dataset.bad = src; v.outerHTML = still(pics[id!] || '') }; // formato que a janela não toca: fica o primeiro quadro
 }
+const previewMedia = () => $('#poolv').querySelector('video,audio') as HTMLMediaElement | null;
+// clicar em qualquer outro lugar volta para a timeline
+addEventListener('pointerdown', e => { if (previewId && !(e.target as HTMLElement).closest('#poolv,#grip,#ctx,#pooll [data-mid]')) showPreview(null) }, true);
 function syncModes() {
   $('#blink')?.setAttribute('aria-pressed', String(linkOn));
   $('#bpack')?.setAttribute('aria-pressed', String(packOn));
@@ -1811,6 +1812,7 @@ $('#pool').addEventListener('click', async e => {
   if (k) { poolK = k.dataset.pk!; return renderPool() } if (g.id === 'pooli') return chooseMediaImport(true)
   if (g.id === 'poolx') { const u = new Set(nst.seqs().flatMap(q => q.clips.map(c => c.media))); return rmMedia(Object.keys(P.media).filter(id => !u.has(id))) }
   if (it && g.closest('[data-add-m]')) return useMedia(it.dataset.mid!); if (it && g.closest('[data-rm-m]')) return rmMedia([it.dataset.mid!]);
+  if (it && lib.isProject()) showPreview(it.dataset.mid!);
 });
 $('#pool').addEventListener('dblclick', e => { if (!lib.isProject()) return; const g = e.target as HTMLElement, it = g.closest('[data-mid]') as HTMLElement | null; if (it && !g.closest('button')) useMedia(it.dataset.mid!) });
 $('#pool').addEventListener('keydown', e => {
@@ -1822,7 +1824,7 @@ $('#poolq').addEventListener('input', e => { poolQ = (e.target as HTMLInputEleme
 $('#pooll').addEventListener('pointerdown', e => {
   if (!lib.isProject() || e.button) return; const g = e.target as HTMLElement;
   if (g.closest('button') || g.closest('[data-bin]')) return;
-  const it = g.closest('[data-mid]') as HTMLElement | null; if (!it) return; const id = it.dataset.mid!, m = P.media[id]; if (!m) return; showPreview(id);
+  const it = g.closest('[data-mid]') as HTMLElement | null; if (!it) return; const id = it.dataset.mid!, m = P.media[id]; if (!m) return;
   dragNew(e, m.name, m.kind === 'image' ? 4 : m.dur || 5, (to, at, ev) => {
     if (ev) {
       const hit = document.elementFromPoint(ev.clientX, ev.clientY) as HTMLElement | null;
@@ -1831,7 +1833,7 @@ $('#pooll').addEventListener('pointerdown', e => {
       if (tryReplace(id, ev)) return;
     }
     void useMedia(id, to, at);
-  }, m.kind === 'audio', true);
+  }, m.kind === 'audio', true, () => showPreview(null)); // arrastando, o palco tem de aparecer para receber o item
 });
 $('#blink').onclick = () => setLink(!linkOn);
 $('#bpack').onclick = () => setPack(!packOn);
@@ -2045,7 +2047,7 @@ function releaseProjectResources() {
   vhost.reset(); eng.release();
 }
 function fresh(opt?: { session?: boolean }) {
-  api.current(file); diskSnap = ''; sel = null; poolFolder = null; poolSel = null; t = 0; hist = []; fut = []; last = snap(); dirty = false; eng.build(P); updBtns(); if (opt?.session !== false) autosave(); fit(); renderAll(); setTime(0) }
+  api.current(file); diskSnap = ''; sel = null; poolFolder = null; showPreview(null); t = 0; hist = []; fut = []; last = snap(); dirty = false; eng.build(P); updBtns(); if (opt?.session !== false) autosave(); fit(); renderAll(); setTime(0) }
 function newProject(opt?: { session?: boolean }) { const W = P && nst.whole(), next = normProject({ W: W?.W || 1920, H: W?.H || 1080, fps: 30, bg: '#101014', tracks: 3, clips: [] }); releaseProjectResources(); nst.load(next); file = null; projName = 'Untitled'; fresh(opt) }
 
 /* ---------- exportar ---------- */
@@ -2540,6 +2542,11 @@ addEventListener('keydown', e => {
     if (K === '+' || K === '=' || K === '-' || K === '_') { e.preventDefault(); zoomTL(pps * (K === '-' || K === '_' ? 1 / 1.3 : 1.3)) }
     else if (e.shiftKey && k2 === 'f') { e.preventDefault(); fullPreview() }
     return;
+  }
+  if (previewId && !/^(Shift|Alt|Control|Meta|CapsLock|Tab)$/.test(K)) { // com a prévia de uma mídia aberta, Espaço toca a mídia; outra tecla volta para a timeline
+    const v = previewMedia(); if ((e.target as HTMLElement).closest('#poolv') && K !== 'Escape') return;
+    if (K === ' ' && v) { e.preventDefault(); if (v.paused) void v.play().catch(() => {}); else v.pause(); return } // play() recusa quando é pausado logo depois
+    showPreview(null); if (K === 'Escape') { e.preventDefault(); return }
   }
   if (shapes.key(K)) { e.preventDefault(); return }
   if (K === ' ') { e.preventDefault(); playing ? pause() : play() }

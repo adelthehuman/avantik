@@ -18,7 +18,7 @@ Não gosta de IA? Sem problema. A conexão fica desligada até você ligar, e o 
 
 - Timeline com várias pistas, cortes que fecham o espaço, divisão, ímã e 200 passos de desfazer
 - Q só apara e deixa o buraco. W ainda fecha o buraco no vídeo principal. Na primeira pista de vídeo, os dois também apagam os clipes das outras pistas que começam no trecho que saiu
-- Ligação faz as outras pistas seguirem a primeira de vídeo. Sem espaços mantém essa pista sem buracos. Soltar nela empurra os clipes da frente. A janela de mídias ordena, cria pastas, mostra a prévia do item escolhido e troca a mídia de um clipe quando se solta nela uma mídia do mesmo tipo
+- Ligação faz as outras pistas seguirem a primeira de vídeo. Sem espaços mantém essa pista sem buracos. Soltar nela empurra os clipes da frente. A janela de mídias ordena, cria pastas, mostra na prévia principal o item clicado e troca a mídia de um clipe quando se solta nela uma mídia do mesmo tipo
 - Velocidade do clipe de 0,25x a 4x, que mantém o tom da voz e leva junto legendas e artes
 - Atalhos de teclado familiares para quem vem do CapCut, e copiar e colar de clipes e da aparência deles
 - Keyframes, animações prontas, vínculos, nulos e 3D com câmera
