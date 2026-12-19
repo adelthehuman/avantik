@@ -5,7 +5,7 @@ import { Rig, BANDS, eqCurve, reduction } from '../engine/audio';
 import { tr } from './i18n';
 
 interface Ctx { cur(): Clip | null; rig: Rig; media(c: Clip): HTMLMediaElement | undefined; change(c: Clip): void; commit(): void; playing(): boolean }
-const FMIN = 20, FMAX = 20000, GMAX = 18, DOT = ['#ff9a3c', '#ffd23f', '#14b8a6', '#4a8cf7', '#b06cf6', '#ff7ab8'];
+const FMIN = 20, FMAX = 20000, GMAX = 18, DOT = ['#b59cff', '#875bff', '#6f86ff', '#58c4c0', '#83e6a1', '#f4f4f5'];
 /** uma casa decimal, com a mesma vírgula ou ponto dos campos numéricos (formato do sistema) */
 const n1 = (v: number) => v.toLocaleString(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 const NAMES = ['Low cut', 'Lows', 'Mid 1', 'Mid 2', 'Highs', 'High cut'];
@@ -21,7 +21,7 @@ export function makeSound(X: Ctx) {
   let drag = -1, hov = -1;
   function eq(c: Clip) {
     const el = cv('eqg'); if (!el || !el.clientWidth) return; const { g, w, h } = prep(el), on = c.p.eqOn;
-    g.strokeStyle = 'rgba(255,255,255,.09)'; g.fillStyle = '#9898a5'; g.lineWidth = 1;
+    g.strokeStyle = 'rgba(255,255,255,.09)'; g.fillStyle = '#9c9ca3'; g.lineWidth = 1;
     for (const [f, l] of [[100, '100'], [1000, '1k'], [10000, '10k']] as const) { const x = xOf(f, w); g.beginPath(); g.moveTo(x, 0); g.lineTo(x, h); g.stroke(); g.fillText(l, x + 3, h - 4) }
     for (const d of [-12, 0, 12]) { const y = yOf(d, h); g.beginPath(); g.moveTo(0, y); g.lineTo(w, y); g.stroke(); g.fillText((d > 0 ? '+' : '') + d, 3, y - 3) }
     const an = X.playing() ? X.rig.of(X.media(c))?.an : null;
@@ -30,16 +30,16 @@ export function makeSound(X: Ctx) {
       g.beginPath(); g.moveTo(0, h); for (let x = 0; x <= w; x += 2) { const i0 = Math.floor(fOf(x, w) / hz), i1 = Math.max(i0 + 1, Math.floor(fOf(x + 2, w) / hz)); let m = -120; for (let i = i0; i < i1 && i < b.length; i++) m = Math.max(m, b[i]); g.lineTo(x, h - clamp((m + 100) / 80, 0, 1) * h) } g.lineTo(w, h); g.fillStyle = 'rgba(47,143,78,.45)'; g.fill();
     }
     const n = Math.ceil(w), fr = new Float32Array(n).map((_, i) => fOf(i, w)), cu = eqCurve(c.p, fr);
-    g.beginPath(); cu.forEach((v, i) => g.lineTo(i, yOf(v, h))); g.strokeStyle = on ? '#ff4d2e' : '#6b6b76'; g.lineWidth = 2; g.stroke();
-    for (const d of dots(c, w, h)) { g.beginPath(); g.arc(d.x, d.y, d.i === drag || d.i === hov ? 7 : 5, 0, 7); g.fillStyle = on ? DOT[d.i] : '#6b6b76'; g.fill(); g.strokeStyle = '#0d0d10'; g.lineWidth = 1.5; g.stroke() }
+    g.beginPath(); cu.forEach((v, i) => g.lineTo(i, yOf(v, h))); g.strokeStyle = on ? '#875bff' : '#6b6b76'; g.lineWidth = 2; g.stroke();
+    for (const d of dots(c, w, h)) { g.beginPath(); g.arc(d.x, d.y, d.i === drag || d.i === hov ? 7 : 5, 0, 7); g.fillStyle = on ? DOT[d.i] : '#6b6b76'; g.fill(); g.strokeStyle = '#171719'; g.lineWidth = 1.5; g.stroke() }
     const H = document.getElementById('eqh')!, k = drag >= 0 ? drag : hov, s = k < 0 ? 'Drag the points. The mouse wheel changes how wide the mids are.' : `${NAMES[k]}: ${c.p[BANDS[k][1]] ? Math.round(c.p[BANDS[k][1]]) + ' Hz' : 'off'}${BANDS[k][2] ? `, ${n1(c.p[BANDS[k][2]!])} dB` : ''}${BANDS[k][3] ? `, Q ${n1(c.p[BANDS[k][3]!])}` : ''}`;
     const T = tr(s); if (H.textContent !== T) H.textContent = T; // já na língua da tela
   }
   function comp(c: Clip) {
     const el = cv('cpg'); if (!el || !el.clientWidth) return; const { g, w, h } = prep(el), LO = -60, X0 = (d: number) => (d - LO) / -LO * w, Y0 = (d: number) => h - (d - LO) / -LO * h;
-    g.strokeStyle = 'rgba(255,255,255,.09)'; g.fillStyle = '#9898a5'; for (const d of [-40, -20]) { g.beginPath(); g.moveTo(X0(d), 0); g.lineTo(X0(d), h); g.moveTo(0, Y0(d)); g.lineTo(w, Y0(d)); g.stroke(); g.fillText(d + ' dB', X0(d) + 3, h - 4) }
+    g.strokeStyle = 'rgba(255,255,255,.09)'; g.fillStyle = '#9c9ca3'; for (const d of [-40, -20]) { g.beginPath(); g.moveTo(X0(d), 0); g.lineTo(X0(d), h); g.moveTo(0, Y0(d)); g.lineTo(w, Y0(d)); g.stroke(); g.fillText(d + ' dB', X0(d) + 3, h - 4) }
     g.setLineDash([3, 4]); g.beginPath(); g.moveTo(0, h); g.lineTo(w, 0); g.strokeStyle = 'rgba(255,255,255,.25)'; g.stroke(); g.setLineDash([]);
-    g.beginPath(); for (let d = LO; d <= 0; d += .5) g.lineTo(X0(d), Y0(d - reduction(d, c.p.cT, c.p.cR, c.p.cK) + c.p.cM)); g.strokeStyle = c.p.cOn ? '#ff4d2e' : '#6b6b76'; g.lineWidth = 2; g.stroke();
+    g.beginPath(); for (let d = LO; d <= 0; d += .5) g.lineTo(X0(d), Y0(d - reduction(d, c.p.cT, c.p.cR, c.p.cK) + c.p.cM)); g.strokeStyle = c.p.cOn ? '#875bff' : '#6b6b76'; g.lineWidth = 2; g.stroke();
     const gr = X.playing() && c.p.cOn ? X.rig.of(X.media(c))?.gr || 0 : 0; document.getElementById('grb')!.style.width = clamp(gr / 24 * 100, 0, 100) + '%';
     document.getElementById('grv')!.textContent = gr > .05 ? '−' + n1(gr) + ' dB' : '0 dB';
   }

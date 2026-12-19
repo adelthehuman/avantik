@@ -35,7 +35,7 @@ let allowClose = false;
 
 function createWindow() {
   win = new BrowserWindow({
-    width: 1480, height: 920, minWidth: 900, minHeight: 600, backgroundColor: '#0d0d10', title: 'Avantik',
+    width: 1480, height: 920, minWidth: 900, minHeight: 600, backgroundColor: '#171719', title: 'Avantik',
     show: !process.env.EDITOR_TEST, // testes automáticos rodam sem aparecer na tela
     webPreferences: { preload: path.join(DIST, 'preload.js'), contextIsolation: true, sandbox: false, offscreen: !!process.env.EDITOR_TEST },
   });

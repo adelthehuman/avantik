@@ -56,16 +56,16 @@ export function makeGraph(X: GraphCtx) {
   function draw() {
     if (!on || !cv) return; const c = X.cur(), dpr = devicePixelRatio || 1;
     const w = cv.clientWidth || 300, h = cv.clientHeight || 140; if (cv.width !== Math.floor(w * dpr) || cv.height !== Math.floor(h * dpr)) { cv.width = Math.floor(w * dpr); cv.height = Math.floor(h * dpr) }
-    const g = cv.getContext('2d')!; g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, h); g.fillStyle = '#101014'; g.fillRect(0, 0, w, h);
+    const g = cv.getContext('2d')!; g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, h); g.fillStyle = '#171719'; g.fillRect(0, 0, w, h);
     if (!c || !prop) { stat.textContent = 'Select a clip'; return }
     const keys = keysOf(c), V = lock || view(c, keys), M = map(w, h, V);
-    g.strokeStyle = '#2c2c34'; g.lineWidth = 1; g.beginPath();
+    g.strokeStyle = '#37373d'; g.lineWidth = 1; g.beginPath();
     for (let i = 0; i < 5; i++) { const y = PAD.t + (h - PAD.t - PAD.b) * i / 4; g.moveTo(PAD.l, y); g.lineTo(w - PAD.r, y) }
-    g.stroke(); g.fillStyle = '#9898a5'; g.font = '11px Inter, sans-serif'; g.textAlign = 'right';
+    g.stroke(); g.fillStyle = '#9c9ca3'; g.font = '11px Inter, sans-serif'; g.textAlign = 'right';
     g.fillText(String(f3(V.v1)), PAD.l - 6, PAD.t + 4); g.fillText(String(f3(V.v0)), PAD.l - 6, h - PAD.b);
     g.textAlign = 'left'; g.fillText('0', M.x(0), h - 6); g.fillText(f3(c.dur) + 's', Math.min(w - 36, M.x(c.dur)), h - 6);
     if (keys.length >= 2) {
-      g.beginPath(); g.strokeStyle = '#ff4d2e'; g.lineWidth = 2;
+      g.beginPath(); g.strokeStyle = '#875bff'; g.lineWidth = 2;
       for (let i = 0; i < keys.length - 1; i++) {
         const a = keys[i], b = keys[i + 1], ez = easeFn(a);
         for (let s = 0; s <= 32; s++) { const u = s / 32, x = a.t + (b.t - a.t) * u, y = a.v + (b.v - a.v) * ez(u); if (s === 0 && i === 0) g.moveTo(M.x(x), M.y(y)); else g.lineTo(M.x(x), M.y(y)) }
@@ -76,12 +76,12 @@ export function makeGraph(X: GraphCtx) {
         const a = keys[i], b = keys[i + 1], bz = handles(a); if (!bz) continue;
         const p1 = [a.t + bz[0] * (b.t - a.t), a.v + bz[1] * (b.v - a.v)], p2 = [a.t + bz[2] * (b.t - a.t), a.v + bz[3] * (b.v - a.v)];
         g.strokeStyle = '#6a6a78'; g.beginPath(); g.moveTo(M.x(a.t), M.y(a.v)); g.lineTo(M.x(p1[0]), M.y(p1[1])); g.moveTo(M.x(b.t), M.y(b.v)); g.lineTo(M.x(p2[0]), M.y(p2[1])); g.stroke();
-        for (const p of [p1, p2]) { g.fillStyle = a.e === 'bezier' ? '#ffb199' : '#9898a5'; g.beginPath(); g.arc(M.x(p[0]), M.y(p[1]), 4, 0, 7); g.fill() }
+        for (const p of [p1, p2]) { g.fillStyle = a.e === 'bezier' ? '#b59cff' : '#9c9ca3'; g.beginPath(); g.arc(M.x(p[0]), M.y(p[1]), 4, 0, 7); g.fill() }
       }
-    } else if (keys.length === 1) { g.strokeStyle = '#ff4d2e'; g.beginPath(); g.moveTo(M.x(0), M.y(keys[0].v)); g.lineTo(M.x(c.dur), M.y(keys[0].v)); g.stroke() }
+    } else if (keys.length === 1) { g.strokeStyle = '#875bff'; g.beginPath(); g.moveTo(M.x(0), M.y(keys[0].v)); g.lineTo(M.x(c.dur), M.y(keys[0].v)); g.stroke() }
     else { const v = +c.p[prop] || 0; g.strokeStyle = '#6a6a78'; g.setLineDash([4, 4]); g.beginPath(); g.moveTo(M.x(0), M.y(v)); g.lineTo(M.x(c.dur), M.y(v)); g.stroke(); g.setLineDash([]) }
-    for (const k of keys) { g.fillStyle = sel.includes(k) ? '#fff' : '#ff4d2e'; g.strokeStyle = '#101014'; g.lineWidth = 1; g.beginPath(); g.rect(M.x(k.t) - 4.5, M.y(k.v) - 4.5, 9, 9); g.fill(); g.stroke() }
-    const lt = X.t() - c.start; if (lt >= -1e-3 && lt <= c.dur + 1e-3) { g.strokeStyle = '#ececf1'; g.beginPath(); g.moveTo(M.x(lt), PAD.t); g.lineTo(M.x(lt), h - PAD.b); g.stroke() }
+    for (const k of keys) { g.fillStyle = sel.includes(k) ? '#fff' : '#875bff'; g.strokeStyle = '#171719'; g.lineWidth = 1; g.beginPath(); g.rect(M.x(k.t) - 4.5, M.y(k.v) - 4.5, 9, 9); g.fill(); g.stroke() }
+    const lt = X.t() - c.start; if (lt >= -1e-3 && lt <= c.dur + 1e-3) { g.strokeStyle = '#f4f4f5'; g.beginPath(); g.moveTo(M.x(lt), PAD.t); g.lineTo(M.x(lt), h - PAD.b); g.stroke() }
     const kind = !keys.length ? 'no keyframes' : keys.every(k => (k.e || 'smooth') === (keys[0].e || 'smooth')) ? (EASES[keys[0].e || 'smooth'] || keys[0].e) : 'Mixed';
     stat.textContent = `${prop} · ${kind} · ${keys.length} key${keys.length === 1 ? '' : 's'}`;
     const e0 = sel[0]?.e || keys.find(k => sel.includes(k))?.e || (sel.length ? sel[0].e : keys[0]?.e) || 'smooth';

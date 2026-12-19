@@ -103,10 +103,10 @@ function paintVu() {
   const pos = (v: number) => !(v > 0) ? 0 : Math.max(0, Math.min(1, (20 * Math.log10(v) + 48) / 54));
   const fill = el.querySelector('.fill') as HTMLElement, tick = el.querySelector('.hold') as HTMLElement, out = el.querySelector('output') as HTMLOutputElement;
   fill.style.width = (pos(L.peak) * 100).toFixed(2) + '%';
-  fill.style.background = db >= 0 ? 'var(--acc)' : db >= -9 ? '#e6b325' : '#3dba6a';
+  fill.style.background = db >= 0 ? 'var(--bad)' : db >= -9 ? '#e6b325' : 'var(--ok)';
   tick.style.left = (pos(L.hold) * 100).toFixed(2) + '%'; tick.style.opacity = L.hold > 0.00002 ? '1' : '0';
   const text = !(db > -60) ? '−∞' : (db > 0 ? '+' : '') + db.toFixed(1).replace('-', '−');
-  out.textContent = text; out.style.color = db >= 0 ? 'var(--acc)' : db >= -9 ? '#e6b325' : 'var(--mut)';
+  out.textContent = text; out.style.color = db >= 0 ? 'var(--bad)' : db >= -9 ? '#e6b325' : 'var(--mut)';
   el.classList.toggle('hot', L.clip);
   el.setAttribute('aria-valuenow', db > -60 && isFinite(db) ? db.toFixed(1) : '-48');
   el.setAttribute('aria-valuetext', text);
@@ -300,8 +300,8 @@ function updOverlay() {
     const o = world(n); if (!o) return '';
     const pts = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([u, v]) => toWorld(o, u * o.w / 2, v * o.h / 2).map(q => q * ks).join(',')).join(' ');
     const cx = o.x * ks, cy = o.y * ks;
-    return `<polygon points="${pts}" fill="none" stroke="#ff4d2e" stroke-width="1.5" stroke-dasharray="6 4"/><path d="M${cx - 8} ${cy}h16M${cx} ${cy - 8}v16" stroke="#ff4d2e" stroke-width="1.5"/>`;
-  }).join('') + (picks().length > 1 ? vis(t).filter(n => isSel(n.id)).map(n => { const o = world(n); return o ? `<polygon points="${[[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([u, v]) => toWorld(o, u * o.w / 2, v * o.h / 2).map(q => q * ks).join(',')).join(' ')}" fill="none" stroke="#ff4d2e" stroke-width="1.500"/>` : '' }).join('') : '');
+    return `<polygon points="${pts}" fill="none" stroke="var(--acc)" stroke-width="1.5" stroke-dasharray="6 4"/><path d="M${cx - 8} ${cy}h16M${cx} ${cy - 8}v16" stroke="var(--acc)" stroke-width="1.5"/>`;
+  }).join('') + (picks().length > 1 ? vis(t).filter(n => isSel(n.id)).map(n => { const o = world(n); return o ? `<polygon points="${[[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([u, v]) => toWorld(o, u * o.w / 2, v * o.h / 2).map(q => q * ks).join(',')).join(' ')}" fill="none" stroke="var(--acc)" stroke-width="1.500"/>` : '' }).join('') : '');
   if (!c || picks().length > 1 || t < c.start || t >= c.start + c.dur || c.type === 'audio' || shapes.active()) { b.hidden = true; return }
   const im = inMask(c), ic = inCrop(c); b.classList.toggle('msk', im); b.classList.toggle('crop', ic); b.classList.toggle('round', im && c.p.mask === 'ellipse'); const o: any = im ? maskWorld(c) : world(c); if (!o) { b.hidden = true; return }
   b.hidden = false;
