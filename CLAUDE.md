@@ -8,6 +8,7 @@ Editor de vídeo e animação para Mac (Electron + TypeScript), com o objetivo d
 - `npm run check`: roda as conferências de `tools/check-*.ts` (curvas, presets, contador, tremor, pedidos MCP, palavras do Whisper, rastreamento, duração, ligação e modos) no Node, sem Electron. Rode depois de mexer nessas partes
 - `npm run build`: compila para `dist/`. No Mac compila também `tools/matte.swift` (recorte de pessoa), `tools/track.swift` (rastreamento) e `tools/voice.swift` (separação de voz); sem o `swiftc`, o app sai sem esses recursos
 - `npm run app`: gera `Avantik.app` nesta pasta. Antes, confira se o app está fechado: `pgrep -fl "Avantik.app/Contents/MacOS/Electron$"`. Se estiver aberto, peça para a pessoa fechar; não encerre por ela.
+- `npm run dmg`: gera o app e o instalador em `out/` (`dmg.mjs`). `whisper/build.sh` e `ffmpeg/build.sh` compilam o que vai embutido; a versão do Whisper é a mesma em `src/main/whisper.ts`. Sem certificado da Apple, e só macOS 27.2 ou mais novo
 - `npx electron . --render projeto.json saida.mp4 [opções]`: exporta sem abrir a interface
 
 Fora do `npm run check`, não há testes automáticos da interface. `EDITOR_TEST=1` abre a janela sem mostrá-la, e `--user-data-dir=<pasta>` isola os dados do app: use os dois ao testar, para não mexer na sessão da pessoa.

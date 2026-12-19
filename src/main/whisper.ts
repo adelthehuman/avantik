@@ -1,6 +1,6 @@
-// Transcrição local para legendas com tempo por palavra. O whisper.cpp é compilado com Metal no Apple Silicon.
-// Na primeira vez baixa o código (git), o CMake se faltar (com SHA-256 conferido) e o modelo (SHA-1 conferido),
-// tudo em Whisper/ nos dados do app. O áudio nunca sai do Mac.
+// Transcrição local para legendas com tempo por palavra. O app leva o whisper.cpp pronto, com Metal (whisper/build.sh),
+// e na primeira vez baixa só o modelo (SHA-1 conferido). Sem o motor embutido, baixa também o código (git) e o CMake, se faltar
+// (SHA-256 conferido), e compila. Tudo em Whisper/ nos dados do app. O áudio nunca sai do Mac.
 import { app, BrowserWindow } from 'electron';
 import { createHash } from 'node:crypto';
 import { spawn, ChildProcess } from 'node:child_process';
@@ -24,7 +24,9 @@ const MODEL_URL = 'https://huggingface.co/ggerganov/whisper.cpp/resolve/0b364b56
 const MODEL_SHA1 = 'e050f7970618a659205450ad97eb95a18d69c9ee';
 const home = () => path.join(app.getPath('userData'), 'Whisper');
 const source = () => path.join(home(), 'whisper.cpp');
-const cli = () => path.join(source(), 'build', 'bin', 'whisper-cli');
+/** o motor que vem no app (whisper/build.sh). Sem ele, por exemplo num app compilado em casa, o setup compila um */
+const OURS = [path.join(process.resourcesPath || '', 'whisper/whisper-cli'), path.join(__dirname, '../whisper/bin/whisper-cli')].find(f => fs.existsSync(f));
+const cli = () => OURS || path.join(source(), 'build', 'bin', 'whisper-cli');
 const model = () => path.join(home(), 'models', MODEL);
 const bundledCmake = () => path.join(home(), 'tools', `cmake-${CMAKE_VERSION}-macos-universal`, 'CMake.app', 'Contents', 'bin', 'cmake');
 let win: (() => BrowserWindow | null) = () => null;
@@ -91,6 +93,7 @@ async function cmakeTool() {
 
 function modelStatus() { return fs.existsSync(model()) }
 function engineStatus() {
+  if (OURS) return true;
   const cache = path.join(source(), 'build', 'CMakeCache.txt');
   try { return fs.existsSync(cli()) && /^GGML_METAL:BOOL=ON$/m.test(fs.readFileSync(cache, 'utf8')) } catch { return false }
 }

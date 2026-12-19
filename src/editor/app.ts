@@ -2083,7 +2083,7 @@ async function whisperCaptions() {
   const form = document.createElement('div'); form.className = 'f w';
   const l1 = document.createElement('label'); l1.textContent = 'Video clip'; form.append(l1, sourceSel);
   const l2 = document.createElement('label'); l2.textContent = 'Spoken language'; form.append(l2, language);
-  const privacy = document.createElement('p'); privacy.className = 'hint'; privacy.textContent = 'Audio is transcribed on this Mac and is never uploaded. Whisper word timings are grouped into readable, editable caption phrases. The first setup downloads the engine and a roughly 550 MB model.'; // fora da grade do formulário, na largura toda
+  const privacy = document.createElement('p'); privacy.className = 'hint'; privacy.textContent = 'Audio is transcribed on this Mac and is never uploaded. Whisper word timings are grouped into readable, editable caption phrases. The first time, the app downloads a roughly 550 MB model.'; // fora da grade do formulário, na largura toda
   dialog('Generate captions', [form, privacy], [['Cancel', closeDlg], ['Continue', () => { const c = vids[+sourceSel.value], lang = language.value; onCloseDlg = null; closeDlg(); void runWhisper(c, lang) }, true]]);
 }
 /** a pessoa cancelou: vale também para o que vem antes do Whisper, como a separação da voz */
@@ -2100,7 +2100,7 @@ async function runWhisper(c: Clip, lang: string) {
   try {
     const s = await api.whisperStatus();
     if (!s.ready) {
-      const info = document.createElement('p'); info.textContent = `${s.modelName}. The audio stays on this Mac. Setup builds whisper.cpp with Metal acceleration, then downloads the model once.`;
+      const info = document.createElement('p'); info.textContent = `${s.modelName}. The audio stays on this Mac. ${s.engine ? 'Setup downloads the model once.' : 'Setup builds whisper.cpp with Metal acceleration, then downloads the model once.'}`;
       dialog('Set up local Whisper?', [info], [['Cancel', closeDlg], ['Set up Whisper', () => {
         const done = whisperProgressDialog('Setting up Whisper', 'Preparing the local engine…');
         void api.whisperSetup().then(async () => { done(); await transcribeWords(c, lang) }).catch(e => { done(); if (!whisperWasCancelled(e)) showError(e, 'WHI-001') });

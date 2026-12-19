@@ -22,6 +22,10 @@ writeFileSync(path.join(R, 'app/package.json'), JSON.stringify({ name, productNa
 if (existsSync('ffmpeg/bin/ffmpeg')) cpSync('ffmpeg/bin', path.join(R, 'ffmpeg'), { recursive: true });
 else console.warn('aviso: sem ffmpeg/bin, o app vai depender do ffmpeg do sistema. Rode ffmpeg/build.sh para embutir.');
 
+// motor das legendas (whisper/build.sh), com a licença
+if (existsSync('whisper/bin/whisper-cli')) cpSync('whisper/bin', path.join(R, 'whisper'), { recursive: true });
+else console.warn('aviso: sem whisper/bin, as legendas vão compilar o Whisper no primeiro uso. Rode whisper/build.sh para embutir.');
+
 cpSync('LICENSE', path.join(R, 'LICENSE.txt'));
 
 // ícone
@@ -39,10 +43,11 @@ const set_ = (k, v) => run('plutil', ['-replace', k, '-string', v, plist]);
 set_('CFBundleName', productName); set_('CFBundleDisplayName', productName);
 set_('CFBundleIdentifier', 'local.avantik'); set_('CFBundleIconFile', 'editor.icns');
 set_('CFBundleShortVersionString', version); set_('CFBundleVersion', version);
+set_('LSMinimumSystemVersion', '27.2'); // o mesmo do ffmpeg, do Whisper e dos programas em Swift: antes disso o macOS avisa em vez de abrir pela metade
 try { run('plutil', ['-remove', 'CFBundleIconName', plist], { stdio: 'ignore' }) } catch { }
 try { run('plutil', ['-remove', 'ElectronAsarIntegrity', plist], { stdio: 'ignore' }) } catch { }
 
-// assinatura local (só para este Mac)
+// assinatura local, sem certificado da Apple: em outro Mac a primeira abertura tem de ser liberada (dmg.mjs)
 run('codesign', ['--force', '--deep', '--sign', '-', APP], { stdio: 'inherit' });
 run('codesign', ['--verify', '--deep', APP], { stdio: 'inherit' });
 
