@@ -9,7 +9,7 @@ import type { PresetDoc, PresetIn } from './place';
 export interface PresetInfo { id: string; name: string; description: string; category: string; at: number; thumb: string; clips: number; media: number }
 export interface FavItem { id: string; name: string; file: string; kind: 'image' | 'video' | 'audio'; sha1: string; dur?: number; w?: number; h?: number; original?: string; at: number }
 export interface RecentMedia { path: string; name: string; kind: string; at: number; dur?: number; w?: number; h?: number }
-export interface Workspace { trackH?: string; pps?: number; poolOn?: boolean; graphOn?: boolean; libTab?: string; openSecs?: string[]; tab?: string; lay?: string; pvw?: number; linkOn?: boolean; packOn?: boolean; poolSort?: string }
+export interface Workspace { trackH?: string; pps?: number; poolOn?: boolean; graphOn?: boolean; libTab?: string; openSecs?: string[]; tab?: string; lay?: string; pvw?: number; linkOn?: boolean; packOn?: boolean; poolSort?: string; poolList?: boolean; /** tamanho dos painéis, em px. 0 = o original */ panels?: Record<string, number> }
 
 const extOf = (file: string) => { const e = path.extname(file).toLowerCase(); return /^\.[a-z0-9]{1,8}$/.test(e) ? e : '' };
 const safeName = (name: string) => { const b = path.basename(name).replace(/[^\w.\- ()[\]]+/g, '_').replace(/^\.+/, '').slice(0, 80); return b && b !== '.' && b !== '..' ? b : 'file' };
@@ -229,6 +229,8 @@ export function writeWorkspace(root: string, w: Workspace): void {
   if (typeof w.pvw === 'number' && isFinite(w.pvw)) o.pvw = w.pvw;
   if (typeof w.linkOn === 'boolean') o.linkOn = w.linkOn;
   if (typeof w.packOn === 'boolean') o.packOn = w.packOn;
+  if (typeof w.poolList === 'boolean') o.poolList = w.poolList;
+  if (w.panels && typeof w.panels === 'object') o.panels = Object.fromEntries(['left', 'insp', 'tl', 'graph'].map(k => [k, +w.panels![k]] as const).filter(([, v]) => v > 0 && v < 1e4).map(([k, v]) => [k, Math.round(v)]));
   if (w.poolSort === 'added' || w.poolSort === 'newest' || w.poolSort === 'name' || w.poolSort === 'namez' || w.poolSort === 'type' || w.poolSort === 'dur') o.poolSort = w.poolSort;
   writeJson(dirs(root).workspace, o);
 }

@@ -23,7 +23,7 @@ import { api, showError, tellError, reportBug, errorOpen, watch } from './faults
 import { AvantikError, note } from '../errors';
 import { makeMcp } from './mcp';
 import { bare, makeNests } from './nest';
-import { cutRange, hasSource, isCover, source } from './cut';
+import { isCover } from './cut';
 import { applyV1Moves, followersIn, followersOf, isV1, packedTargets, relieve, rippleTargets, v1HasMedia, type Place } from './link';
 import { canSpeed, setSpeed } from './speed';
 import { makeClipboard } from './clipboard';
@@ -66,18 +66,21 @@ const POOL_SORTS = ['added', 'newest', 'name', 'namez', 'type', 'dur'] as const;
 type PoolSort = (typeof POOL_SORTS)[number];
 const poolSortOf = (v: string | null): PoolSort => (POOL_SORTS as readonly string[]).includes(v || '') ? v as PoolSort : 'added';
 let poolSort = poolSortOf(localStorage.getItem('poolSort'));
+let poolList = localStorage.getItem('poolList') === '1';
 let poolFolder: string | null = null, poolSel: string | null = null;
 function savePrefs() {
   localStorage.setItem('pool', poolOn ? '1' : '0');
   localStorage.setItem('link', linkOn ? '1' : '0');
   localStorage.setItem('pack', packOn ? '1' : '0');
   localStorage.setItem('poolSort', poolSort);
+  localStorage.setItem('poolList', poolList ? '1' : '0');
+  localStorage.setItem('panels', JSON.stringify(panels));
   if (trackH) localStorage.setItem('trackH', trackH); else localStorage.removeItem('trackH');
   localStorage.setItem('layout', lay);
   if (pvw) localStorage.setItem('layoutw', String(Math.round(pvw))); else localStorage.removeItem('layoutw');
   localStorage.setItem('pps', String(Math.round(pps)));
   if (!prefsOn) return;
-  const w = { trackH, pps: Math.round(pps), poolOn, graphOn: graph.isOpen(), libTab: lib.tab(), openSecs: [...openSecs], tab, lay, pvw: pvw || 0, linkOn, packOn, poolSort };
+  const w = { trackH, pps: Math.round(pps), poolOn, graphOn: graph.isOpen(), libTab: lib.tab(), openSecs: [...openSecs], tab, lay, pvw: pvw || 0, linkOn, packOn, poolSort, poolList, panels };
   clearTimeout(prefT); prefT = setTimeout(() => { api.workspaceSet(w).catch((e: unknown) => note(e, 'APP-004')) }, 450);
 }
 /** ferramenta da timeline. A continua sendo a ação de selecionar para a frente, não uma ferramenta. */
@@ -598,10 +601,10 @@ function cutOne(c: Clip, at: number) {
   if (c.words) { const mid = (w: [string, number, number]) => (w[1] + w[2]) / 2; c.words = c.words.filter(w => mid(w) < lt); b.words = b.words!.filter(w => mid(w) >= lt).map(([s, a, e]) => [s, a - lt, e - lt]) }
   c.dur = lt; c.outA = { k: 'none', d: c.outA.d }; c.p.fo = 0; P.clips.push(b); return b;
 }
-/** `all`: todos os clipes embaixo da playhead, selecionados ou não */
-function split(at = t, all = false) {
-  const in_ = (all ? P.clips : picks()).filter(c => at - c.start > 1e-3 && at - c.start < c.dur - 1e-3), L = in_.filter(c => !locked(c));
-  if (!L.length) { toast(in_.length ? 'That track is locked' : all ? 'Put the playhead inside a clip' : 'Select a clip and put the playhead inside it'); return }
+/** divide os selecionados, ou os clipes de `from`, selecionados ou não */
+function split(at = t, from?: Clip[]) {
+  const in_ = (from || picks()).filter(c => at - c.start > 1e-3 && at - c.start < c.dur - 1e-3), L = in_.filter(c => !locked(c));
+  if (!L.length) { toast(in_.length ? 'That track is locked' : from ? 'Put the playhead inside a clip' : 'Select a clip and put the playhead inside it'); return }
   const main = sel, N: Clip[] = [];
   for (const c of L) { const b = cutOne(c, at); N.push(b); if (c.id === main) sel = b.id }
   if (!N.some(b => b.id === sel)) sel = N[0].id; multi = new Set(N.map(b => b.id)); eng.build(P); commit(); renderAll();
@@ -613,32 +616,20 @@ function deleteFollowers(a: number, b: number) {
   P.clips = P.clips.filter(c => !gone.has(c.id));
   if (sel && gone.has(sel)) sel = null; for (const id of gone) multi.delete(id);
 }
-/** Q apara o começo e deixa o buraco. W, no vídeo principal, ainda fecha o buraco. Nos dois, o trecho tirado da V1 leva os clipes que começam nele. */
+/** Q apara o começo e W apara o fim, e o buraco fica (só o No gaps fecha). Na V1, o Q ainda apaga os clipes que começam no trecho tirado; o W não mexe em nenhum outro clipe. */
 function trimTo(side: 'q' | 'w') {
   const r6 = (v: number) => +v.toFixed(6), T = r6(Math.round(t * P.fps) / P.fps), E = 1e-4, under = P.clips.filter(c => c.start < T - E && c.start + c.dur > T + E), free = under.filter(c => !locked(c));
   const low = (L: Clip[]) => [...L].sort((a, b) => a.track - b.track)[0], chosen = free.filter(c => isSel(c.id));
-  const base = low(free.filter(c => c.type === 'video')) || low(free.filter(c => c.type === 'nest')) || low(free.filter(c => c.type === 'audio')), main = chosen.find(c => c.id === sel) || chosen[0] || base || low(free.filter(c => c.type !== 'null' && c.type !== 'fx'));
-  if (!main) { toast(under.length ? 'That track is locked' : 'Put the playhead inside a clip'); return }
-  const cutIn = (c: Clip, d: number) => { c.start = r6(c.start + d); c.dur = r6(c.dur - d); c.srcIn = r6(srcAt(c, d)); shiftKf(c.kf, -d) };
-  const plain = side === 'q' || (main !== base && !(hasSource(main) && base && source(main) === source(base)));
-  if (plain) { // Q nunca fecha o buraco. Texto, forma e música também só apararam
-    const jobs: { c: Clip; q: boolean; d: number; span?: [number, number] }[] = [];
-    for (const c of chosen.length ? chosen : [main]) {
-      if (side === 'q') { const d = r6(T - c.start); if (d <= E) continue; jobs.push({ c, q: true, d, span: isV1(c) ? [c.start, r6(c.start + d)] : undefined }) }
-      else { const end = r6(c.start + c.dur); if (end - T <= E) continue; jobs.push({ c, q: false, d: 0, span: isV1(c) ? [T, end] : undefined }) }
-    }
-    if (!jobs.length) { toast('Put the playhead inside a clip'); return }
-    for (const j of jobs) if (j.span) deleteFollowers(j.span[0], j.span[1]);
-    for (const j of jobs) if (P.clips.includes(j.c)) { if (j.q) cutIn(j.c, j.d); else j.c.dur = r6(T - j.c.start) }
-    closeGaps(); eng.build(P); commit(); renderAll(); return;
+  const main = low(free.filter(c => c.type === 'video')) || low(free.filter(c => c.type === 'nest')) || low(free.filter(c => c.type === 'audio')) || low(free.filter(c => c.type !== 'null' && c.type !== 'fx'));
+  const L = chosen.length ? chosen : main ? [main] : [];
+  if (!L.length) { toast(under.length ? 'That track is locked' : 'Put the playhead inside a clip'); return }
+  if (side === 'q') for (const [a, b] of L.filter(isV1).map(c => [c.start, T])) deleteFollowers(a, b);
+  for (const c of L) {
+    if (!P.clips.includes(c)) continue;
+    if (side === 'w') { c.dur = r6(T - c.start); continue }
+    const d = r6(T - c.start); c.start = T; c.dur = r6(c.dur - d); c.srcIn = r6(srcAt(c, d)); shiftKf(c.kf, -d);
   }
-  const end = r6(main.start + main.dur);
-  if (isV1(main)) deleteFollowers(T, end); // o rabo tirado da V1, antes do corte fechar o buraco
-  const uses = new Map<string, number>(); for (const c of P.clips) if (hasSource(c) && source(c)) uses.set(source(c), (uses.get(source(c)) || 0) + 1);
-  cutRange(P, T, end, { main, locked, reparent, synced: c => hasSource(c) && (c === main || source(c) === source(main) || (uses.get(source(c)) || 0) > 1) });
-  closeGaps();
-  if (sel && !cur()) { sel = null; multi = new Set() }
-  eng.build(P); commit(); renderAll(); setTime(T); follow();
+  closeGaps(); eng.build(P); commit(); renderAll();
 }
 // ---------- aninhados ----------
 /** troca a timeline aberta, sem virar um passo do desfazer */
@@ -817,7 +808,7 @@ $('#rows').addEventListener('pointerdown', e => {
   }
   if (tool === 'blade' && !tg.closest('button,select,.lab')) {
     const hit = tg.closest('.tc') as HTMLElement | null; if (!hit) return;
-    e.preventDefault(); if (playing) pause(); split(timeAt(e.clientX), true); return;
+    e.preventDefault(); if (playing) pause(); const c = byId(P, hit.dataset.id); if (c) split(timeAt(e.clientX), [c]); return;
   }
   const cl = tg.closest('.tc') as HTMLElement | null;
   if (!cl) { const R = tg.closest('.row[data-tr] .lab')?.parentElement; if (R) dragTrack(e, !!R.dataset.au, +R.dataset.tr!); else if (tg.closest('.lane')) marquee(e); return }
@@ -1333,7 +1324,7 @@ function renderProject() {
     ${(P.fonts || []).map((f, i) => `<div class="f w"><label>${esc(f.family)}</label><button data-rmfont="${i}">Remove</button></div>`).join('')}
     <div class="acts"><button id="pfont">Import font</button></div>`, false)}
   ${sec('Project CSS', `<textarea class="code" id="pcss" placeholder=".clip { }  /* rules for the whole composition */">${esc(P.css || '')}</textarea>`, false)}
-  ${sec('Shortcuts', `<dl class="keys"><dt>Space</dt><dd>Play and pause</dd><dt>V</dt><dd>Selection tool</dd><dt>C</dt><dd>Blade tool. Click a clip to split it there</dd><dt>S / ⇧C</dt><dd>Split the selected clips, or all clips, at the playhead</dd><dt>Q</dt><dd>Cut from the start of the clip to the playhead</dd><dt>W</dt><dd>Cut from the playhead to the end of the clip</dd><dt>Delete</dt><dd>Delete selected clips</dd><dt>⇧Delete</dt><dd>Ripple delete</dd><dt>⌘C ⌘X ⌘V</dt><dd>Copy, cut and paste clips at the playhead</dd><dt>⇧⌘C / ⇧⌘V</dt><dd>Copy and paste the look of a clip</dd><dt>⌘D</dt><dd>Duplicate</dd><dt>⌥G / ⇧⌥G</dt><dd>Nest the selected clips, and unnest</dd><dt>Esc</dt><dd>Back to the selection tool; then clear the selection; then leave the open nest</dd><dt>⌘A</dt><dd>Select all clips</dd><dt>A / ⇧A</dt><dd>Select the clips after, or before, the playhead</dd><dt>Z</dt><dd>Detach the audio of a video</dd><dt>⌥⇧K</dt><dd>Add a keyframe at the playhead</dd><dt>F7 F8 F9</dt><dd>Keyframe easing: in, out, smooth</dd><dt>G</dt><dd>Graph editor</dd><dt>⌘K</dt><dd>Search media, favorites and presets</dd><dt>⇧ click</dt><dd>Add or remove a clip from the selection</dd><dt>⌘Z / ⇧⌘Z</dt><dd>Undo and redo</dd><dt>← →</dt><dd>One frame (⇧: 1 s)</dd><dt>J K L</dt><dd>Back 1 s, pause, play (L again while playing: 2×)</dd><dt>⌘ + wheel, ⌘+ ⌘−</dt><dd>Timeline zoom</dd><dt>⇧Z</dt><dd>Fit the timeline in the window</dd><dt>⇧⌘F</dt><dd>Preview in full screen</dd><dt>P</dt><dd>Pen</dd><dt>Double-click</dt><dd>Edit the points of a shape</dd><dt>⌥ drag</dt><dd>Move without snapping</dd></dl>`, false)}
+  ${sec('Shortcuts', `<dl class="keys"><dt>Space</dt><dd>Play and pause</dd><dt>V</dt><dd>Selection tool</dd><dt>C</dt><dd>Blade tool. Click a clip to split only that clip</dd><dt>S / ⇧C</dt><dd>Split the selected clips, or all clips, at the playhead</dd><dt>Q</dt><dd>Cut from the start of the clip to the playhead</dd><dt>W</dt><dd>Cut from the playhead to the end of the clip</dd><dt>Delete</dt><dd>Delete selected clips</dd><dt>⇧Delete</dt><dd>Ripple delete</dd><dt>⌘C ⌘X ⌘V</dt><dd>Copy, cut and paste clips at the playhead</dd><dt>⇧⌘C / ⇧⌘V</dt><dd>Copy and paste the look of a clip</dd><dt>⌘D</dt><dd>Duplicate</dd><dt>⌥G / ⇧⌥G</dt><dd>Nest the selected clips, and unnest</dd><dt>Esc</dt><dd>Back to the selection tool; then clear the selection; then leave the open nest</dd><dt>⌘A</dt><dd>Select all clips</dd><dt>A / ⇧A</dt><dd>Select the clips after, or before, the playhead</dd><dt>Z</dt><dd>Detach the audio of a video</dd><dt>⌥⇧K</dt><dd>Add a keyframe at the playhead</dd><dt>F7 F8 F9</dt><dd>Keyframe easing: in, out, smooth</dd><dt>G</dt><dd>Graph editor</dd><dt>⌘K</dt><dd>Search media, favorites and presets</dd><dt>⇧ click</dt><dd>Add or remove a clip from the selection</dd><dt>⌘Z / ⇧⌘Z</dt><dd>Undo and redo</dd><dt>← →</dt><dd>One frame (⇧: 1 s)</dd><dt>J K L</dt><dd>Back 1 s, pause, play (L again while playing: 2×)</dd><dt>⌘ + wheel, ⌘+ ⌘−</dt><dd>Timeline zoom</dd><dt>⇧Z</dt><dd>Fit the timeline in the window</dd><dt>⇧⌘F</dt><dd>Preview in full screen</dd><dt>P</dt><dd>Pen</dd><dt>Double-click</dt><dd>Edit the points of a shape</dd><dt>⌥ drag</dt><dd>Move without snapping</dd></dl>`, false)}
   <p class="hint">Drop images, videos, audio, fonts, CSV spreadsheets or projects onto the window.</p>`;
 }
 function syncInsp() {
@@ -1675,6 +1666,7 @@ function openFolder(id: string | null) {
 }
 function poolChrome(on: boolean) {
   $('#poolbar')?.classList.toggle('on', on); $('#poolcrumb')?.classList.toggle('on', on);
+  $('#poolview').setAttribute('aria-pressed', String(poolList)); $('#pooll').classList.toggle('list', on && poolList);
   if (!on) showPreview(null);
 }
 /** a prévia do item escolhido, por cima do palco, até a pessoa clicar fora dele. Não redesenha a lista: isso cortaria o arraste */
@@ -1703,7 +1695,7 @@ let reel: Reel | null = null, reelHost: VideoHost | null = null;
 const previewMedia = () => $('#poolv').querySelector('video,audio') as HTMLMediaElement | null;
 function stopPreview() { reel?.close(); reel = null; previewMedia()?.pause() }
 // clicar em qualquer outro lugar volta para a timeline
-addEventListener('pointerdown', e => { if (previewId && !(e.target as HTMLElement).closest('#poolv,#grip,#ctx,#pooll [data-mid]')) showPreview(null) }, true);
+addEventListener('pointerdown', e => { if (previewId && !(e.target as HTMLElement).closest('#poolv,#grip,.rs,#ctx,#pooll [data-mid]')) showPreview(null) }, true);
 function syncModes() {
   $('#blink')?.setAttribute('aria-pressed', String(linkOn));
   $('#bpack')?.setAttribute('aria-pressed', String(packOn));
@@ -1791,9 +1783,14 @@ function renderPool() {
   $('#poolk').innerHTML = [['all', 'All'], ['video', 'Video'], ['image', 'Photo'], ['audio', 'Audio']].map(([k, l]) => `<button data-pk="${k}" aria-pressed="${k === poolK}">${l}</button>`).join('');
   $('#poolx').hidden = !all.some(([id]) => !use[id]); renderCrumbs();
   const tiles = folders.map(b => `<div class="mi folder" role="button" tabindex="0" data-bin="${esc(b.id)}" title="${esc(b.name)}"><span class="th">${FOLDER}</span><span class="mn">${esc(b.name)}</span></div>`).join('');
-  const items = L.map(([id, m]) => { const pic = pics[id] || (m.kind === 'image' ? m.url : ''), e = ready[id]?.err; return `<div class="mi${poolSel === id ? ' on' : ''}" role="button" tabindex="0" data-mid="${esc(id)}" title="${esc(m.name)}${e ? ' — ' + esc(e) : ''}"><span class="th">${pic ? `<img src="${esc(pic)}" alt="" draggable="false">` : m.kind === 'audio' ? ICA : ''}${m.dur && m.kind !== 'image' ? `<em>${mmss(m.dur)}</em>` : ''}${use[id] ? `<b title="Used in ${use[id]} ${use[id] > 1 ? 'clips' : 'clip'}">${use[id]}</b>` : ''}${e ? `<u>${ready[id].miss ? 'missing' : 'error'}</u>` : ''}<button data-add-m title="Add at the playhead" aria-label="Add ${esc(m.name)} at the playhead">+</button><button data-rm-m title="Remove from the project" aria-label="Remove ${esc(m.name)} from the project">×</button></span><span class="mn">${esc(m.name)}</span></div>` }).join('');
+  const items = L.map(([id, m]) => { const pic = pics[id] || (m.kind === 'image' ? m.url : ''), e = ready[id]?.err; return `<div class="mi${poolSel === id ? ' on' : ''}" role="button" tabindex="0" data-mid="${esc(id)}" title="${esc(m.name)}${e ? ' — ' + esc(e) : ''}"><span class="th">${pic ? `<img src="${esc(pic)}" alt="" draggable="false">` : m.kind === 'audio' ? ICA : ''}${m.dur && m.kind !== 'image' ? `<em>${mmss(m.dur)}</em>` : ''}${use[id] ? `<b title="Used in ${use[id]} ${use[id] > 1 ? 'clips' : 'clip'}">${use[id]}</b>` : ''}${e ? `<u>${ready[id].miss ? 'missing' : 'error'}</u>` : ''}<button data-add-m title="Add at the playhead" aria-label="Add ${esc(m.name)} at the playhead">+</button><button data-rm-m title="Remove from the project" aria-label="Remove ${esc(m.name)} from the project">×</button></span><span class="mn">${esc(m.name)}</span>${details(m)}</div>` }).join('');
   const hint = !all.length && !(P.bins || []).length ? 'Import videos, photos and sounds, or drop them here. Then drag them to the timeline or the preview.' : (q || poolK !== 'all' ? 'Nothing matches this filter.' : 'This folder is empty.');
   $('#pooll').innerHTML = tiles + items || `<p class="hint">${hint}</p>`; paint();
+}
+/** segunda linha da lista: tipo, duração e tamanho. Nos quadrinhos ela fica escondida (editor.css) */
+function details(m: any) {
+  const L = [{ video: 'Video', image: 'Photo', audio: 'Audio' }[m.kind as string] || '', m.dur && m.kind !== 'image' ? mmss(m.dur) : '', m.kind !== 'audio' && m.w ? `${m.w}×${m.h}` : '', m.hdr ? 'HDR' : ''];
+  return `<span class="md">${L.filter(Boolean).map(x => `<i>${x}</i>`).join('')}</span>`;
 }
 function rmMedia(ids: string[]) {
   const out = (c: Clip) => !!c.media && ids.includes(c.media), C = nst.seqs().flatMap(q => q.clips.filter(out)), go = () => { closeDlg(); for (const q of nst.seqs()) { const gone = new Set(q.clips.filter(out).map(c => c.id)); if (!gone.size) continue; q.clips = q.clips.filter(c => !gone.has(c.id)); for (const c of q.clips) if (c.parent && gone.has(c.parent)) c.parent = null } for (const id of ids) delete P.media[id]; if (sel && !cur()) select(null); eng.build(P); commit(); renderAll() };
@@ -1847,6 +1844,7 @@ $('#pooll').addEventListener('pointerdown', e => {
 });
 $('#blink').onclick = () => setLink(!linkOn);
 $('#bpack').onclick = () => setPack(!packOn);
+$('#poolview').onclick = () => { poolList = !poolList; savePrefs(); if (P) renderPool() };
 $('#poolsort').addEventListener('change', () => { poolSort = poolSortOf(($('#poolsort') as HTMLSelectElement).value); savePrefs(); if (P) renderPool() });
 $('#poolnew').onclick = () => { void newFolder() };
 const overPool = (e: { clientX: number; clientY: number }) => { if (!poolOn) return false; const r = $('#pool').getBoundingClientRect(); return e.clientX >= r.left && e.clientX < r.right && e.clientY >= r.top && e.clientY < r.bottom };
@@ -2262,10 +2260,47 @@ addEventListener('pointerdown', e => { if (!popfx.hidden && !(e.target as HTMLEl
 /* ---------- prévia em cima ou na lateral ---------- */
 /** 'auto': vai para a lateral quando o projeto é vertical */
 let lay = localStorage.getItem('layout') || 'auto', pvw = +(localStorage.getItem('layoutw') || 0);
+/** tamanho que a pessoa deu a cada painel, em px. 0 = o original, do CSS */
+type Panel = 'left' | 'insp' | 'tl' | 'graph';
+const panels: Record<Panel, number> = { left: 0, insp: 0, tl: 0, graph: 0 }, PVAR: Record<Panel, string> = { left: '--plw', insp: '--inw', tl: '--tlh', graph: '--grh' };
+function readPanels(o: any) { for (const k of Object.keys(panels) as Panel[]) if (o?.[k] > 0 && o[k] < 1e4) panels[k] = Math.round(o[k]) }
+try { readPanels(JSON.parse(localStorage.getItem('panels') || '{}')) } catch { /* preferência ilegível: fica o tamanho original */ }
+/** aplica os tamanhos, sem deixar a prévia sumir numa janela menor */
+function sizePanels(side: boolean) {
+  const open = poolOn || capOn, S = document.body.style, g = document.body.classList.contains('graphon'), H = innerHeight - $('#top').offsetHeight - $('#bar').offsetHeight - 160;
+  // o primeiro de cada par manda: o vizinho só encolhe depois que a prévia chega ao mínimo
+  const left = clamp(panels.left || (capOn ? 284 : 244), 230, Math.max(230, Math.min(620, innerWidth - 84 - (side ? 520 : 240 + (panels.insp ? 260 : 344)))));
+  const tl = clamp(panels.tl || Math.max(150, innerHeight * .3), 120, Math.max(120, H - (g ? panels.graph ? 110 : 168 : 0)));
+  const use: Record<Panel, number> = { left, tl, insp: clamp(panels.insp, 260, Math.max(260, Math.min(620, innerWidth - 84 - (open ? left : 0) - 240))), graph: clamp(panels.graph, 110, Math.max(110, H - tl)) };
+  for (const k of Object.keys(use) as Panel[]) if (panels[k]) S.setProperty(PVAR[k], use[k] + 'px'); else S.removeProperty(PVAR[k]);
+}
+/** põe cada divisória em cima da borda do painel dela */
+function placeBars() {
+  const side = document.body.classList.contains('side'), box = (q: string) => { const r = $(q).getBoundingClientRect(); return r.width && r.height ? r : null };
+  const at: Record<Panel, DOMRect | null> = { left: box(capOn ? '#caps' : '#pool'), insp: side ? null : box('#insp'), tl: box('#tl'), graph: box('#graph') };
+  for (const el of document.querySelectorAll<HTMLElement>('.rs')) {
+    const k = el.dataset.rs as Panel, r = at[k]; el.hidden = !r; if (!r) continue;
+    const [x, y, w, h] = k === 'left' ? [r.right - 2, r.top, 7, r.height] : k === 'insp' ? [r.left - 5, r.top, 7, r.height] : [r.left, r.top - 4, r.width, 7];
+    Object.assign(el.style, { left: x + 'px', top: y + 'px', width: w + 'px', height: h + 'px' });
+  }
+}
+for (const el of document.querySelectorAll<HTMLElement>('.rs')) {
+  const k = el.dataset.rs as Panel, done = () => { el.classList.remove('on'); savePrefs() };
+  el.onpointerdown = e => {
+    if (e.button) return; e.preventDefault(); el.setPointerCapture(e.pointerId); el.classList.add('on');
+    const q = { left: capOn ? '#caps' : '#pool', insp: '#insp', tl: '#tl', graph: '#graph' }[k], r = $(q).getBoundingClientRect(), x0 = e.clientX, y0 = e.clientY;
+    el.onpointermove = ev => { panels[k] = Math.max(1, Math.round(k === 'left' ? r.width + ev.clientX - x0 : k === 'insp' ? r.width + x0 - ev.clientX : r.height + y0 - ev.clientY)); layout() };
+  };
+  // fica guardado o tamanho que coube, não o que o ponteiro pediu
+  el.onlostpointercapture = () => { if (!el.onpointermove) return; el.onpointermove = null; const v = parseFloat(document.body.style.getPropertyValue(PVAR[k])); if (v) panels[k] = v; done() };
+  el.ondblclick = () => { panels[k] = 0; layout(); done() };
+}
 function layout() {
   const side = lay === 'side' || (lay === 'auto' && P.H > P.W), B = document.body, b = $('#blay'); B.classList.toggle('side', side); b.setAttribute('aria-pressed', String(side));
   b.title = side ? 'Move the preview above the timeline' : 'Move the preview to the side, at full window height'; b.setAttribute('aria-label', b.title);
-  if (side) { const h = innerHeight - $('#top').offsetHeight - 32, w = pvw || Math.round(h * P.W / P.H) + 32; B.style.setProperty('--pvw', clamp(w, 220, Math.max(240, innerWidth - (poolOn || capOn ? 800 : 560))) + 'px') }
+  sizePanels(side);
+  if (side) { const h = innerHeight - $('#top').offsetHeight - 32, w = pvw || Math.round(h * P.W / P.H) + 32; B.style.setProperty('--pvw', clamp(w, 220, Math.max(240, innerWidth - (poolOn || capOn ? 556 + (panels.left ? parseFloat(B.style.getPropertyValue('--plw')) : 244) : 560))) + 'px') }
+  placeBars();
 }
 $('#blay').onclick = () => { lay = document.body.classList.contains('side') ? 'top' : 'side'; layout(); savePrefs(); fit(); renderTL() };
 $('#grip').onpointerdown = e => { e.preventDefault(); const mv = (ev: PointerEvent) => { pvw = Math.round(innerWidth - ev.clientX); layout() }, up = () => { removeEventListener('pointermove', mv); removeEventListener('pointerup', up); savePrefs() }; addEventListener('pointermove', mv); addEventListener('pointerup', up) };
@@ -2564,7 +2599,7 @@ addEventListener('keydown', e => {
   else if (e.altKey && e.shiftKey && e.code === 'KeyK') { e.preventDefault(); keyHere() }
   else if (k2 === 's') split();
   else if (k2 === 'c' && !e.shiftKey && !e.altKey) { shapes.stop(); setTool('blade') }
-  else if (e.shiftKey && k2 === 'c') split(t, true);
+  else if (e.shiftKey && k2 === 'c') split(t, P.clips);
   else if (k2 === 'v' && !e.shiftKey && !e.altKey) { shapes.stop(); setTool('select') }
   else if (k2 === 'a' && !e.altKey) selectSide(e.shiftKey);
   else if (e.shiftKey && k2 === 'z') fitTL();
@@ -2581,6 +2616,7 @@ addEventListener('keydown', e => {
 });
 new ResizeObserver(() => { if (P) fit() }).observe($('#wrap'));
 new ResizeObserver(() => { if (P) renderTL() }).observe($('#tl'));
+{ const ro = new ResizeObserver(() => { if (P) placeBars() }); for (const q of ['#pool', '#caps', '#insp', '#graph', '#tl', '#main']) ro.observe($(q)) }
 
 const mcp = makeMcp({
   P: () => P, t: () => t, sel: () => picks().map(c => c.id), file: () => file, projName: () => projName, dirty: () => dirty, last: () => last, busy: () => $('#dlg').classList.contains('on'),
@@ -2610,6 +2646,8 @@ function applyWorkspace(w: any) {
   if (typeof w.linkOn === 'boolean') linkOn = w.linkOn;
   if (typeof w.packOn === 'boolean') packOn = w.packOn;
   if (typeof w.poolSort === 'string') poolSort = poolSortOf(w.poolSort);
+  if (typeof w.poolList === 'boolean') poolList = w.poolList;
+  readPanels(w.panels);
   syncModes();
   const z = $('#zoom') as HTMLInputElement; if (z) z.value = String(Math.round(pps));
 }

@@ -18,7 +18,8 @@ Don't like AI? Cool. The connection is off until you turn it on, and Avantik is 
 
 **Timeline**
 - Multi-track timeline with split, snapping and up to 200 steps of undo
-- Q trims the start of a clip and leaves the gap. W trims the end and closes the gap on the main video. On the first video track, both also delete clips on other tracks that start in the part you removed
+- Q trims the start of a clip and W trims the end, and the gap stays. On the first video track, Q also deletes clips on other tracks that start in the part you removed
+- A blade tool that splits only the clip you click, and ⇧C to split every track at the playhead
 - **Link** makes other tracks follow the first video track, and **No gaps** keeps that track packed. Dropping a clip onto it shifts the clips in front
 - Clip speed from 0.25x to 4x that keeps the voice's pitch and moves captions and graphics along
 - Nested timelines, up to 3 levels deep, that you can save as reusable presets
@@ -26,7 +27,7 @@ Don't like AI? Cool. The connection is off until you turn it on, and Avantik is 
 - Horizontal, vertical, square, 4:5 and 4K projects, with the preview on the side for vertical video
 
 **Media**
-- A media window with folders, sorting and search. Click a file to watch it in the main preview, with sound. Drop it on a clip of the same kind to replace that clip's media
+- A media window with folders, sorting, search, and a thumbnail or list view. Click a file to watch it in the main preview, with sound. Drop it on a clip of the same kind to replace that clip's media
 - Favorite and recent media that follow you across projects, with one search for everything
 - Original files play in real time when the Mac can decode them, and lighter copies are made in the background when it can't
 
@@ -56,7 +57,7 @@ Don't like AI? Cool. The connection is off until you turn it on, and Avantik is 
 **The app**
 - Claude connection (MCP), with a status indicator in the top bar. One call can change many clips or write a whole animation. It follows Link and No gaps, and it can organize media folders
 - Fast parallel export with hardware encoding
-- Interface in English or Brazilian Portuguese, three interface sizes, and one place to see and clear caches and downloaded models
+- Interface in English or Brazilian Portuguese, three interface sizes, panels you can resize by dragging their edges, and one place to see and clear caches and downloaded models
 - Autosave with crash recovery, and clear error messages with codes and local logs
 
 ## Works offline
