@@ -16,33 +16,83 @@ Don't like AI? Cool. The connection is off until you turn it on, and Avantik is 
 
 ## What it does today
 
-- Multi-track timeline with ripple trims, split, snapping and 200-step undo
-- Q trims and leaves the gap. W still closes the gap on the main video. On the first video track, both also delete clips on other tracks that start in the part that was removed
-- Link makes other tracks follow the first video track. No gaps keeps that track packed. Dropping onto that track shifts the clips in front. The media bin sorts, groups files into folders, shows the file you click in the main preview, and replaces a clip when you drop the same kind of media on it
+**Timeline**
+- Multi-track timeline with split, snapping and up to 200 steps of undo
+- Q trims the start of a clip and leaves the gap. W trims the end and closes the gap on the main video. On the first video track, both also delete clips on other tracks that start in the part you removed
+- **Link** makes other tracks follow the first video track, and **No gaps** keeps that track packed. Dropping a clip onto it shifts the clips in front
 - Clip speed from 0.25x to 4x that keeps the voice's pitch and moves captions and graphics along
+- Nested timelines, up to 3 levels deep, that you can save as reusable presets
 - Keyboard shortcuts that feel familiar if you come from CapCut, plus copy and paste for clips and for their look
+- Horizontal, vertical, square, 4:5 and 4K projects, with the preview on the side for vertical video
+
+**Media**
+- A media window with folders, sorting and search. Click a file to watch it in the main preview, with sound. Drop it on a clip of the same kind to replace that clip's media
+- Favorite and recent media that follow you across projects, with one search for everything
+- Original files play in real time when the Mac can decode them, and lighter copies are made in the background when it can't
+
+**Animation and graphics**
 - Keyframes, animation presets, parenting, nulls and 3D with camera
 - A graph editor for keyframe curves, with custom Bézier easing
 - Animated number counters on text, and shake on any clip or as an effect layer
-- Nested timelines, up to 3 levels deep, that you can save as reusable presets
-- Favorite and recent media that follow you across projects, with one search for everything
-- Shapes, a pen tool, SVG import and any font installed on your Mac
+- Shapes, a pen tool, SVG import, and text in any font installed on your Mac, imported from a file or from Google Fonts
 - Masks, motion blur, blend modes and effect layers (RGB split, glow, grain, vignette), with animated masks on the layers too
-- Offline face and object tracking on Mac: the mask follows, so you can blur a face that moves
-- Crop, and person cutout on video and photos (on-device, with Apple's Vision)
 - Transitions across a cut: slide in four directions, zoom in, zoom out
-- Color grading with `.cube` LUTs, and HDR footage (HLG/PQ) converted to standard color in real time
-- EQ, compressor, reverb and distortion, identical in preview and export, with a mix level meter
-- Voice isolation on the Mac, with Apple's on-device model: keep only the voice, or remove it and keep the music and ambience
 - CSV-driven versions, like data-driven After Effects templates
-- Fast parallel export with hardware encoding: H.264, HEVC, ProRes, and ProRes 4444 with alpha
-- Caption export to `.srt` and `.txt`
+
+**Picture**
+- Crop, and person cutout on video and photos (on-device, with Apple's Vision)
+- Offline face and object tracking: the mask follows, so you can blur a face that moves
+- Color grading with `.cube` LUTs, and HDR footage (HLG/PQ) converted to standard color in real time
+
+**Sound**
+- EQ, compressor, reverb and distortion, identical in preview and export, with a mix level meter
+- Voice isolation, with Apple's on-device model: keep only the voice, or remove it and keep the music and ambience
+
+**Captions**
 - Local Whisper captions: phrases timed from word timings, transcribed on your Mac with Metal acceleration
 - A captions list that follows the timeline: edit in place, ⌘Enter for a second line, Enter to split a caption at the word Whisper heard
 - Caption tracks that always stay in front of every other track, one button to give every caption the position and scale of the one you placed, and an ALL CAPS toggle that keeps the original text
-- Interface in English or Brazilian Portuguese, three interface sizes, and one place to see and clear caches and downloaded models
+
+**The app**
 - Claude connection (MCP), with a status indicator in the top bar. One call can change many clips or write a whole animation. It follows Link and No gaps, and it can organize media folders
+- Fast parallel export with hardware encoding
+- Interface in English or Brazilian Portuguese, three interface sizes, and one place to see and clear caches and downloaded models
 - Autosave with crash recovery, and clear error messages with codes and local logs
+
+## Supported formats
+
+### Import
+
+| Type | File extensions |
+| --- | --- |
+| Video | `.mp4` `.mov` `.m4v` `.mkv` `.webm` `.avi` `.divx` `.wmv` `.asf` `.mts` `.m2ts` `.ts` `.mpg` `.mpeg` `.vob` `.mxf` `.3gp` `.3g2` `.f4v` `.dv` `.rm` `.rmvb` `.y4m` |
+| Audio | `.mp3` `.wav` `.m4a` `.m4b` `.aac` `.flac` `.ogg` `.oga` `.opus` `.aif` `.aiff` `.aifc` `.caf` `.wma` `.ac3` `.eac3` `.dts` `.mka` |
+| Image | `.png` `.jpg` `.jpeg` `.webp` `.avif` `.heic` `.gif` (first frame only) `.svg` `.bmp` `.tif` `.tiff` `.psd` `.jp2` `.tga` `.exr` |
+| Other | Fonts: `.ttf` `.otf` `.woff` `.woff2` · LUTs: `.cube` · Spreadsheets: `.csv` |
+
+Every video, audio and image format in this table was tested by exporting a sample file with the app's own FFmpeg. Video codecs tested: H.264, H.265, ProRes, DNxHR, AV1, VP8, VP9, MPEG-2, MPEG-4, DV, Motion JPEG, WMV and RealVideo.
+
+The app also accepts these, with limits:
+- **`.flv`**: works or not depending on how the file was encoded.
+- **Raw streams (`.h264` `.264` `.hevc` `.265`)**: accepted, but export fails for now. Put them in an `.mp4` first.
+- **Camera RAW (`.dng` `.cr2` `.cr3` `.nef` `.arw` `.raf` `.orf` `.rw2`)**: converted by macOS, so it depends on your camera model. Not tested yet.
+- **`.heif` `.ogv` `.amr` `.ape`**: accepted, but not tested yet.
+
+### Export
+
+| Format | File | Sound | Good for |
+| --- | --- | --- | --- |
+| H.264 | `.mp4` | AAC | Opens anywhere |
+| H.265 (HEVC) | `.mp4` | AAC | Smaller files |
+| ProRes 422 | `.mov` | Uncompressed PCM | Further editing |
+| ProRes 4444 | `.mov` | Uncompressed PCM | Transparent background |
+
+- **Resolution:** same as the project, 480p, 720p, 1080p, 1440p or 4K
+- **Frame rate:** same as the project, 24, 25, 30, 50 or 60 fps
+- **Quality:** Low, Medium, High or Maximum. ProRes 422 goes out as LT, Standard or HQ; ProRes 4444 has a single quality
+- **Color:** standard dynamic range (Rec. 709). HDR footage is converted
+- **Versions:** one video for each spreadsheet row
+- **Captions:** `.srt` or `.txt`
 
 ## Coming next
 
