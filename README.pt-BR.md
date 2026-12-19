@@ -14,6 +14,21 @@ O Claude pode trabalhar dentro do seu projeto aberto, pelo servidor MCP que já 
 
 Não gosta de IA? Sem problema. A conexão fica desligada até você ligar, e o Avantik é um editor completo sozinho. A IA é a coeditora; quem dirige é você.
 
+## Instalação
+
+**Você precisa de:** um Mac com Apple Silicon (M1 ou mais novo) e **macOS 27.2 ou mais novo**. Macs com Intel não funcionam. O app ocupa cerca de 310 MB, mais 550 MB se você usar as legendas pelo Whisper.
+
+1. Baixe o instalador `.dmg` da [versão mais recente](https://github.com/adelthehuman/avantik/releases/latest).
+2. Abra e arraste o **Avantik** para a pasta **Aplicativos**.
+3. Abra o Avantik. Na primeira vez o macOS bloqueia, porque este é um app gratuito, sem o certificado pago da Apple. Clique em **OK**.
+4. Vá em **Ajustes do Sistema › Privacidade e Segurança**, desça até o aviso sobre o Avantik e clique em **Abrir Mesmo Assim**.
+
+Os passos 3 e 4 são feitos uma vez para cada versão baixada. O FFmpeg e o motor do Whisper vão dentro do app: não é preciso instalar mais nada. Na primeira legenda, o app baixa o modelo de fala.
+
+**Para atualizar**, baixe a versão nova e substitua o app em Aplicativos. Não há atualização automática. Suas preferências, presets e favoritos ficam em `~/Library/Application Support/Avantik`, e os projetos, onde você salvou.
+
+**Para remover**, arraste o Avantik para o Lixo. Para apagar também as preferências, os caches, os presets, os favoritos e o modelo do Whisper, apague essa mesma pasta.
+
 ## O que ele já faz
 
 **Timeline**
@@ -74,7 +89,7 @@ O Avantik é um editor completo sem internet, sem conta e sem serviço de IA. O 
 
 Precisam de internet:
 
-- **O primeiro uso das legendas pelo Whisper**, para baixar o motor e o modelo (cerca de 550 MB, ou 640 MB se faltar o CMake)
+- **O primeiro uso das legendas pelo Whisper**, para baixar o modelo (cerca de 550 MB)
 - **Google Fonts**, quando um projeto usa uma delas. Fontes instaladas no Mac ou importadas de um arquivo funcionam sem internet. O app também pede ao Google Fonts a fonte da própria interface quando abre, e usa uma fonte do sistema se não conseguir
 - **A conexão com o Claude**, que é opcional e vem desligada
 - **Relatar um erro**, que abre uma página do GitHub no navegador, só quando você pede
@@ -124,15 +139,17 @@ O app também aceita estes, com limites:
 
 O Avantik é software livre, e os projetos são JSON aberto. Sem conta, sem telemetria, sem atualização que tranque você fora do próprio trabalho. Se você conectar o Claude, o que ele lê do projeto, inclusive quadros e legendas, vai para a sua conta do Claude.
 
-## Como instalar
+## Como compilar
 
-Você precisa de um Mac com Apple Silicon, [Node.js](https://nodejs.org) e as ferramentas de linha de comando do Xcode. Ainda não há uma versão pronta para baixar.
+Você precisa de um Mac com Apple Silicon e macOS 27.2 ou mais novo, [Node.js](https://nodejs.org) e as ferramentas de linha de comando do Xcode. Para só usar o app, veja [Instalação](#instalação).
 
 ```bash
 npm install
-brew install libvpx opus dav1d
+brew install libvpx opus dav1d cmake
 ffmpeg/build.sh    # compila o FFmpeg que vai dentro do app (cerca de um minuto)
+whisper/build.sh   # compila o motor do Whisper, para as legendas
 npm run app        # gera o Avantik.app nesta pasta
+npm run dmg        # opcional: faz também o instalador, em out/
 ```
 
 Para conectar o Claude, abra **File › Claude Connection…**, ligue e copie o comando que aparece.
@@ -141,7 +158,7 @@ Para conectar o Claude, abra **File › Claude Connection…**, ligue e copie o 
 
 Clique em **Whisper captions**, ou escolha **File › Generate Captions with Whisper…**, para transcrever um clipe de vídeo da timeline. O Avantik junta os tempos de cada palavra em frases curtas e põe um texto editável por frase numa pista de legenda, seguindo o ponto de entrada e a velocidade do clipe. Se o clipe estiver com **Isolate voice**, o Whisper ouve só a voz. A lista **Captions**, na barra da esquerda, mostra as legendas na ordem da timeline para editar, dividir ou apagar. **Export captions** salva em SRT.
 
-Na primeira vez, o Avantik compila o [whisper.cpp](https://github.com/ggml-org/whisper.cpp) v1.9.6 com Metal e baixa o modelo multilíngue `large-v3-turbo-q5_0` (cerca de 550 MB), conferindo o hash. Se faltar o CMake, ele baixa a versão oficial para macOS (cerca de 90 MB) e confere o SHA-256. É preciso ter o Git e as ferramentas de linha de comando do Xcode. Tudo fica em `~/Library/Application Support/Avantik/Whisper`, e o áudio não sai do Mac. O tempo de cada palavra vem do alinhamento DTW do whisper.cpp, que se mantém estável com música de fundo. Revise as legendas antes de entregar: o modelo ainda pode ouvir uma palavra errado.
+Na primeira vez, o Avantik baixa o modelo multilíngue `large-v3-turbo-q5_0` (cerca de 550 MB) e confere o hash. O motor, o [whisper.cpp](https://github.com/ggml-org/whisper.cpp) v1.9.6 com Metal, vai dentro do app. Num Avantik compilado sem o `whisper/build.sh`, o app compila o motor no primeiro uso, e aí precisa do Git e das ferramentas de linha de comando do Xcode. Tudo fica em `~/Library/Application Support/Avantik/Whisper`, e o áudio não sai do Mac. O tempo de cada palavra vem do alinhamento DTW do whisper.cpp, que se mantém estável com música de fundo. Revise as legendas antes de entregar: o modelo ainda pode ouvir uma palavra errado.
 
 O manual completo, com todos os recursos e comandos, está em [docs/MANUAL.md](docs/MANUAL.md).
 

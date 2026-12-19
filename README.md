@@ -14,6 +14,21 @@ Claude can work inside your open project, through Avantik's built-in MCP server.
 
 Don't like AI? Cool. The connection is off until you turn it on, and Avantik is a complete editor on its own. The AI is the co-editor; you're the director.
 
+## Install
+
+**You need:** a Mac with Apple Silicon (M1 or later) and **macOS 27.2 or later**. Intel Macs are not supported. The app takes about 310 MB, plus 550 MB if you use Whisper captions.
+
+1. Download the `.dmg` installer from the [latest release](https://github.com/adelthehuman/avantik/releases/latest).
+2. Open it and drag **Avantik** to the **Applications** folder.
+3. Open Avantik. The first time, macOS blocks it, because this is a free app without a paid Apple certificate. Click **Done**.
+4. Go to **System Settings › Privacy & Security**, scroll down to the message about Avantik and click **Open Anyway**.
+
+You do steps 3 and 4 once for each version you download. FFmpeg and the Whisper engine come inside the app, so there is nothing else to install. The first time you make captions, the app downloads the speech model.
+
+**To update**, download the new version and replace the app in Applications. There are no automatic updates. Your settings, presets and favorites stay in `~/Library/Application Support/Avantik`, and your projects stay where you saved them.
+
+**To uninstall**, drag Avantik to the Trash. To also remove its settings, caches, presets, favorites and the Whisper model, delete that same folder.
+
 ## What it does today
 
 **Timeline**
@@ -74,7 +89,7 @@ Avantik is a complete editor with no internet, no account and no AI service. You
 
 These need the internet:
 
-- **The first use of Whisper captions**, to download the engine and the model (about 550 MB, or 640 MB if CMake is missing)
+- **The first use of Whisper captions**, to download the model (about 550 MB)
 - **Google Fonts**, when a project uses one. Fonts installed on your Mac or imported from a file work offline. The app also asks Google Fonts for its own interface font when it opens, and uses a system font if it can't get it
 - **The Claude connection**, which is optional and off by default
 - **Reporting an error**, which opens a GitHub page in your browser, only when you ask
@@ -126,13 +141,15 @@ Avantik is free software and projects are open JSON. No account, no telemetry, n
 
 ## Build it
 
-You need a Mac with Apple Silicon, [Node.js](https://nodejs.org) and the Xcode command line tools. There is no ready-made download yet.
+You need a Mac with Apple Silicon and macOS 27.2 or later, [Node.js](https://nodejs.org) and the Xcode command line tools. To only use the app, see [Install](#install).
 
 ```bash
 npm install
-brew install libvpx opus dav1d
+brew install libvpx opus dav1d cmake
 ffmpeg/build.sh    # builds the FFmpeg that ships inside the app (about a minute)
+whisper/build.sh   # builds the Whisper engine for captions
 npm run app        # creates Avantik.app in this folder
+npm run dmg        # optional: also makes the installer, in out/
 ```
 
 To connect Claude, open **File › Claude Connection…**, turn it on and copy the command it shows.
@@ -141,7 +158,7 @@ To connect Claude, open **File › Claude Connection…**, turn it on and copy t
 
 Click **Whisper captions**, or choose **File › Generate Captions with Whisper…**, to transcribe a video clip on the timeline. Avantik groups Whisper's word timings into short phrases and adds one editable text clip per phrase on a caption track, following the clip's in-point and speed. If the clip has **Isolate voice** on, Whisper hears only the voice. The **Captions** list, on the left bar, shows them in timeline order to edit, split or delete. **Export captions** saves them as SRT.
 
-On first use, Avantik builds [whisper.cpp](https://github.com/ggml-org/whisper.cpp) v1.9.6 with Metal and downloads the multilingual `large-v3-turbo-q5_0` model (about 550 MB), checking its hash. If CMake is missing, it downloads the official macOS build (about 90 MB) and checks its SHA-256. Git and the Xcode Command Line Tools must be installed. Everything stays in `~/Library/Application Support/Avantik/Whisper`, and the audio never leaves your Mac. Word timing comes from whisper.cpp's DTW alignment, which stays steady over background music. Review the captions before delivery: the model can still mishear a word.
+On first use, Avantik downloads the multilingual `large-v3-turbo-q5_0` model (about 550 MB) and checks its hash. The engine, [whisper.cpp](https://github.com/ggml-org/whisper.cpp) v1.9.6 with Metal, ships inside the app. If you build Avantik without `whisper/build.sh`, the app builds the engine on first use instead, which needs Git and the Xcode command line tools. Everything stays in `~/Library/Application Support/Avantik/Whisper`, and the audio never leaves your Mac. Word timing comes from whisper.cpp's DTW alignment, which stays steady over background music. Review the captions before delivery: the model can still mishear a word.
 
 The full manual, with every feature and command, is in [docs/MANUAL.md](docs/MANUAL.md) (in Portuguese).
 

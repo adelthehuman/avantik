@@ -1,7 +1,7 @@
 {
   "name": "avantik",
   "productName": "Avantik",
-  "version": "0.1.0",
+  "version": "0.7.0",
   "description": "Editor de vídeo e motion graphics para Mac",
   "main": "dist/main.js",
   "private": true,
@@ -12,6 +12,7 @@
     "check": "node tools/check.mjs",
     "start": "node build.mjs && electron .",
     "app": "node build.mjs && node pack.mjs",
+    "dmg": "npm run app && node dmg.mjs",
     "render": "node build.mjs && electron . --render"
   },
   "devDependencies": {

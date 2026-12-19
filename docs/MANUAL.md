@@ -5,14 +5,18 @@ O mesmo motor desenha a prévia e renderiza o vídeo, então o que aparece no ed
 
 ## Instalação
 
-Precisa de um Mac com Apple Silicon, [Node.js](https://nodejs.org) e as ferramentas de linha de comando do Xcode.
+Precisa de um Mac com Apple Silicon e macOS 27.2 ou mais novo, [Node.js](https://nodejs.org) e as ferramentas de linha de comando do Xcode.
 
     npm install
-    brew install libvpx opus dav1d
+    brew install libvpx opus dav1d cmake
     ffmpeg/build.sh            # compila o ffmpeg que vai dentro do app (cerca de 1 minuto)
+    whisper/build.sh           # compila o motor das legendas, que também vai dentro do app
     npm run app                # gera "Avantik.app" nesta pasta
+    npm run dmg                # gera o app e o instalador, em out/
 
 **FFmpeg:** o app usa o ffmpeg e o ffprobe que leva dentro dele e só recorre aos do sistema se eles faltarem ou não abrirem. O `ffmpeg/build.sh` baixa o código oficial, confere o SHA-256 e compila uma versão LGPL, para macOS 27 ou mais novo; as licenças vão em `Contents/Resources/ffmpeg/LICENSES.txt`. x264 e x265 são GPL e ficam de fora: a opção de exportar sem o chip do Mac só aparece se houver um ffmpeg do sistema com eles (`brew install ffmpeg`).
+
+**Instalador:** o `.dmg` traz o app, o atalho para Aplicativos e um texto com as instruções. O app não tem certificado da Apple, então o macOS bloqueia a primeira abertura num Mac que o baixou: é preciso ir em Ajustes do Sistema › Privacidade e Segurança e clicar em **Abrir Mesmo Assim**, uma vez para cada versão baixada.
 
 ## Comandos
 
@@ -94,7 +98,7 @@ Cada clipe tem giro (Y), inclinação (X), profundidade, distância da câmera e
 - **Language**: English (padrão) ou Português (Brasil). Troca só a interface, na hora, inclusive o menu do Mac; o projeto, os nomes de clipes e pistas e as legendas não mudam. A tradução fica em `src/i18n/pt.ts` (textos da tela e o catálogo de erros) e é aplicada por `src/editor/i18n.ts`, que troca os textos na tela sem mexer no código que os escreve.
 - **Interface size**: Small (90%), Normal ou Large (115%). Muda o zoom da janela toda.
 - **Storage**: o tamanho e um botão para apagar as cópias de prévia, a voz separada e as máscaras de pessoa. O que se apaga é refeito quando um clipe precisa; as máscaras, só com **Make mask**. Com uma exportação rodando, o app pede para esperar.
-- **Downloaded models**: o modelo do Whisper e o motor compilado (whisper.cpp e, se foi baixado, o CMake), com o tamanho e um botão para apagar. Voltam na próxima vez que você gerar legendas. Com o Whisper rodando, o app pede para esperar.
+- **Downloaded models**: o modelo do Whisper e, se o app precisou compilar um, o motor (whisper.cpp e o CMake baixado), com o tamanho e um botão para apagar. Voltam na próxima vez que você gerar legendas. Com o Whisper rodando, o app pede para esperar.
 
 ## Painel, prévia e fontes
 
@@ -202,7 +206,7 @@ O arquivo sugerido leva o nome do projeto. Se esse nome já existe na pasta, a s
 - **Match all captions**, na seção Text do inspetor: posicione e escale uma legenda e aperte; as outras legendas da mesma pista ficam com a mesma posição (X e Y) e escala. Quem tem animação nessas propriedades guarda a animação, deslocada para o novo lugar. Legendas com outro pai ficam como estavam.
 - **Uppercase** mostra um texto em maiúsculas sem mudar o que foi digitado. **ALL CAPS**, ao lado de Match all captions, e o botão **AA** da lista Captions ligam ou desligam em todas as legendas da pista. O `.srt` exportado sai em maiúsculas quando ela está ligada.
 - **Export captions** salva os textos de uma pista em `.txt` (uma legenda por linha) ou `.srt` (com os tempos).
-- **Whisper captions** (ou **File › Generate Captions with Whisper…**) transcreve no próprio Mac o som de um clipe de vídeo e põe um texto por frase, numa pista nova por cima. Escolha o clipe e a língua (Portuguese vem marcado; Detect automatically também serve). O tempo de cada palavra vem do DTW do whisper.cpp, corrigido pelo atraso medido (`src/main/words.ts`). As frases têm até 6 palavras e cerca de 3 s, quebram em pausas e fins de frase, e seguem o ponto de entrada e a velocidade do clipe; o que cai fora do trecho usado fica de fora. Com **Isolate voice** no clipe, o Whisper ouve só a voz, o que ajuda com música e ruído de fundo. Na primeira vez o app compila o whisper.cpp com Metal e baixa o modelo (cerca de 550 MB), em `Whisper/` nos dados do app. Cancel interrompe a preparação ou a transcrição. Erros: WHI-001 (preparação), WHI-002 (transcrição), WHI-003 (download do modelo).
+- **Whisper captions** (ou **File › Generate Captions with Whisper…**) transcreve no próprio Mac o som de um clipe de vídeo e põe um texto por frase, numa pista nova por cima. Escolha o clipe e a língua (Portuguese vem marcado; Detect automatically também serve). O tempo de cada palavra vem do DTW do whisper.cpp, corrigido pelo atraso medido (`src/main/words.ts`). As frases têm até 6 palavras e cerca de 3 s, quebram em pausas e fins de frase, e seguem o ponto de entrada e a velocidade do clipe; o que cai fora do trecho usado fica de fora. Com **Isolate voice** no clipe, o Whisper ouve só a voz, o que ajuda com música e ruído de fundo. Na primeira vez o app baixa o modelo (cerca de 550 MB); sem o motor embutido, também compila o whisper.cpp com Metal. Tudo fica em `Whisper/` nos dados do app. Cancel interrompe a preparação ou a transcrição. Erros: WHI-001 (preparação), WHI-002 (transcrição), WHI-003 (download do modelo).
 
 ## Velocidade
 

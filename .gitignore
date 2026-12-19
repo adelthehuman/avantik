@@ -3,6 +3,7 @@ node_modules/
 dist/
 out/
 ffmpeg/bin/
+whisper/bin/
 *.app/
 .DS_Store
 
