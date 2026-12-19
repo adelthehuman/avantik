@@ -59,6 +59,25 @@ Don't like AI? Cool. The connection is off until you turn it on, and Avantik is 
 - Interface in English or Brazilian Portuguese, three interface sizes, and one place to see and clear caches and downloaded models
 - Autosave with crash recovery, and clear error messages with codes and local logs
 
+## Works offline
+
+Avantik is a complete editor with no internet, no account and no AI service. Your footage is processed on your own Mac, and nothing is uploaded:
+
+- **Editing and export**: the timeline, animation, effects, color, sound and rendering
+- **Face and object tracking**: a mask follows the target, to blur a face or highlight an object
+- **Voice cleaning**: isolate the voice from noise, music and room sound, or remove the voice and keep the rest
+- **Person cutout**: separate people from the background on video and photos, with no green screen
+- **Captions**: Whisper transcribes speech on your Mac, after a one-time download
+- **HDR conversion and LUTs**: in real time, on the graphics chip
+- **Your library**: projects, presets, favorites, autosave and crash recovery are files on your disk
+
+These need the internet:
+
+- **The first use of Whisper captions**, to download the engine and the model (about 550 MB, or 640 MB if CMake is missing)
+- **Google Fonts**, when a project uses one. Fonts installed on your Mac or imported from a file work offline. The app also asks Google Fonts for its own interface font when it opens, and uses a system font if it can't get it
+- **The Claude connection**, which is optional and off by default
+- **Reporting an error**, which opens a GitHub page in your browser, only when you ask
+
 ## Supported formats
 
 ### Import

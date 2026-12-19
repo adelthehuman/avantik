@@ -59,6 +59,25 @@ Não gosta de IA? Sem problema. A conexão fica desligada até você ligar, e o 
 - Interface em inglês ou português do Brasil, três tamanhos de interface e um lugar só para ver e limpar caches e modelos baixados
 - Salvamento automático com recuperação após queda, e erros claros, com código e registro local
 
+## Funciona sem internet
+
+O Avantik é um editor completo sem internet, sem conta e sem serviço de IA. O seu material é processado no seu próprio Mac, e nada é enviado para fora:
+
+- **Edição e exportação**: timeline, animação, efeitos, cor, som e renderização
+- **Rastreamento de rosto e objeto**: a máscara segue o alvo, para desfocar um rosto ou destacar um objeto
+- **Limpeza de voz**: separa a voz do ruído, da música e do som do ambiente, ou tira a voz e mantém o resto
+- **Recorte de pessoa**: separa as pessoas do fundo em vídeos e fotos, sem tela verde
+- **Legendas**: o Whisper transcreve a fala no seu Mac, depois de um download único
+- **Conversão de HDR e LUTs**: em tempo real, na placa de vídeo
+- **Sua biblioteca**: projetos, presets, favoritos, salvamento automático e recuperação após queda são arquivos no seu disco
+
+Precisam de internet:
+
+- **O primeiro uso das legendas pelo Whisper**, para baixar o motor e o modelo (cerca de 550 MB, ou 640 MB se faltar o CMake)
+- **Google Fonts**, quando um projeto usa uma delas. Fontes instaladas no Mac ou importadas de um arquivo funcionam sem internet. O app também pede ao Google Fonts a fonte da própria interface quando abre, e usa uma fonte do sistema se não conseguir
+- **A conexão com o Claude**, que é opcional e vem desligada
+- **Relatar um erro**, que abre uma página do GitHub no navegador, só quando você pede
+
 ## Formatos aceitos
 
 ### Importação
