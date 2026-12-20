@@ -22,6 +22,7 @@ import { audioCrossfades, channelPanFilter, fxTail, needsFx, upGain } from '../e
 import { alignAll, cleanName, flat, hasRamp, holdLt, liveSpan, marked, rate, span, srcAt, total as duration } from '../engine/model';
 import { isGraded } from '../engine/grade';
 import { isAvntk, packageAvntk, readAvntk, walkFolderForNames } from './packproj';
+import { clearSfxCache, ensureSfxFile, isAllowedSfxUrl, listOfflineSfx, readSfxConfig, removeOfflineSfx, searchSfx, sfxCacheDir, SfxItem, SfxSearchOpts, writeSfxConfig } from './sfx';
 
 // O decodificador do macOS clareia os meios-tons dos vídeos (gama 1.96 da Apple) e o arquivo exportado
 // sairia diferente do original. Por software, cada tom sai igual ao que entrou.
@@ -121,7 +122,7 @@ function buildMenu() {
       { label: 'Nest Clips', accelerator: 'Alt+G', click: () => send('nest') },
       { label: 'Unnest', accelerator: 'Alt+Shift+G', click: () => send('unnest') },
     ] },
-    { label: 'View', submenu: [{ label: 'Captions', accelerator: 'Shift+CmdOrCtrl+T', click: () => send('captions') }, { label: 'Video Scopes', click: () => send('scopes') }, { type: 'separator' }, { role: 'reload' }, { role: 'toggleDevTools' }, { type: 'separator' }, { role: 'togglefullscreen' }] },
+    { label: 'View', submenu: [{ label: 'Captions', accelerator: 'Shift+CmdOrCtrl+T', click: () => send('captions') }, { label: 'Sound Effects', click: () => send('sfx') }, { label: 'Video Scopes', click: () => send('scopes') }, { type: 'separator' }, { role: 'reload' }, { role: 'toggleDevTools' }, { type: 'separator' }, { role: 'togglefullscreen' }] },
     mac ? { role: 'windowMenu', submenu: [{ role: 'minimize' }, { role: 'zoom' }, { type: 'separator' }, { role: 'front' }] } : { label: 'Window', submenu: [{ role: 'minimize' }, { role: 'close' }] },
     { role: 'help', label: 'Help', submenu: [...(mac ? [] : [{ role: 'about', label: 'About ' + NAME } as Electron.MenuItemConstructorOptions, { type: 'separator' } as Electron.MenuItemConstructorOptions]), { label: 'Report a Bug…', click: () => send('report') }, { label: 'Show Log Files', click: () => showLogs().catch(e => note(e, 'APP-007')) }] },
   ];
@@ -452,6 +453,7 @@ handle('storage', 'APP-008', async () => {
     reverses: await du(userDir('Reverses')),
     upscales: await du(userDir('Upscales')),
     packages: await du(userDir('Packages')),
+    sfx: await du(sfxCacheDir(app.getPath('userData'))),
     frames: await du(userDir('Frames')),
     backups: await du(userDir('Copias')),
     logs: await logsSize(),
@@ -472,6 +474,7 @@ handle('clearStore', 'APP-008', (_e, kind: string) => {
   else if (kind === 'reverses') fs.rmSync(userDir('Reverses'), { recursive: true, force: true });
   else if (kind === 'upscales') fs.rmSync(userDir('Upscales'), { recursive: true, force: true });
   else if (kind === 'packages') fs.rmSync(userDir('Packages'), { recursive: true, force: true });
+  else if (kind === 'sfx') clearSfxCache(app.getPath('userData'));
   else if (kind === 'frames') fs.rmSync(userDir('Frames'), { recursive: true, force: true });
   else if (kind === 'backups') fs.rmSync(userDir('Copias'), { recursive: true, force: true });
   else if (kind === 'logs') clearLogs();
@@ -480,6 +483,7 @@ handle('clearStore', 'APP-008', (_e, kind: string) => {
     fs.rmSync(userDir('Reverses'), { recursive: true, force: true });
     fs.rmSync(userDir('Upscales'), { recursive: true, force: true });
     fs.rmSync(userDir('Packages'), { recursive: true, force: true });
+    clearSfxCache(app.getPath('userData'));
     fs.rmSync(userDir('Frames'), { recursive: true, force: true });
     fs.rmSync(userDir('Copias'), { recursive: true, force: true });
     clearLogs();
@@ -491,6 +495,16 @@ handle('softEncode', 'APP-003', () => !!softFFmpeg());
 handle('track', 'MED-006', (_e, file: string) => track(file));
 handle('sound', 'AUD-001', (_e, file: string) => sound(file));
 handle('loudness', 'AUD-007', (_e, file: string, at: number, dur: number) => loudness(file, at, dur));
+handle('sfxSearch', 'AUD-008', (_e, opts: SfxSearchOpts) => searchSfx(app.getPath('userData'), opts || {}));
+handle('sfxPrepare', 'AUD-008', (_e, item: SfxItem) => ensureSfxFile(app.getPath('userData'), item, false));
+handle('sfxSaveOffline', 'APP-009', (_e, item: SfxItem) => ensureSfxFile(app.getPath('userData'), item, true));
+handle('sfxRemoveOffline', 'APP-009', (_e, id: string) => removeOfflineSfx(app.getPath('userData'), id));
+handle('sfxListOffline', 'APP-009', () => listOfflineSfx(app.getPath('userData')));
+handle('sfxGetConfig', 'APP-004', () => ({ hasFreesoundKey: !!readSfxConfig(app.getPath('userData')).freesoundKey }), true);
+handle('sfxSetConfig', 'APP-004', (_e, cfg: { freesoundKey?: string }) => writeSfxConfig(app.getPath('userData'), cfg || {}));
+handle('sfxOpenUrl', 'APP-007', async (_e, url: string) => {
+  if (typeof url === 'string' && isAllowedSfxUrl(url) && url.startsWith('https://')) await shell.openExternal(url);
+});
 handle('voice', 'AUD-006', (e, file: string) => voices(file, n => { if (!e.sender.isDestroyed()) e.sender.send('voiceProgress', file, n) }));
 handle('readAt', 'MED-009', (_e, file: string, off: number, len: number) => readAt(file, off, len));
 handle('hdrLut', 'APP-004', (_e, k: 'hlg' | 'pq') => hdrLut(k));
