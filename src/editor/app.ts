@@ -1520,7 +1520,7 @@ function renderInsp() {
       : c.p.optFlow && readyFlow ? 'Optical flow ready (2× frames). Preview and export use the same smooth frames.'
       : c.p.optFlow ? 'Optical flow enabled. Click Build optical flow if the clip was trimmed.'
       : api.isWin() ? 'Uses a local RIFE AI model to synthesize intermediate frames for smooth 0.5x slow motion.'
-      : 'Mac only. Uses Apple Vision to synthesize intermediate frames for smooth 0.5x slow motion.';
+      : 'Uses Apple Vision to synthesize intermediate frames for smooth 0.5x slow motion.';
     h += speedHTML([c]) + (rate(c) !== 1 || hasRamp(c) ? chk('vari', 'Change pitch') : '')
       + (flowOn ? `<label class="f w"><span>Optical flow (0.5x)</span><input type="checkbox" id="optflow"${c.p.optFlow ? ' checked' : ''}></label>`
         + (busyFlow ? `<div class="acts sm"><button type="button" id="ofstop">Cancel</button></div>` : c.p.optFlow && !readyFlow ? `<div class="acts sm"><button type="button" id="ofbuild">Build optical flow</button></div>` : '')
@@ -1573,7 +1573,7 @@ function renderInsp() {
     <label class="f w"><span>Show only the person</span><input type="checkbox" id="cuton" disabled></label>
     <p class="hint">${api.isWin()
       ? (c.type === 'image' ? 'Offline AI model. Pick a quality, then make one mask for this picture. Lengthening the clip does not build it again. Avantik stores a small mask, not a second picture. Fast is the quickest. Accurate keeps more hair and is slower. Preview and export use the same mask.' : 'Offline AI model. Pick a quality, then make the mask for the part of the file this clip uses. Extending the clip builds the new part. Avantik stores a small mask, not a second video. Fast is the quickest. Accurate keeps more hair and is slower. Preview and export use the same mask.')
-      : (c.type === 'image' ? 'Mac only. Pick a quality, then make one mask for this picture. Lengthening the clip does not build it again. Avantik stores a small mask, not a second picture. Fast is the quickest. Accurate keeps more hair and is slower. Preview and export use the same mask.' : 'Mac only. Pick a quality, then make the mask for the part of the file this clip uses. Extending the clip builds the new part. Avantik stores a small mask, not a second video. Fast is the quickest. Accurate keeps more hair and is slower. Preview and export use the same mask.')}</p>`, openSecs.has('Person'));
+      : (c.type === 'image' ? 'Uses Apple Vision. Pick a quality, then make one mask for this picture. Lengthening the clip does not build it again. Avantik stores a small mask, not a second picture. Fast is the quickest. Accurate keeps more hair and is slower. Preview and export use the same mask.' : 'Uses Apple Vision. Pick a quality, then make the mask for the part of the file this clip uses. Extending the clip builds the new part. Avantik stores a small mask, not a second video. Fast is the quickest. Accurate keeps more hair and is slower. Preview and export use the same mask.')}</p>`, openSecs.has('Person'));
   if (!au && !nu) {
     const K = c.p.mask, lib = K === 'path' ? LIB.findIndex(l => JSON.stringify(normPath(parsePath(l[1])).path) === JSON.stringify(c.p.mPath)) : -1, v = lib >= 0 ? 'lib:' + lib : K;
     if (!lay) h += sec('Motion blur', chk('mb', 'On') + num('mbA', 'Amount %', 5, 100, false) + '<p class="hint">Blurs this clip while it moves, turns or changes size. 100% is a 180° camera shutter.</p>', openSecs.has('Motion blur'));

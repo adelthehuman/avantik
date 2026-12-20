@@ -50,7 +50,7 @@ export const TOOLS: Tool[] = [
   { name: 'cut_ranges', title: 'Cut time out of all tracks', description: 'Ripple-delete time ranges across every track, keeping everything in sync.', inputSchema: obj({
     ranges: arr(obj({ start: num, end: num }, ['start', 'end']), 200), also_cut: arr(str, 20, 'Extra media ids to cut.') }, ['ranges']), annotations: { ...edit, destructiveHint: true } },
   { name: 'set_speed', title: 'Change the speed', description: 'Set constant speed (0.25–4x) on video/audio clips.', inputSchema: obj({ ids: ids(), speed: num }, ['ids', 'speed']), annotations: edit },
-  { name: 'make_person_mask', title: 'Cut out the person', description: 'Build Mac Vision person cutout mask on video/image and turn cut on.', inputSchema: obj({ id: str, quality: { type: 'string', enum: [...CUT_Q] }, wait: num }, ['id']), annotations: edit },
+  { name: 'make_person_mask', title: 'Cut out the person', description: 'Build local AI person cutout mask on video/image and turn cut on.', inputSchema: obj({ id: str, quality: { type: 'string', enum: [...CUT_Q] }, wait: num }, ['id']), annotations: edit },
   { name: 'transcribe_captions', title: 'Captions from speech', description: 'Transcribe clip speech locally with Whisper onto a caption track.', inputSchema: obj({ id: str, language: str, track, style_from: str, wait: num }, ['id']), annotations: edit },
   { name: 'detach_audio', title: 'Detach the sound', description: 'Extract video clip audio to audio track and mute video.', inputSchema: obj({ ids: ids() }, ['ids']), annotations: edit },
   { name: 'set_project', title: 'Project settings', description: 'Change frame width/height, fps, background, or CSV data_row.', inputSchema: obj({ width: num, height: num, fps: num, background: str, data_row: num }), annotations: edit },
@@ -75,7 +75,7 @@ export const TOOLS: Tool[] = [
     x: num, y: num, width: num, height: num, rotation: num, corners: num, feather: num, invert: bool,
     keyframes: { type: 'array', maxItems: MASKK.length, items: obj({ prop: { type: 'string', enum: [...MASKK] }, keys: keyList, mode: curveMode }, ['prop', 'keys']) },
   }, ['ids']), annotations: edit },
-  { name: 'track_mask', title: 'Make a mask follow a face or an object', description: 'Track a face or object offline (Mac Vision) and write mask keyframes.', inputSchema: obj({
+  { name: 'track_mask', title: 'Make a mask follow a face or an object', description: 'Track a face or object offline (local AI) and write mask keyframes.', inputSchema: obj({
     id: str, target: { type: 'string', enum: ['face', 'object'] }, at: num,
     box: obj({ x: num, y: num, width: num, height: num }, ['x', 'y', 'width', 'height']),
     video: str, resize: bool, padding: num, wait: num,
@@ -112,7 +112,7 @@ export const TOOLS: Tool[] = [
   { name: 'export_captions', title: 'Export captions', description: 'Save a track’s text clips as .srt or .txt.', inputSchema: obj({ format: { type: 'string', enum: ['srt', 'txt'] }, track, path: str, overwrite }, ['format']), annotations: edit },
   { name: 'undo', title: 'Undo my last change', description: 'Undo your last MCP edit (refused if user edited after).', inputSchema: obj({}), annotations: { ...edit, destructiveHint: true } },
 ];
-export const INSTRUCTIONS = `Avantik is a Mac video/motion editor. Edits apply live with Cmd+Z undo; each call is one undo step and all-or-nothing.
+export const INSTRUCTIONS = `Avantik is a Mac and Windows video/motion editor. Edits apply live with Cmd/Ctrl+Z undo; each call is one undo step and all-or-nothing.
 Start with get_project, list_clips, and describe_properties (for property names, presets, transitions, procedural kinds/expr vars). Verify visual edits with render_frame.
 Prefer batch calls: batch_edit, animate, apply_effects, add_clips (with keyframes/proc/expr/text_path), apply_preset, inspect_project, project_state.
 Use set_counter, set_shake, set_mask, track_mask, make_person_mask, transcribe_captions, set_media_bins, trim_clips, and clip_action (freeze/extend/reverse/upscale/relink).

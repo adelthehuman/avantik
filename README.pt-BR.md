@@ -10,7 +10,7 @@ Corte um reel em minutos. Depois vá mais fundo: keyframes, vínculos (parenting
 
 ## Dois editores, uma timeline
 
-O Claude pode trabalhar dentro do seu projeto aberto, pelo servidor MCP que já vem no Avantik. Selecione um título, diga "faça girar mais rápido na entrada" e veja mudar na hora. Ele corta em todas as pistas de uma vez, muda a velocidade, anima, recorta a pessoa, desenha formas livres e máscaras, transcreve legendas no seu Mac, importa, salva e exporta, e olha quadros de verdade para conferir o próprio trabalho. Toda edição da IA entra no mesmo histórico que as suas: ⌘Z desfaz.
+O Claude pode trabalhar dentro do seu projeto aberto, pelo servidor MCP que já vem no Avantik. Selecione um título, diga "faça girar mais rápido na entrada" e veja mudar na hora. Ele corta em todas as pistas de uma vez, muda a velocidade, anima, recorta a pessoa, desenha formas livres e máscaras, transcreve legendas localmente, importa, salva e exporta, e olha quadros de verdade para conferir o próprio trabalho. Toda edição da IA entra no mesmo histórico que as suas: ⌘Z / Ctrl+Z desfaz.
 
 Não gosta de IA? Sem problema. A conexão fica desligada até você ligar, e o Avantik é um editor completo sozinho. A IA é a coeditora; quem dirige é você.
 
@@ -57,54 +57,56 @@ A codificação por placa de vídeo (AMD AMF, NVIDIA NVENC, Intel QSV, MediaFoun
 **Mídias**
 - Janela de mídias com pastas, ordenação, busca, e exibição em miniaturas ou em lista. Clique num arquivo para ver na prévia principal, com som. Solte em cima de um clipe do mesmo tipo para trocar a mídia dele, ou extraia o quadro atual da playhead direto para a janela de mídias em PNG
 - Mídias favoritas e recentes que acompanham você entre projetos, com uma busca para tudo
-- Os arquivos originais tocam em tempo real quando o Mac consegue decodificar; quando não, cópias leves são feitas em segundo plano
+- Os arquivos originais tocam em tempo real quando o seu computador consegue decodificar; quando não, cópias leves são feitas em segundo plano
 
 **Animação e artes**
 - Keyframes, animações prontas, **Animação procedural** (comportamentos empilháveis como Flutuar, Órbita, Pêndulo, Quicar, Girar, Pulsar, Oscilação orgânica, Piscar e Deslizamento, além de expressões matemáticas seguras por propriedade), vínculos, nulos e 3D com câmera e extrusão 3D real em WebGL2 com chanfro (texto, formas e mídia — com botão para igualar à cor do preenchimento)
 - Editor de curvas dos keyframes, com suavização Bézier personalizada
 - Contador numérico animado no texto, e tremor em qualquer clipe ou como camada de efeito
-- Formas com **Repetidor** configurável (deslocamento, rotação, escala e queda de opacidade), caneta, importação de SVG, e texto com qualquer fonte instalada no Mac, importada de um arquivo ou do Google Fonts — com **Texto em caminho personalizado** (arco, círculo, onda ou curvas Bézier editáveis com deslocamento animável), animações de entrada/saída por letra ou palavra, loops contínuos e animações por palavra (sincronizadas com legendas Whisper ou pela duração do clipe) com presets prontos
-- Máscaras, **Track matte** (Alpha, Alpha invertido, Luma, Luma invertido), **Corner pin** com keyframes e alças interativas nos 4 cantos, motion blur, modos de mesclagem e camadas de efeitos (efeitos com mapas de deslocamento gerados: Deslocamento turbulento, Ondas / Onda de calor, Olho de peixe, Redemoinho / Vórtice e Rasgo glitch; meio-tom com pontos guiados pela luminância, cintilação de luminância, nitidez, posterizar, sépia, inverter, linhas de TV, barras de cinema, separação RGB, brilho, grão, vinheta e presets como VHS, Sonho, Filme noir e Cyberpunk), com máscara animada também nas camadas
+- Formas com **Repetidor** configurável (deslocamento, rotação, escala, queda de opacidade e ordem Atrás / Na frente), caneta, importação de SVG, e texto com qualquer fonte instalada no computador, importada de um arquivo ou do Google Fonts — com **Texto em caminho personalizado** (arco, círculo, onda ou curvas Bézier editáveis com deslocamento animável), animações de entrada/saída por letra ou palavra, loops contínuos e animações por palavra (sincronizadas com legendas Whisper ou pela duração do clipe) com presets prontos
+- Máscaras, **Track matte** (por pista de vídeo: Alpha, Alpha invertido, Luma, Luma invertido), **Corner pin** com keyframes e alças interativas nos 4 cantos, motion blur, modos de mesclagem e camadas de efeitos (efeitos com mapas de deslocamento gerados: Deslocamento turbulento, Ondas / Onda de calor, Olho de peixe, Redemoinho / Vórtice e Rasgo glitch; meio-tom com pontos guiados pela luminância, cintilação de luminância, nitidez, posterizar, sépia, inverter, linhas de TV, barras de cinema, separação RGB, brilho, grão, vinheta e presets como VHS, Sonho, Filme noir e Cyberpunk), com máscara animada também nas camadas
 - 18 transições no corte com motion blur automático: dissolver, deslizar, chicote, zoom in/out, giro, desfoque, passagem pelo preto, clarão branco, cortina, abertura em círculo e glitch — além de prévia automática do trecho sempre que você escolhe uma animação ou transição (a playhead volta ao ponto anterior ao terminar; Espaço ou clicar fora interrompe)
 - Versões a partir de uma planilha CSV, como os modelos com dados do After Effects
 
 **Imagem**
-- Recorte, cantos arredondados e **contorno em volta de clipes de mídia**, **Ampliação nativa 2× / 4×** offline (Lanczos + nitidez adaptativa), chroma key na placa de vídeo (fundo verde, azul ou qualquer cor com redução de vazamento), e recorte de pessoa em vídeo e foto (no próprio Mac, com o Vision da Apple)
+- Recorte, cantos arredondados e **contorno em volta de clipes de mídia**, **Ampliação nativa 2× / 4×** offline (Lanczos + nitidez adaptativa), chroma key na placa de vídeo (fundo verde, azul ou qualquer cor com redução de vazamento), e recorte de pessoa em vídeo e foto (no próprio computador: Apple Vision no Mac, ONNX local no Windows)
 - Rastreamento de rosto e objeto, sem internet: a máscara acompanha, e dá para desfocar um rosto em movimento
 - Aba Cor dedicada com rodas Lift/Gamma/Gain (vídeos, fotos e camadas de ajuste), LUTs `.cube`, vídeo HDR (HLG/PQ) convertido para cor padrão em tempo real e painel flutuante de Escopos de vídeo ao vivo (Vectorscope Rec.709, Luma Waveform, RGB Parade e Histograma)
 
 **Som**
 - Normalização de áudio (alvos em LUFS e pico, com proteção contra distorção), **seletor de canais** (Estéreo, Colapsar para mono E+D, Esquerdo como mono, Direito como mono), micro-crossfade automático sem cliques quando dois clipes de áudio se encostam e crossfade real de potência constante quando se sobrepõem na mesma pista
 - Equalizador, compressor (com presets de voz, podcast, música, impacto e limitador), reverberação e distorção, idênticos na prévia e na exportação, com medidor de nível da mix
-- Isolamento de voz, com o modelo da própria Apple, no Mac: deixa só a voz, ou tira a voz e mantém a música e o ambiente
+- Isolamento de voz local (Apple no Mac, HTDemucs ONNX no Windows): deixa só a voz, ou tira a voz e mantém a música e o ambiente
+- **Painel de Efeitos Sonoros (Sons)**: pesquise, pré-escute e arraste efeitos sonoros gratuitos CC0 direto para pistas de áudio — inclui pacote inicial CC0 embutido (funciona sem internet), busca no Wikimedia Commons e Internet Archive, suporte opcional à chave gratuita do Freesound e salvamento em biblioteca offline permanente
 
 **Legendas**
-- Legendas pelo Whisper, no próprio Mac: transcreve um clipe específico ou o projeto inteiro de uma vez (clipes de vídeo e áudio, pulando pistas mudas e transcrevendo cada arquivo-fonte apenas uma vez), com frases montadas a partir do tempo de cada palavra e aceleração Metal
+- Legendas locais pelo Whisper: transcreve um clipe específico ou o projeto inteiro de uma vez (clipes de vídeo e áudio, pulando pistas mudas e transcrevendo cada arquivo-fonte apenas uma vez), com frases montadas a partir do tempo de cada palavra e aceleração por GPU (Metal no Mac, Vulkan/CPU no Windows)
 - Lista de legendas que acompanha a timeline: edição ali mesmo, ⌘Enter para a segunda linha, Enter para dividir a legenda na palavra que o Whisper ouviu
 - Pistas de legenda que ficam sempre na frente de todas as outras, um botão que dá a todas as legendas a posição e a escala da que você ajustou, e um botão de TUDO MAIÚSCULO que guarda o texto original
 
 **O app**
 - Conexão com o Claude (MCP), com aviso de estado na barra de cima. Uma chamada muda vários clipes ou grava uma animação inteira. Ela respeita a ligação e o sem espaços, e organiza as pastas de mídia
-- Exportação rápida, em paralelo e pelo chip do Mac
+- Exportação rápida, em paralelo e com codificação por hardware
 - Interface em inglês ou português do Brasil, três tamanhos de interface, painéis que mudam de tamanho arrastando a borda e um lugar só para ver e limpar caches e modelos baixados
 - **Empacotamento de projetos em `.avntk`** (junta o JSON e todas as mídias, fontes e LUTs num arquivo portátil que abre e salva nativamente), **revinculação interativa de mídias ausentes** (localizar uma a uma ou varrer uma pasta recursivamente), salvamento automático com recuperação após queda e erros claros com código e registro local
 
 ## Funciona sem internet
 
-O Avantik é um editor completo sem internet, sem conta e sem serviço de IA. O seu material é processado no seu próprio Mac, e nada é enviado para fora:
+O Avantik é um editor completo sem internet, sem conta e sem serviço de IA. O seu material é processado no seu próprio computador, e nada é enviado para fora:
 
 - **Edição e exportação**: timeline, animação, efeitos, cor, som e renderização
 - **Rastreamento de rosto e objeto**: a máscara segue o alvo, para desfocar um rosto ou destacar um objeto
 - **Limpeza de voz**: separa a voz do ruído, da música e do som do ambiente, ou tira a voz e mantém o resto
 - **Recorte de pessoa**: separa as pessoas do fundo em vídeos e fotos, sem tela verde
-- **Legendas**: o Whisper transcreve a fala no seu Mac, depois de um download único
+- **Legendas**: o Whisper transcreve a fala no seu computador, depois de um download único
 - **Conversão de HDR e LUTs**: em tempo real, na placa de vídeo
-- **Sua biblioteca**: projetos, presets, favoritos, salvamento automático e recuperação após queda são arquivos no seu disco
+- **Sua biblioteca**: projetos, presets, favoritos, efeitos sonoros salvos offline, salvamento automático e recuperação após queda são arquivos no seu disco
 
 Precisam de internet:
 
-- **O primeiro uso das legendas pelo Whisper**, para baixar o modelo (cerca de 550 MB)
-- **Google Fonts**, quando um projeto usa uma delas. Fontes instaladas no Mac ou importadas de um arquivo funcionam sem internet. O app também pede ao Google Fonts a fonte da própria interface quando abre, e usa uma fonte do sistema se não conseguir
+- **O primeiro uso das legendas pelo Whisper** (e dos modelos de IA local no Windows), para baixar os modelos uma única vez
+- **Busca online de efeitos sonoros** no painel Sons (Wikimedia Commons, Internet Archive e Freesound opcional). O pacote inicial e os sons salvos offline funcionam sem internet
+- **Google Fonts**, quando um projeto usa uma delas. Fontes instaladas no computador ou importadas de um arquivo funcionam sem internet. O app também pede ao Google Fonts a fonte da própria interface quando abre, e usa uma fonte do sistema se não conseguir
 - **A conexão com o Claude**, que é opcional e vem desligada
 - **Relatar um erro**, que abre uma página do GitHub no navegador, só quando você pede
 
@@ -180,11 +182,11 @@ npm run zip:win    # gera o pacote distribuível em out/
 
 Para conectar o Claude, abra **File › Claude Connection…**, ligue e copie o comando que aparece.
 
-## Legendas pelo Whisper, no próprio Mac
+## Legendas locais pelo Whisper
 
 Clique em **Whisper captions**, ou escolha **File › Generate Captions with Whisper…**, para transcrever um clipe de vídeo da timeline. O Avantik junta os tempos de cada palavra em frases curtas e põe um texto editável por frase numa pista de legenda, seguindo o ponto de entrada e a velocidade do clipe. Se o clipe estiver com **Isolate voice**, o Whisper ouve só a voz. A lista **Captions**, na barra da esquerda, mostra as legendas na ordem da timeline para editar, dividir ou apagar. **Export captions** salva em SRT.
 
-Na primeira vez, o Avantik baixa o modelo multilíngue `large-v3-turbo-q5_0` (cerca de 550 MB) e confere o hash. O motor, o [whisper.cpp](https://github.com/ggml-org/whisper.cpp) v1.9.6 com Metal, vai dentro do app. Num Avantik compilado sem o `whisper/build.sh`, o app compila o motor no primeiro uso, e aí precisa do Git e das ferramentas de linha de comando do Xcode. Tudo fica em `~/Library/Application Support/Avantik/Whisper`, e o áudio não sai do Mac. O tempo de cada palavra vem do alinhamento DTW do whisper.cpp, que se mantém estável com música de fundo. Revise as legendas antes de entregar: o modelo ainda pode ouvir uma palavra errado.
+Na primeira vez, o Avantik baixa o modelo multilíngue `large-v3-turbo-q5_0` (cerca de 550 MB) e confere o hash. No macOS, o [whisper.cpp](https://github.com/ggml-org/whisper.cpp) v1.9.6 com Metal vai dentro do app (ou é compilado no primeiro uso sem o `whisper/build.sh`, precisando do Git e das ferramentas do Xcode); no Windows, o motor pré-compilado Vulkan/CPU é baixado junto com o modelo. Tudo fica em `~/Library/Application Support/Avantik/Whisper` (macOS) ou `%APPDATA%\Avantik\Whisper` (Windows), e o áudio não sai do seu computador. O tempo de cada palavra vem do alinhamento DTW do whisper.cpp, que se mantém estável com música de fundo. Revise as legendas antes de entregar: o modelo ainda pode ouvir uma palavra errado.
 
 O manual completo, com todos os recursos e comandos, está em [docs/MANUAL.md](docs/MANUAL.md).
 
