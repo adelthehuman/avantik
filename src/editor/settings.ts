@@ -15,7 +15,7 @@ interface Ctx {
   /** a língua mudou: traduz a janela e o menu */ lang(l: string): void;
   /** uma parte foi apagada: a interface esquece o que apontava para lá */ cleared(kind: string): void;
 }
-type Store = 'previews' | 'voice' | 'masks' | 'flow' | 'reverses' | 'upscales' | 'packages' | 'frames' | 'backups' | 'logs' | 'model' | 'engine' | 'aiModels';
+type Store = 'previews' | 'voice' | 'masks' | 'flow' | 'reverses' | 'upscales' | 'packages' | 'sfx' | 'frames' | 'backups' | 'logs' | 'model' | 'engine' | 'aiModels';
 const STORES = (): [Store, string, string][] => [
   ['previews', 'Preview copies', 'Light copies, thumbnails, waveforms and extracted sound used to play the timeline. They are made again when you play.'],
   ['voice', 'Voice isolation', 'Separated voice and background sound. Made again when a clip with Voice on needs them.'],
@@ -24,6 +24,7 @@ const STORES = (): [Store, string, string][] => [
   ['reverses', 'Reversed clips', 'Cached reversed video and audio clips.'],
   ['upscales', 'Upscaled media', 'Cached 2× and 4× upscaled images and videos.'],
   ['packages', 'Unpacked packages', 'Extracted media from opened .avntk project packages. Re-extracted when you open the package again.'],
+  ['sfx', 'Sound effects cache', 'Downloaded online sound effects used for preview or timeline. Saved offline sounds are kept separately and are not cleared here.'],
   ['frames', 'Extracted frames', 'PNG frames extracted from unsaved projects. Saved projects keep frames next to the project file.'],
   ['backups', 'Recovery backups', 'Old discarded recovery snapshots kept in case you changed your mind.'],
   ['logs', 'Log files', 'Local diagnostic logs used when reporting a bug.'],
@@ -82,6 +83,56 @@ export function openSettings(X: Ctx) {
     }, true],
   ]);
   const allRow = el('div', 'acts sm'); allRow.append(allBtn);
+  // chave opcional do Freesound para ampliar a busca no painel de efeitos sonoros
+  const sfxBox = el('div', 'stores');
+  const fsRow = el('div', 'store');
+  const fsTxt = el('div');
+  const fsState = el('span', 'amt', '…');
+  const fsInp = document.createElement('input');
+  fsInp.type = 'password';
+  fsInp.placeholder = 'Paste Freesound API key…';
+  fsInp.autocomplete = 'off';
+  fsInp.style.cssText = 'width:100%;margin-top:6px';
+  const fsBtns = el('div', 'acts sm');
+  const fsSave = el('button', '', 'Save key') as HTMLButtonElement;
+  const fsClear = el('button', '', 'Remove key') as HTMLButtonElement;
+  const fsGet = el('button', '', 'Get free key') as HTMLButtonElement;
+  fsClear.hidden = true;
+  fsBtns.append(fsSave, fsClear, fsGet);
+  fsTxt.append(
+    el('b', '', 'Freesound API key (optional)'),
+    el('p', 'hint', 'Unlocks 600,000+ community sounds in the Sounds panel. Built-in CC0 starter sounds, Wikimedia Commons and Internet Archive work without a key.'),
+    fsInp,
+    fsBtns,
+  );
+  fsRow.append(fsTxt, fsState);
+  sfxBox.append(fsRow);
+  const refreshFs = async () => {
+    try {
+      const cfg: { hasFreesoundKey: boolean } = await api.sfxGetConfig();
+      fsState.textContent = cfg.hasFreesoundKey ? 'Connected' : 'Not set';
+      fsClear.hidden = !cfg.hasFreesoundKey;
+      fsInp.placeholder = cfg.hasFreesoundKey ? 'Key saved (enter a new key to replace)' : 'Paste Freesound API key…';
+    } catch { fsState.textContent = 'Not set' }
+  };
+  fsSave.onclick = async () => {
+    const key = fsInp.value.trim();
+    if (!key) { X.toast('Paste a Freesound API key first'); return }
+    try {
+      await api.sfxSetConfig({ freesoundKey: key });
+      fsInp.value = '';
+      X.toast('Freesound API key saved');
+      await refreshFs();
+    } catch (e) { showError(e, 'APP-004') }
+  };
+  fsClear.onclick = async () => {
+    try {
+      await api.sfxSetConfig({ freesoundKey: '' });
+      X.toast('Freesound API key removed');
+      await refreshFs();
+    } catch (e) { showError(e, 'APP-004') }
+  };
+  fsGet.onclick = () => { api.sfxOpenUrl('https://freesound.org/apiv2/apply/').catch(() => {}) };
   const measure = async () => {
     try {
       const s: Record<Store, number> = await api.storage();
@@ -91,6 +142,7 @@ export function openSettings(X: Ctx) {
       for (const r of [...caches.children, ...models.children] as HTMLElement[]) { const n = s[r.dataset.store as Store] || 0; r.querySelector('.amt')!.textContent = size(n); (r.querySelector('button') as HTMLButtonElement).disabled = !n }
     } catch (e) { showError(e, 'APP-008') }
   };
-  X.dialog('Settings', [lang, sz, el('h3', 'sett', 'Storage'), caches, allRow, el('h3', 'sett', 'Downloaded models'), models], [['Close', X.closeDlg, true]]);
+  X.dialog('Settings', [lang, sz, el('h3', 'sett', 'Sound effects'), sfxBox, el('h3', 'sett', 'Storage'), caches, allRow, el('h3', 'sett', 'Downloaded models'), models], [['Close', X.closeDlg, true]]);
   void measure();
+  void refreshFs();
 }

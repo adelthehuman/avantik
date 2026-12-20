@@ -13,6 +13,7 @@ import { openSettings, applySize, uiLang } from './settings';
 import { setLanguage, tr } from './i18n';
 import { PT } from '../i18n/pt';
 import { makeCaptions } from './captions';
+import { makeSfxPanel } from './sfx';
 import { parseCube, Cube } from '../engine/grade';
 import { VideoHost, Vid, config } from './player';
 import { Reel } from './reel';
@@ -2315,13 +2316,28 @@ async function useMedia(id: string, to: At | null = null, at: number[] | null = 
 
 /* ---------- janela de mídias ---------- */
 const pics: Record<string, string> = {}; let poolOn = localStorage.getItem('pool') !== '0', poolK = 'all', poolQ = '', poolSig = '';
-/** a coluna da esquerda mostra a mídia ou as legendas, nunca as duas */
-let capOn = false;
+/** a coluna da esquerda mostra mídia, legendas ou efeitos sonoros, nunca dois ao mesmo tempo */
+let capOn = false, sfxOn = false;
 function showCaps(on = !capOn) {
-  capOn = on; if (on && poolOn) { poolOn = false; document.body.classList.toggle('poolon', false); $('#bmedia').setAttribute('aria-pressed', 'false'); savePrefs() }
+  capOn = on;
+  if (on && poolOn) { poolOn = false; document.body.classList.toggle('poolon', false); $('#bmedia').setAttribute('aria-pressed', 'false'); savePrefs() }
+  if (on && sfxOn) { sfxOn = false; sfx.stop(); document.body.classList.toggle('sfxon', false); $('#bsfx').setAttribute('aria-pressed', 'false') }
   document.body.classList.toggle('capon', on); $('#bcaps').setAttribute('aria-pressed', String(on)); if (P) { caps.render(true); layout() }
 }
-function showPool(on = !poolOn) { if (on && capOn) { capOn = false; document.body.classList.toggle('capon', false); $('#bcaps').setAttribute('aria-pressed', 'false') } poolOn = on; if (!on) showPreview(null); document.body.classList.toggle('poolon', on); $('#bmedia').setAttribute('aria-pressed', String(on)); savePrefs(); if (P) { poolSig = ''; if (lib.isProject()) renderPool(); else lib.refresh(); layout() } }
+function showSfx(on = !sfxOn) {
+  sfxOn = on;
+  if (on && poolOn) { poolOn = false; showPreview(null); document.body.classList.toggle('poolon', false); $('#bmedia').setAttribute('aria-pressed', 'false'); savePrefs() }
+  if (on && capOn) { capOn = false; document.body.classList.toggle('capon', false); $('#bcaps').setAttribute('aria-pressed', 'false') }
+  if (!on) sfx.stop();
+  document.body.classList.toggle('sfxon', on); $('#bsfx').setAttribute('aria-pressed', String(on));
+  if (on) sfx.open();
+  if (P) layout();
+}
+function showPool(on = !poolOn) {
+  if (on && capOn) { capOn = false; document.body.classList.toggle('capon', false); $('#bcaps').setAttribute('aria-pressed', 'false') }
+  if (on && sfxOn) { sfxOn = false; sfx.stop(); document.body.classList.toggle('sfxon', false); $('#bsfx').setAttribute('aria-pressed', 'false') }
+  poolOn = on; if (!on) showPreview(null); document.body.classList.toggle('poolon', on); $('#bmedia').setAttribute('aria-pressed', String(on)); savePrefs(); if (P) { poolSig = ''; if (lib.isProject()) renderPool(); else lib.refresh(); layout() }
+}
 const mmss = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 const ICA = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.800" stroke-linecap="round"><path d="M3 12h2M7 8v8M11 5v14M15 9v6M19 7v10"/></svg>';
 const FOLDER = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M3 6.5h6l2 2H21v9.5H3z"/></svg>';
@@ -2549,6 +2565,25 @@ async function importFont() {
 (window as any).__fonts = () => fonts.load().then(() => { if (cur()?.type === 'text') renderInsp(); return fonts.system.size });
 $('#bmedia').onclick = () => showPool();
 $('#bcaps').onclick = () => showCaps(); $('#capc').onclick = () => showCaps(false);
+$('#bsfx').onclick = () => showSfx(); $('#sfxc').onclick = () => showSfx(false);
+function openAppSettings() {
+  openSettings({
+    dialog,
+    closeDlg: () => { closeDlg(); if (sfxOn) sfx.refresh() },
+    toast,
+    lang: setLang,
+    cleared: k => { if (playing) pause(); forgetStore(k) },
+  });
+}
+const sfx = makeSfxPanel({
+  esc, toast, fileUrl: api.fileUrl, reveal: api.reveal, openMenu, openSettings: openAppSettings,
+  drag: (e, label, dur, drop, au) => dragNew(e, label, dur, drop, au),
+  placeAudio: async (p, name, to) => {
+    const id = await register({ path: p, name, kind: 'audio' });
+    if (!id) return;
+    await useMedia(id, to && to.au ? to : null);
+  },
+});
 const caps = makeCaptions({
   P: () => P, t: () => t, sel: () => sel, esc,
   go: c => { if (playing) pause(); select(c.id); setTime(c.start); follow() },
@@ -3094,9 +3129,9 @@ function readPanels(o: any) { for (const k of Object.keys(panels) as Panel[]) if
 try { readPanels(JSON.parse(localStorage.getItem('panels') || '{}')) } catch { /* preferência ilegível: fica o tamanho original */ }
 /** aplica os tamanhos, sem deixar a prévia sumir numa janela menor */
 function sizePanels(side: boolean) {
-  const open = poolOn || capOn, S = document.body.style, g = document.body.classList.contains('graphon'), H = innerHeight - $('#top').offsetHeight - $('#bar').offsetHeight - 160;
+  const open = poolOn || capOn || sfxOn, S = document.body.style, g = document.body.classList.contains('graphon'), H = innerHeight - $('#top').offsetHeight - $('#bar').offsetHeight - 160;
   // o primeiro de cada par manda: o vizinho só encolhe depois que a prévia chega ao mínimo
-  const left = clamp(panels.left || (capOn ? 284 : 244), 230, Math.max(230, Math.min(620, innerWidth - 84 - (side ? 520 : 240 + (panels.insp ? 260 : 344)))));
+  const left = clamp(panels.left || (capOn || sfxOn ? 284 : 244), 230, Math.max(230, Math.min(620, innerWidth - 84 - (side ? 520 : 240 + (panels.insp ? 260 : 344)))));
   const tl = clamp(panels.tl || Math.max(150, innerHeight * .3), 120, Math.max(120, H - (g ? panels.graph ? 110 : 168 : 0)));
   const use: Record<Panel, number> = { left, tl, insp: clamp(panels.insp, 260, Math.max(260, Math.min(620, innerWidth - 84 - (open ? left : 0) - 240))), graph: clamp(panels.graph, 110, Math.max(110, H - tl)) };
   for (const k of Object.keys(use) as Panel[]) if (panels[k]) S.setProperty(PVAR[k], use[k] + 'px'); else S.removeProperty(PVAR[k]);
@@ -3104,7 +3139,7 @@ function sizePanels(side: boolean) {
 /** põe cada divisória em cima da borda do painel dela */
 function placeBars() {
   const side = document.body.classList.contains('side'), box = (q: string) => { const r = $(q).getBoundingClientRect(); return r.width && r.height ? r : null };
-  const at: Record<Panel, DOMRect | null> = { left: box(capOn ? '#caps' : '#pool'), insp: side ? null : box('#insp'), tl: box('#tl'), graph: box('#graph') };
+  const at: Record<Panel, DOMRect | null> = { left: box(capOn ? '#caps' : sfxOn ? '#sfx' : '#pool'), insp: side ? null : box('#insp'), tl: box('#tl'), graph: box('#graph') };
   for (const el of document.querySelectorAll<HTMLElement>('.rs')) {
     const k = el.dataset.rs as Panel, r = at[k]; el.hidden = !r; if (!r) continue;
     const [x, y, w, h] = k === 'left' ? [r.right - 2, r.top, 7, r.height] : k === 'insp' ? [r.left - 5, r.top, 7, r.height] : [r.left, r.top - 4, r.width, 7];
@@ -3115,7 +3150,7 @@ for (const el of document.querySelectorAll<HTMLElement>('.rs')) {
   const k = el.dataset.rs as Panel, done = () => { el.classList.remove('on'); savePrefs() };
   el.onpointerdown = e => {
     if (e.button) return; e.preventDefault(); el.setPointerCapture(e.pointerId); el.classList.add('on');
-    const q = { left: capOn ? '#caps' : '#pool', insp: '#insp', tl: '#tl', graph: '#graph' }[k], r = $(q).getBoundingClientRect(), x0 = e.clientX, y0 = e.clientY;
+    const q = { left: capOn ? '#caps' : sfxOn ? '#sfx' : '#pool', insp: '#insp', tl: '#tl', graph: '#graph' }[k], r = $(q).getBoundingClientRect(), x0 = e.clientX, y0 = e.clientY;
     el.onpointermove = ev => { panels[k] = Math.max(1, Math.round(k === 'left' ? r.width + ev.clientX - x0 : k === 'insp' ? r.width + x0 - ev.clientX : r.height + y0 - ev.clientY)); layout() };
   };
   // fica guardado o tamanho que coube, não o que o ponteiro pediu
@@ -3129,7 +3164,7 @@ function layout() {
   const side = r.side, B = document.body, b = $('#blay'); B.classList.toggle('side', side); b.setAttribute('aria-pressed', String(side));
   b.title = side ? 'Move the preview above the timeline' : 'Move the preview to the side, at full window height'; b.setAttribute('aria-label', b.title);
   sizePanels(side);
-  if (side) { const h = innerHeight - $('#top').offsetHeight - 32, w = pvw || Math.round(h * P.W / P.H) + 32; B.style.setProperty('--pvw', clamp(w, 220, Math.max(240, innerWidth - (poolOn || capOn ? 556 + (panels.left ? parseFloat(B.style.getPropertyValue('--plw')) : 244) : 560))) + 'px') }
+  if (side) { const h = innerHeight - $('#top').offsetHeight - 32, w = pvw || Math.round(h * P.W / P.H) + 32; B.style.setProperty('--pvw', clamp(w, 220, Math.max(240, innerWidth - (poolOn || capOn || sfxOn ? 556 + (panels.left ? parseFloat(B.style.getPropertyValue('--plw')) : 244) : 560))) + 'px') }
   placeBars();
 }
 $('#blay').onclick = () => { lay = toggleLayout(document.body.classList.contains('side'), P.W, P.H); layout(); savePrefs(); fit(); renderTL() };
@@ -3226,8 +3261,9 @@ api.onMenu(async (cmd: string) => {
   if (cmd === 'presets') { showPool(true); lib.show('presets'); return }
   if (cmd === 'report') return reportBug();
   if (cmd === 'captions') return showCaps();
+  if (cmd === 'sfx') return showSfx();
   if (cmd === 'scopes') { scopes.toggle(); return }
-  if (cmd === 'settings') return openSettings({ dialog, closeDlg, toast, lang: setLang, cleared: k => { if (playing) pause(); forgetStore(k) } });
+  if (cmd === 'settings') return openAppSettings();
   if (cmd === 'mcp') return mcp.manage().catch(e => showError(e, 'MCP-001'));
   if (cmd === 'svg') return importSVG();
   if (cmd === 'csv') return importCSV();
@@ -3469,7 +3505,7 @@ addEventListener('keydown', e => {
 });
 new ResizeObserver(() => { if (P) fit() }).observe($('#wrap'));
 new ResizeObserver(() => { if (P) renderTL() }).observe($('#tl'));
-{ const ro = new ResizeObserver(() => { if (P) placeBars() }); for (const q of ['#pool', '#caps', '#insp', '#graph', '#tl', '#main']) ro.observe($(q)) }
+{ const ro = new ResizeObserver(() => { if (P) placeBars() }); for (const q of ['#pool', '#caps', '#sfx', '#insp', '#graph', '#tl', '#main']) ro.observe($(q)) }
 
 const mcp = makeMcp({
   P: () => P, t: () => t, sel: () => picks().map(c => c.id), file: () => file, projName: () => projName, dirty: () => dirty, last: () => last, busy: () => $('#dlg').classList.contains('on'),

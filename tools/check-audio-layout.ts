@@ -11,6 +11,7 @@ import { halftoneParams, hasRamp, holdLt, liveSpan, ltAtSrc, makeRampPreset, mk,
 import { applyPinMatrix, cornerPinCSS, cornerPinMatrix, hasPin, pinCorners } from '../src/engine/pin';
 import { checkExpr, evalExpr, evalProc, normExpr, normProc, PROC_KINDS, type ProcItem } from '../src/engine/proc';
 import { isAvntk, resolvePackaged, rewriteForPackage, walkFolderForNames } from '../src/main/packproj';
+import { clearSfxCache, ensureSfxFile, isAllowedSfxUrl, listOfflineSfx, parseCommonsResponse, parseFreesoundResponse, pickArchiveAudioFile, readSfxConfig, removeOfflineSfx, searchCurated, searchSfx, sfxCacheDir, writeSfxConfig } from '../src/main/sfx';
 import { captionClipName, charLoopAt, groupCaptionWords, hasTextAnim, mapClipWords, TEXT_COMBOS, TEXT_LOOPS, textLoopAt, textSplitMode, tokenizeWords, unitIO, wholeIO, WORD_ANIMS, wordPoseAt, wordTimings } from '../src/engine/textanim';
 import { buildExtrudedMesh, buildMVP, extractContours, groupContours, shapeContours, signedArea, triangulateGroup, VERT_STRIDE } from '../src/engine/mesh3d';
 import { matchAspect, resolveLayout, toggleLayout, type LayoutPref } from '../src/editor/layout';
@@ -723,5 +724,82 @@ for (const [, [label]] of Object.entries(RAMP_PRESETS)) ok(label in PT, `traduç
   ok(mcpBytes < 36000, `esquema MCP enxuto abaixo de 36 KB (${mcpBytes} bytes)`);
 }
 
-console.log(failed ? `audio/layout checks: ${failed} failed` : 'audio/layout checks passed');
-process.exit(failed ? 1 : 0);
+// ---------- painel de efeitos sonoros (SFX: provedores, WAV embutido, cache e biblioteca offline) ----------
+async function checkSfx() {
+  ok(isAllowedSfxUrl('builtin:whoosh_fast'), 'URL builtin válida aceita');
+  ok(isAllowedSfxUrl('https://upload.wikimedia.org/wikipedia/commons/a/ab/Beep.ogg'), 'Wikimedia HTTPS aceito');
+  ok(isAllowedSfxUrl('https://ia801504.us.archive.org/23/items/demo/hit.wav'), 'subdomínio archive.org aceito');
+  ok(isAllowedSfxUrl('https://cdn.freesound.org/previews/12/12345_hq.mp3'), 'Freesound CDN aceito');
+  ok(!isAllowedSfxUrl('http://archive.org/download/x/y.mp3'), 'HTTP sem TLS recusado');
+  ok(!isAllowedSfxUrl('https://evil.example.com/a.mp3'), 'domínio externo arbitrário recusado');
+  ok(!isAllowedSfxUrl('builtin:does_not_exist'), 'builtin inexistente recusado');
+
+  const allCur = searchCurated('', '');
+  ok(allCur.length >= 20, `pacote CC0 embutido tem pelo menos 20 sons (got ${allCur.length})`);
+  const whooshes = searchCurated('whoosh', 'whoosh');
+  ok(whooshes.length >= 3 && whooshes.every(i => i.cc0 && i.source === 'curated'), 'busca em categoria whoosh devolve itens CC0');
+
+  // parsers dos provedores online
+  const commons = parseCommonsResponse({
+    query: {
+      pages: {
+        '101': { pageid: 101, title: 'File:Door_knock.ogg', imageinfo: [{ url: 'https://upload.wikimedia.org/wikipedia/commons/1/11/Door_knock.ogg', mime: 'application/ogg', duration: 1.4, extmetadata: { LicenseShortName: { value: 'CC0' }, Artist: { value: '<a>Ana</a>' } } }] },
+        '102': { pageid: 102, title: 'File:Long_talk.ogg', imageinfo: [{ url: 'https://upload.wikimedia.org/wikipedia/commons/2/22/Long_talk.ogg', mime: 'application/ogg', duration: 420, extmetadata: { LicenseShortName: { value: 'CC0' } } }] },
+        '103': { pageid: 103, title: 'File:Bell.wav', imageinfo: [{ url: 'https://upload.wikimedia.org/wikipedia/commons/3/33/Bell.wav', mime: 'audio/wav', duration: 2.1, extmetadata: { LicenseShortName: { value: 'CC BY 4.0' }, Artist: { value: 'Joao' } } }] },
+      },
+    },
+  }, 'foley', true);
+  ok(commons.length === 1 && commons[0].title === 'Door knock' && commons[0].author === 'Ana' && commons[0].cc0, 'parseCommonsResponse filtra CC0 e ignora gravações longas');
+
+  const picked = pickArchiveAudioFile([
+    { name: 'podcast_full.mp3', length: '12:30', size: 5000000 },
+    { name: 'laser_shot.wav', length: '1.2', size: 120000 },
+    { name: 'laser_shot.ogg', length: '1.2', size: 22000 },
+  ]);
+  ok(!!picked && picked.name === 'laser_shot.wav' && picked.ext === 'wav', 'pickArchiveAudioFile escolhe WAV curto e ignora áudio longo');
+
+  const fsItems = parseFreesoundResponse({
+    results: [{ id: 99, name: 'SciFi_Whoosh.wav', duration: 1.35, tags: ['whoosh', 'scifi'], license: 'http://creativecommons.org/publicdomain/zero/1.0/', username: 'sfxmaker', previews: { 'preview-hq-mp3': 'https://cdn.freesound.org/previews/0/99_hq.mp3' } }],
+  }, 'whoosh');
+  ok(fsItems.length === 1 && fsItems[0].cc0 && fsItems[0].license === 'CC0' && fsItems[0].ext === 'mp3', 'parseFreesoundResponse extrai preview HQ e licença CC0');
+
+  // fluxo completo em disco temporário: WAV sintetizado -> SfxCache -> salvar offline em SfxLibrary -> limpar cache não apaga offline
+  const sfxRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'avntk-sfx-'));
+  try {
+    const sample = whooshes[0];
+    const cached = await ensureSfxFile(sfxRoot, sample, false);
+    ok(fs.existsSync(cached.path) && cached.path.startsWith(sfxCacheDir(sfxRoot)) && !cached.offline, 'prévia/uso direto grava WAV em SfxCache');
+    const wavHead = fs.readFileSync(cached.path).subarray(0, 12).toString('ascii');
+    ok(wavHead.startsWith('RIFF') && wavHead.endsWith('WAVE'), 'WAV embutido gera cabeçalho RIFF/WAVE válido');
+
+    const saved = await ensureSfxFile(sfxRoot, sample, true);
+    ok(saved.offline && fs.existsSync(saved.path), 'salvar offline grava em SfxLibrary');
+    clearSfxCache(sfxRoot);
+    ok(!fs.existsSync(cached.path) && fs.existsSync(saved.path), 'limpar SfxCache preserva a biblioteca offline');
+
+    const offRes = await searchSfx(sfxRoot, { source: 'offline', query: 'whoosh' });
+    ok(offRes.items.length === 1 && offRes.items[0].offline === true, 'busca offline encontra o som salvo');
+
+    ok(listOfflineSfx(sfxRoot).length === 1, 'listOfflineSfx devolve item salvo');
+    ok(removeOfflineSfx(sfxRoot, sample.id) && listOfflineSfx(sfxRoot).length === 0, 'removeOfflineSfx apaga da biblioteca offline');
+
+    ok(!readSfxConfig(sfxRoot).freesoundKey, 'config SFX começa sem chave Freesound');
+    writeSfxConfig(sfxRoot, { freesoundKey: 'demo-key-123' });
+    ok(readSfxConfig(sfxRoot).freesoundKey === 'demo-key-123', 'writeSfxConfig persiste chave Freesound');
+    writeSfxConfig(sfxRoot, { freesoundKey: '' });
+    ok(!readSfxConfig(sfxRoot).freesoundKey, 'writeSfxConfig limpa chave Freesound');
+  } finally {
+    fs.rmSync(sfxRoot, { recursive: true, force: true });
+  }
+
+  ok('AUD-008' in CATALOG && 'AUD-008' in ERR_PT, 'AUD-008 presente no catálogo e na tradução');
+  for (const k of ['Sounds', 'Sound Effects', 'Save for offline use', 'Sound effects cache', 'Freesound API key (optional)', 'CC0 only', 'Add to audio track']) {
+    ok(k in PT, `tradução PT presente para "${k}"`);
+  }
+  ok(PT_RULES.some(([re]) => re.test('Saved for offline use: Fast Whoosh')), 'regra PT para toast de som salvo offline presente');
+}
+
+checkSfx().then(() => {
+  console.log(failed ? `audio/layout checks: ${failed} failed` : 'audio/layout checks passed');
+  process.exit(failed ? 1 : 0);
+});
