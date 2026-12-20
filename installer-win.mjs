@@ -69,7 +69,9 @@ Source code / Código-fonte: https://github.com/adelthehuman/avantik (GPL-3.0)
 `);
   mkdirSync(path.dirname(OUT), { recursive: true });
   rmSync(OUT, { force: true });
-  run('tar.exe', ['-a', '-cf', OUT, '.'], { cwd: stage, windowsHide: true, stdio: 'inherit' });
+  // passa os itens de topo (sem '.') para o ZIP não ter prefixo "./" (que o Explorer do Windows oculta)
+  const items = readdirSync(stage);
+  run('tar.exe', ['-a', '-cf', OUT, ...items], { cwd: stage, windowsHide: true, stdio: 'inherit' });
 } finally {
   rmSync(stage, { recursive: true, force: true });
 }

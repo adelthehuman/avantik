@@ -91,8 +91,10 @@ export function resolvePackaged(raw: any, baseDir: string): any {
 
 const runZip = (cwd: string, outZip: string) => new Promise<void>((res, rej) => {
   if (process.platform === 'win32') {
-    // bsdtar (Windows 10/11) cria ZIP padrão com suporte a ZIP64 (> 4 GB) por streaming
-    execFile('tar.exe', ['-a', '-cf', outZip, '.'], { cwd, maxBuffer: 16 * 1024 * 1024, windowsHide: true }, err => err ? rej(err) : res());
+    // bsdtar (Windows 10/11) cria ZIP padrão com suporte a ZIP64 (> 4 GB) por streaming;
+    // passa os itens de topo (sem '.') para não gravar prefixo "./" nas entradas do ZIP
+    const items = fs.readdirSync(cwd);
+    execFile('tar.exe', ['-a', '-cf', outZip, ...items], { cwd, maxBuffer: 16 * 1024 * 1024, windowsHide: true }, err => err ? rej(err) : res());
   } else {
     execFile('/usr/bin/zip', ['-r', '-q', outZip, '.'], { cwd, maxBuffer: 16 * 1024 * 1024 }, err => err ? rej(err) : res());
   }
