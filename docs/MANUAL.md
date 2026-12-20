@@ -97,7 +97,7 @@ Cada clipe tem giro (Y), inclinação (X), profundidade, distância da câmera, 
 
 - **Language**: English (padrão) ou Português (Brasil). Troca só a interface, na hora, inclusive o menu do Mac; o projeto, os nomes de clipes e pistas e as legendas não mudam. A tradução fica em `src/i18n/pt.ts` (textos da tela e o catálogo de erros) e é aplicada por `src/editor/i18n.ts`, que troca os textos na tela sem mexer no código que os escreve.
 - **Interface size**: Small (90%), Normal ou Large (115%). Muda o zoom da janela toda.
-- **Storage**: o tamanho e um botão para apagar as cópias de prévia, a voz separada e as máscaras de pessoa. O que se apaga é refeito quando um clipe precisa; as máscaras, só com **Make mask**. Com uma exportação rodando, o app pede para esperar.
+- **Storage**: o tamanho e um botão para apagar as cópias de prévia, a voz separada e as máscaras de pessoa. O que se apaga é refeito quando um clipe precisa; as máscaras, só com **Make mask**. A lista também tem fluxo óptico, clipes revertidos, mídia ampliada, pacotes extraídos, quadros extraídos, cópias de recuperação e registros. **Clear all caches** apaga tudo de uma vez e pede confirmação antes, porque parte disso não volta sozinha. Com uma exportação rodando, o app pede para esperar.
 - **Downloaded models**: o modelo do Whisper e, se o app precisou compilar um, o motor (whisper.cpp e o CMake baixado), com o tamanho e um botão para apagar. Voltam na próxima vez que você gerar legendas. Com o Whisper rodando, o app pede para esperar.
 
 ## Painel, prévia e fontes

@@ -32,6 +32,8 @@ const MODELS: [Store, string, string][] = [
   ['model', 'Whisper model', 'large-v3-turbo, used for Whisper captions. Downloaded again the next time you generate captions.'],
   ['engine', 'Whisper engine', 'whisper.cpp built for this Mac, and CMake if it was downloaded. Built again the next time you generate captions.'],
 ];
+const CLEAR_ALL = 'This deletes everything listed under Storage. Preview copies, voice isolation and optical flow are made again when needed.';
+const CLEAR_LOST = 'This cannot be undone for recovery backups, extracted frames and person masks. Projects that use reversed clips, upscaled media or an open .avntk package will show missing media.';
 const size = (n: number) => n >= 1e9 ? (n / 1e9).toFixed(1) + ' GB' : n >= 1e6 ? Math.round(n / 1e6) + ' MB' : n > 0 ? '< 1 MB' : 'Empty';
 const el = (tag: string, cls = '', text = '') => { const e = document.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e };
 
@@ -64,15 +66,19 @@ export function openSettings(X: Ctx) {
   };
   const caches = rows(STORES), models = rows(MODELS);
   const allBtn = el('button', '', 'Clear all caches') as HTMLButtonElement;
-  allBtn.onclick = async () => {
-    allBtn.disabled = true;
-    try {
-      const res: { busy: boolean } = await api.clearStore('all');
-      if (res.busy) X.toast('Wait for the export to finish');
-      else { for (const k of ['previews', 'voice', 'masks', 'flow']) X.cleared(k); X.toast('Cache cleared') }
-    } catch (e) { showError(e, 'APP-008') }
-    await measure();
-  };
+  // aqui também saem coisas que o app não refaz sozinho: pergunta antes, e volta para o Settings nos dois casos
+  allBtn.onclick = () => X.dialog('Clear all caches?', [el('p', '', CLEAR_ALL), el('p', '', CLEAR_LOST)], [
+    ['Cancel', () => openSettings(X)],
+    ['Clear all', async () => {
+      X.closeDlg(); let failed = false;
+      try {
+        const res: { busy: boolean } = await api.clearStore('all');
+        if (res.busy) X.toast('Wait for the export to finish');
+        else { for (const k of ['previews', 'voice', 'masks', 'flow']) X.cleared(k); X.toast('Cache cleared') }
+      } catch (e) { failed = true; showError(e, 'APP-008') }
+      if (!failed) openSettings(X);
+    }, true],
+  ]);
   const allRow = el('div', 'acts sm'); allRow.append(allBtn);
   const measure = async () => {
     try {
