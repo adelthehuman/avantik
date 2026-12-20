@@ -10,7 +10,7 @@ Cut a reel in minutes. Then go deeper: keyframes, parenting, nulls, 3D, masks, m
 
 ## Two editors, one timeline
 
-Claude can work inside your open project, through Avantik's built-in MCP server. Select a title, say "make it spin in faster", and watch it change live. It can cut across every track at once, change speed, animate, cut out the person, draw free shapes and masks, transcribe captions on your Mac, import, save and export, and look at real frames to check its own work. Every AI edit shares your undo history: ⌘Z takes it back.
+Claude can work inside your open project, through Avantik's built-in MCP server. Select a title, say "make it spin in faster", and watch it change live. It can cut across every track at once, change speed, animate, cut out the person, draw free shapes and masks, transcribe captions locally, import, save and export, and look at real frames to check its own work. Every AI edit shares your undo history: ⌘Z / Ctrl+Z takes it back.
 
 Don't like AI? Cool. The connection is off until you turn it on, and Avantik is a complete editor on its own. The AI is the co-editor; you're the director.
 
@@ -57,29 +57,30 @@ Hardware encoding (AMD AMF, NVIDIA NVENC, Intel QSV, MediaFoundation) and Direct
 **Media**
 - A media window with folders, sorting, search, and a thumbnail or list view. Click a file to watch it in the main preview, with sound. Drop it on a clip of the same kind to replace that clip's media, or extract the current playhead frame straight to the media pool as PNG
 - Favorite and recent media that follow you across projects, with one search for everything
-- Original files play in real time when the Mac can decode them, and lighter copies are made in the background when it can't
+- Original files play in real time when your system can decode them, and lighter copies are made in the background when it can't
 
 **Animation and graphics**
 - Keyframes, animation presets, **Procedural animation** (stackable parametric behaviors like Float, Orbit, Pendulum, Bounce, Spin, Pulse, Wiggle, Blink and Scroll, plus safe per-property math expressions), parenting, nulls and 3D with camera and real WebGL2 3D extrusion & bevels (text, shapes, media — with one-click Match fill color)
 - A graph editor for keyframe curves, with custom Bézier easing
 - Animated number counters on text, and shake on any clip or as an effect layer
-- Shapes with a configurable **Repeater** (offset, rotation, scale, opacity falloff), a pen tool, SVG import, and text in any font installed on your Mac, imported from a file or from Google Fonts — with **Text on custom path** (arc, circle, wave, or editable Bézier curves with keyframeable offset), letter/word in & out animations, continuous loops, and per-word timing animations (synced to Whisper captions or clip duration) with presets
-- Masks, **Track mattes** (Alpha, Alpha Inverted, Luma, Luma Inverted), keyframeable **Corner pin** with interactive 4-corner stage handles, motion blur, blend modes and effect layers (generated displacement-map effects: Turbulent displace, Ripple / Heat haze, Bulge / Fisheye, Swirl / Vortex, Glitch tear; halftone with luma-sized dots, luminance flicker, sharpen, posterize, sepia, invert, scanlines, cinema bars, RGB split, glow, grain, vignette, and presets like VHS, Dreamy, Film noir and Cyberpunk), with animated masks on the layers too
+- Shapes with a configurable **Repeater** (offset, rotation, scale, opacity falloff, Behind / In front order), a pen tool, SVG import, and text in any font installed on your computer, imported from a file or from Google Fonts — with **Text on custom path** (arc, circle, wave, or editable Bézier curves with keyframeable offset), letter/word in & out animations, continuous loops, and per-word timing animations (synced to Whisper captions or clip duration) with presets
+- Masks, **Track mattes** (by video track: Alpha, Alpha Inverted, Luma, Luma Inverted), keyframeable **Corner pin** with interactive 4-corner stage handles, motion blur, blend modes and effect layers (generated displacement-map effects: Turbulent displace, Ripple / Heat haze, Bulge / Fisheye, Swirl / Vortex, Glitch tear; halftone with luma-sized dots, luminance flicker, sharpen, posterize, sepia, invert, scanlines, cinema bars, RGB split, glow, grain, vignette, and presets like VHS, Dreamy, Film noir and Cyberpunk), with animated masks on the layers too
 - 18 transitions across a cut with automatic motion blur: cross dissolve, slides, whip pans, zoom in/out, spins, blur dissolve, dip to black, flash white, wipes, circle reveal and glitch — plus automatic segment playback preview whenever you pick an animation or transition (returns the playhead to its resting spot; press Space or click away to stop)
 - CSV-driven versions, like data-driven After Effects templates
 
 **Picture**
-- Crop, rounded corners and **outline stroke around media clips**, offline **2× / 4× native Upscale** (Lanczos + adaptive detail sharpening), GPU chroma key (green/blue screen or any color with spill suppression), and person cutout on video and photos (on-device, with Apple's Vision)
+- Crop, rounded corners and **outline stroke around media clips**, offline **2× / 4× native Upscale** (Lanczos + adaptive detail sharpening), GPU chroma key (green/blue screen or any color with spill suppression), and person cutout on video and photos (on-device: Apple Vision on Mac, local ONNX on Windows)
 - Offline face and object tracking: the mask follows, so you can blur a face that moves
 - Dedicated Color tab with Lift/Gamma/Gain color wheels (videos, photos, and adjustment layers), `.cube` LUTs, HDR footage (HLG/PQ) converted to standard color in real time, and a floating live Video Scopes overlay (Rec.709 Vectorscope, Luma Waveform, RGB Parade, Histogram)
 
 **Sound**
 - Audio normalization (LUFS and peak targets, with peak ceiling protection), **channel routing** (Stereo, Collapse to mono L+R, Left as mono, Right as mono), automatic de-click micro-crossfades when audio clips touch, and equal-power crossfades when overlapping audio clips on the same track
 - EQ, compressor (with voice, podcast, music, punch and limiter presets), reverb and distortion, identical in preview and export, with a mix level meter
-- Voice isolation, with Apple's on-device model: keep only the voice, or remove it and keep the music and ambience
+- Voice isolation, on-device (Apple on Mac, HTDemucs ONNX on Windows): keep only the voice, or remove it and keep the music and ambience
+- **Sound Effects (Sounds) panel**: browse, preview and drag free CC0 sound effects straight onto audio tracks — includes a built-in CC0 starter pack (works offline), live search on Wikimedia Commons and Internet Archive, optional Freesound API key support, and one-click saving to a permanent offline SFX library
 
 **Captions**
-- Local Whisper captions: transcribe a single clip or the entire project at once (video and audio clips, skipping muted tracks and deduplicating repeated cuts of the same source file), with phrases timed from word timings on your Mac with Metal acceleration
+- Local Whisper captions: transcribe a single clip or the entire project at once (video and audio clips, skipping muted tracks and deduplicating repeated cuts of the same source file), with phrases timed from word timings locally with GPU acceleration (Metal on Mac, Vulkan/CPU on Windows)
 - A captions list that follows the timeline: edit in place, ⌘Enter for a second line, Enter to split a caption at the word Whisper heard
 - Caption tracks that always stay in front of every other track, one button to give every caption the position and scale of the one you placed, and an ALL CAPS toggle that keeps the original text
 
@@ -91,20 +92,21 @@ Hardware encoding (AMD AMF, NVIDIA NVENC, Intel QSV, MediaFoundation) and Direct
 
 ## Works offline
 
-Avantik is a complete editor with no internet, no account and no AI service. Your footage is processed on your own Mac, and nothing is uploaded:
+Avantik is a complete editor with no internet, no account and no AI service. Your footage is processed on your own computer, and nothing is uploaded:
 
 - **Editing and export**: the timeline, animation, effects, color, sound and rendering
 - **Face and object tracking**: a mask follows the target, to blur a face or highlight an object
 - **Voice cleaning**: isolate the voice from noise, music and room sound, or remove the voice and keep the rest
 - **Person cutout**: separate people from the background on video and photos, with no green screen
-- **Captions**: Whisper transcribes speech on your Mac, after a one-time download
+- **Captions**: Whisper transcribes speech on your computer, after a one-time download
 - **HDR conversion and LUTs**: in real time, on the graphics chip
-- **Your library**: projects, presets, favorites, autosave and crash recovery are files on your disk
+- **Your library**: projects, presets, favorites, saved offline sound effects, autosave and crash recovery are files on your disk
 
 These need the internet:
 
-- **The first use of Whisper captions**, to download the model (about 550 MB)
-- **Google Fonts**, when a project uses one. Fonts installed on your Mac or imported from a file work offline. The app also asks Google Fonts for its own interface font when it opens, and uses a system font if it can't get it
+- **The first use of Whisper captions** (and local AI models on Windows), to download the models once
+- **Online sound effects search** in the Sounds panel (Wikimedia Commons, Internet Archive, optional Freesound). Built-in starter sounds and anything you save offline work with no internet
+- **Google Fonts**, when a project uses one. Fonts installed on your computer or imported from a file work offline. The app also asks Google Fonts for its own interface font when it opens, and uses a system font if it can't get it
 - **The Claude connection**, which is optional and off by default
 - **Reporting an error**, which opens a GitHub page in your browser, only when you ask
 
@@ -184,7 +186,7 @@ To connect Claude, open **File › Claude Connection…**, turn it on and copy t
 
 Click **Whisper captions**, or choose **File › Generate Captions with Whisper…**, to transcribe a video clip on the timeline. Avantik groups Whisper's word timings into short phrases and adds one editable text clip per phrase on a caption track, following the clip's in-point and speed. If the clip has **Isolate voice** on, Whisper hears only the voice. The **Captions** list, on the left bar, shows them in timeline order to edit, split or delete. **Export captions** saves them as SRT.
 
-On first use, Avantik downloads the multilingual `large-v3-turbo-q5_0` model (about 550 MB) and checks its hash. The engine, [whisper.cpp](https://github.com/ggml-org/whisper.cpp) v1.9.6 with Metal, ships inside the app. If you build Avantik without `whisper/build.sh`, the app builds the engine on first use instead, which needs Git and the Xcode command line tools. Everything stays in `~/Library/Application Support/Avantik/Whisper`, and the audio never leaves your Mac. Word timing comes from whisper.cpp's DTW alignment, which stays steady over background music. Review the captions before delivery: the model can still mishear a word.
+On first use, Avantik downloads the multilingual `large-v3-turbo-q5_0` model (about 550 MB) and checks its hash. On macOS, [whisper.cpp](https://github.com/ggml-org/whisper.cpp) v1.9.6 with Metal ships inside the app (or builds on first use if compiled without `whisper/build.sh`, requiring Git and Xcode command line tools); on Windows, the prebuilt Vulkan/CPU engine downloads once alongside the model. Everything stays in `~/Library/Application Support/Avantik/Whisper` (macOS) or `%APPDATA%\Avantik\Whisper` (Windows), and the audio never leaves your computer. Word timing comes from whisper.cpp's DTW alignment, which stays steady over background music. Review the captions before delivery: the model can still mishear a word.
 
 The full manual, with every feature and command, is in [docs/MANUAL.md](docs/MANUAL.md) (in Portuguese).
 
