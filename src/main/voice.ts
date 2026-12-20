@@ -8,6 +8,7 @@ import path from 'node:path';
 import { app } from 'electron';
 import { AvantikError, note } from '../errors';
 import { FFMPEG, ffError, probe, stamp } from './media';
+import { fetchModel, VOICE_MODEL } from './models';
 
 export interface Voices { voice: string; rest: string }
 const jobs = new Map<string, { p: Promise<Voices>; tell: Set<(n: number) => void> }>();
@@ -26,7 +27,7 @@ export function voicesReady(file: string): Voices | null {
 
 /** separa a voz do arquivo, ou devolve a separação já feita. Pedidos iguais ao mesmo tempo esperam o mesmo trabalho */
 export function voices(file: string, tell?: (n: number) => void): Promise<Voices> {
-  if (process.platform !== 'darwin') return Promise.reject(new AvantikError('AUD-006', 'macOS only'));
+  if (process.platform !== 'darwin' && process.platform !== 'win32') return Promise.reject(new AvantikError('AUD-006', 'voice separation is not available on this system'));
   const done = voicesReady(file);
   if (done) { const n = new Date(); for (const f of [done.voice, done.rest]) fs.utimesSync(f, n, n); return Promise.resolve(done) }
   const key = names(file).voice; let J = jobs.get(key);
@@ -38,9 +39,9 @@ export function voices(file: string, tell?: (n: number) => void): Promise<Voices
   return J.p;
 }
 
-function go(bin: string, args: string[], line?: (s: string) => void) {
+function go(bin: string, args: string[], line?: (s: string) => void, env?: NodeJS.ProcessEnv) {
   return new Promise<void>((res, rej) => {
-    const p = spawn(bin, args, { stdio: ['ignore', 'pipe', 'pipe'] }); procs.add(p); let err = '', buf = '';
+    const p = spawn(bin, args, { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: process.platform === 'win32', env }); procs.add(p); let err = '', buf = '';
     p.stdout.on('data', (d: Buffer) => { if (!line) return; buf += d; let i; while ((i = buf.indexOf('\n')) >= 0) { line(buf.slice(0, i)); buf = buf.slice(i + 1) } });
     p.stderr.on('data', (d: Buffer) => { err = (err + d).slice(-2000) });
     p.on('error', rej);
@@ -50,13 +51,24 @@ function go(bin: string, args: string[], line?: (s: string) => void) {
 
 async function separate(file: string, say: (n: number) => void): Promise<Voices> {
   const info = await probe(file); if (!info.audio) throw new AvantikError('AUD-006', 'no audio');
-  const bin = helper(), out = names(file), tmp = `${out.voice}.parcial${Date.now()}`, wav = tmp + '.wav', vw = tmp + '.v.wav', rw = tmp + '.r.wav', vf = tmp + '.v.flac', rf = tmp + '.r.flac';
+  const out = names(file), tmp = `${out.voice}.parcial${Date.now()}`, wav = tmp + '.wav', vw = tmp + '.v.wav', rw = tmp + '.r.wav', vf = tmp + '.v.flac', rf = tmp + '.r.flac';
   try {
     say(0);
     // 48 kHz estéreo, a mesma régua do resto do som do app; o primeiro trecho de áudio, como a prévia e a exportação
     await go(FFMPEG, ['-nostdin', '-y', '-v', 'error', '-i', file, '-map', '0:a:0', '-vn', '-ac', '2', '-ar', '48000', '-c:a', 'pcm_f32le', wav]).catch(e => { throw ffError(String(e.message), 'AUD-006') });
-    say(.05);
-    await go(bin, [wav, vw, rw], s => { const m = /^p ([\d.]+)/.exec(s); if (m) say(.05 + +m[1] * .85) }).catch(e => { throw new AvantikError('AUD-006', String(e.message)) });
+    if (process.platform === 'win32') {
+      const script = path.join(__dirname, 'voice-win.js');
+      if (!fs.existsSync(script)) throw new AvantikError('AUD-006', 'voice helper missing');
+      say(.02);
+      let model: string;
+      try { model = await fetchModel(VOICE_MODEL, n => say(.02 + n * .12)) }
+      catch (e: any) { throw new AvantikError('AUD-006', String(e?.message || e)) }
+      await go(process.execPath, [script, model, wav, vw, rw], s => { const m = /^p ([\d.]+)/.exec(s); if (m) say(.15 + +m[1] * .75) }, { ...process.env, ELECTRON_RUN_AS_NODE: '1' }).catch(e => { throw new AvantikError('AUD-006', String(e.message)) });
+    } else {
+      const bin = helper();
+      say(.05);
+      await go(bin, [wav, vw, rw], s => { const m = /^p ([\d.]+)/.exec(s); if (m) say(.05 + +m[1] * .85) }).catch(e => { throw new AvantikError('AUD-006', String(e.message)) });
+    }
     fs.rmSync(wav, { force: true });
     for (const [a, b] of [[vw, vf], [rw, rf]]) await go(FFMPEG, ['-nostdin', '-y', '-v', 'error', '-i', a, '-c:a', 'flac', '-sample_fmt', 's16', b]).catch(e => { throw ffError(String(e.message), 'AUD-006') });
     fs.renameSync(vf, out.voice); fs.renameSync(rf, out.rest); say(1);

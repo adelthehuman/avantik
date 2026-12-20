@@ -42,7 +42,8 @@ export function open(at: HTMLElement, cur: string, project: string[], pick: (f: 
   const draw = () => {
     const q = plain(inp.value.trim()), grp = (t: string, L: string[]) => { const M = L.filter(f => plain(f).includes(q)); return M.length ? `<h4>${t}</h4>` + M.map(f => `<button role="option" data-f="${esc(f)}"${f === cur ? ' class="on" aria-selected="true"' : ''} style="font-family:'${esc(f.replace(/['\\]/g, '\\$&'))}',system-ui">${esc(f)}</button>`).join('') : '' };
     const sys = [...system.keys()].sort((a, b) => a.localeCompare(b, 'pt-BR'));
-    list.innerHTML = grp('In this project', [...new Set(project)]) + grp(`Installed on this Mac (${sys.length})`, sys) + grp('Google Fonts', FONTS_GOOGLE.filter(f => !system.has(f))) || '<p class="hint">No fonts with that name.</p>';
+    const sysLbl = (window as any).api?.isWin?.() ? `Installed on this PC (${sys.length})` : `Installed on this Mac (${sys.length})`;
+    list.innerHTML = grp('In this project', [...new Set(project)]) + grp(sysLbl, sys) + grp('Google Fonts', FONTS_GOOGLE.filter(f => !system.has(f))) || '<p class="hint">No fonts with that name.</p>';
   };
   const out = (e: PointerEvent) => { if (!el.contains(e.target as Node) && !at.contains(e.target as Node)) close() };
   close = () => { removeEventListener('pointerdown', out, true); el.remove(); box = null; at.focus?.() };

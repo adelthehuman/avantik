@@ -448,11 +448,11 @@ export function makeMcp(X: Ctx) {
       const missPaths = new Set(entries.length ? await api.checkMissing(entries.map(([, m]) => m.path!)) : []);
       const missing = entries.filter(([, m]) => missPaths.has(m.path!));
       if (!missing.length) return 'All media files in this project are already online.';
-      const names = [...new Set(missing.map(([, m]) => m.path!.split('/').pop() || m.name))];
+      const names = [...new Set(missing.map(([, m]) => m.path!.split(/[\\/]/).pop() || m.name))];
       const found: Record<string, string> = await api.scanRelinkFolder(a.path, names);
       const matched: [string, string][] = [];
       for (const [id, m] of missing) {
-        const base = (m.path!.split('/').pop() || m.name).toLowerCase();
+        const base = (m.path!.split(/[\\/]/).pop() || m.name).toLowerCase();
         if (found[base]) matched.push([id, found[base]]);
       }
       if (!matched.length) return `No matching files found in ${a.path} for ${missing.length} missing media item${missing.length === 1 ? '' : 's'}.`;
@@ -833,11 +833,11 @@ export function makeMcp(X: Ctx) {
       const lines = made.filter(id => (P().bins || []).some(b => b.id === id)).map(id => { const b = P().bins!.find(x => x.id === id)!; return `${id} | ${JSON.stringify(b.name)}` });
       return s + (lines.length ? '\n' + lines.join('\n') : '');
     },
-    async save_project(a) { await calm(); await X.saveTo(a.path); return `Saved as ${a.path.split('/').pop()}.` },
+    async save_project(a) { await calm(); await X.saveTo(a.path); return `Saved as ${a.path.split(/[\\/]/).pop()}.` },
     async export_video(a) {
       await calm(); if (!X.whole().clips.length) no('The project has no clips to export.'); if (X.job()?.state === 'running') no('Another export is running. Follow it with export_status.');
       const J = await X.startExport({ codec: a.codec || 'h264', quality: QUALITY[a.quality || 'high'], size: a.size || 0, fps: a.fps || 0 }, a.path);
-      J.end.then(() => X.toast(J.state === 'done' ? `Claude exported ${J.out.split('/').pop()}` : J.state === 'canceled' ? 'Export canceled' : 'The export did not finish')); await Promise.race([J.end, sleep(25)]); return jobText(J);
+      J.end.then(() => X.toast(J.state === 'done' ? `Claude exported ${J.out.split(/[\\/]/).pop()}` : J.state === 'canceled' ? 'Export canceled' : 'The export did not finish')); await Promise.race([J.end, sleep(25)]); return jobText(J);
     },
     async export_status(a) {
       const J = X.job(); if (!J) return 'Nothing was exported since Avantik opened.'; if (a.cancel && J.state === 'running') { await api.cancelExport(); await Promise.race([J.end, sleep(20)]) }
@@ -851,7 +851,7 @@ export function makeMcp(X: Ctx) {
   const sleep = (s: number) => new Promise<void>(r => setTimeout(r, s * 1000));
   /** andamento ou resultado da exportação, para o Claude */
   function jobText(J: Job) {
-    const f = J.out.split('/').pop(), el = (performance.now() - J.t0) / 1000, u = J.n ? J.f / J.n : 0;
+    const f = J.out.split(/[\\/]/).pop(), el = (performance.now() - J.t0) / 1000, u = J.n ? J.f / J.n : 0;
     if (J.state === 'running') return `Exporting ${f}: ${J.n ? `frame ${J.f} of ${J.n} (${Math.floor(u * 100)}%)${u > .02 ? `, about ${Math.ceil(el / u * (1 - u))} s left` : ''}` : 'preparing'}. Call export_status with wait to follow it.`;
     if (J.state === 'canceled') return `The export of ${f} was canceled.`; if (J.state === 'failed') throw J.e;
     return `Exported ${J.out}\n${J.info}${J.warn.length ? `\nLeft out because they could not be drawn: ${J.warn.join(', ')}` : ''}`;
@@ -875,8 +875,9 @@ export function makeMcp(X: Ctx) {
   api.onMcpState(show); api.mcpState().then(show).catch((e: unknown) => note(e, 'MCP-001'));
   async function manage() {
     const how = await api.mcpSetup(), box = document.createElement('div'); box.className = 'mcpbox';
-    box.innerHTML = `<p>Lets Claude read and edit the project open here: clips, keyframes, captions and nests. It can also see frames of your video, import files you point it to, save the project and export. Every edit shows up live and can be undone with ⌘Z. It does not replace other files unless you tell it to.</p><label class="opt"><input type="checkbox" id="mcpon"> Allow Claude to connect</label><p id="mcpst" role="status"></p>
-      <div id="mcphow"><h3>Claude Code</h3><p>Run this once in Terminal, then start a new session.</p><pre class="capp"></pre><button data-c="code">Copy command</button><h3>Claude Desktop</h3><p>Add this to Settings > Developer > Edit Config, then reopen Claude. If the file already has <b>mcpServers</b>, put only the <b>avantik</b> part inside it.</p><pre class="capp"></pre><button data-c="desktop">Copy configuration</button></div><p class="hint">The connection stays on this Mac and only works while Avantik is open. What Claude reads, including frames and captions, goes to your Claude account.</p>`;
+    const isWin = api.isWin();
+    box.innerHTML = `<p>Lets Claude read and edit the project open here: clips, keyframes, captions and nests. It can also see frames of your video, import files you point it to, save the project and export. Every edit shows up live and can be undone with ${isWin ? 'Ctrl+Z' : '⌘Z'}. It does not replace other files unless you tell it to.</p><label class="opt"><input type="checkbox" id="mcpon"> Allow Claude to connect</label><p id="mcpst" role="status"></p>
+      <div id="mcphow"><h3>Claude Code</h3><p>Run this once in ${isWin ? 'PowerShell' : 'Terminal'}, then start a new session.</p><pre class="capp"></pre><button data-c="code">Copy command</button><h3>Claude Desktop</h3><p>Add this to Settings > Developer > Edit Config, then reopen Claude. If the file already has <b>mcpServers</b>, put only the <b>avantik</b> part inside it.</p><pre class="capp"></pre><button data-c="desktop">Copy configuration</button></div><p class="hint">The connection stays on this ${isWin ? 'PC' : 'Mac'} and only works while Avantik is open. What Claude reads, including frames and captions, goes to your Claude account.</p>`;
     const pre = box.querySelectorAll('pre'); pre[0].textContent = how.code; pre[1].textContent = how.desktop; const on = box.querySelector<HTMLInputElement>('#mcpon')!, st = box.querySelector('#mcpst')!;
     for (const b of box.querySelectorAll<HTMLButtonElement>('[data-c]')) b.onclick = () => api.copy(how[b.dataset.c!]).then(() => { b.textContent = 'Copied' }).catch(showError);
     redraw = () => { if (!box.isConnected) { redraw = null; return } on.checked = S.on; st.textContent = S.on ? S.clients.length ? `Connected: ${S.clients.join(', ')}` : 'On. Waiting for Claude to connect.' : S.error || 'Off'; box.querySelector<HTMLElement>('#mcphow')!.hidden = !S.on };

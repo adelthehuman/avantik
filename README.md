@@ -4,7 +4,7 @@
 
 **The open-source video editor where humans and AI edit together.**
 
-Avantik is a Mac editor for people who want CapCut's speed with After Effects-style animation, without subscriptions, locked project files or telemetry.
+Avantik is an open-source editor for **Mac and Windows**, for people who want CapCut's speed with After Effects-style animation, without subscriptions, locked project files or telemetry.
 
 Cut a reel in minutes. Then go deeper: keyframes, parenting, nulls, 3D, masks, motion blur, nested timelines, effect layers, color grading with LUTs. It's all on one timeline, with no round-tripping between apps.
 
@@ -15,6 +15,8 @@ Claude can work inside your open project, through Avantik's built-in MCP server.
 Don't like AI? Cool. The connection is off until you turn it on, and Avantik is a complete editor on its own. The AI is the co-editor; you're the director.
 
 ## Install
+
+### macOS
 
 **You need:** a Mac with Apple Silicon (M1 or later) and **macOS 27.2 or later**. Intel Macs are not supported. The app takes about 310 MB, plus 550 MB if you use Whisper captions.
 
@@ -29,6 +31,16 @@ You do steps 3 and 4 once for each version you download. FFmpeg and the Whisper 
 
 **To uninstall**, drag Avantik to the Trash. To also remove its settings, caches, presets, favorites and the Whisper model, delete that same folder.
 
+### Windows
+
+**You need:** Windows 10 or 11 (64-bit) and [FFmpeg](https://ffmpeg.org) installed on `PATH` (for example `winget install Gyan.FFmpeg` or `choco install ffmpeg`).
+
+1. Download the `-win-x64.zip` package from the [latest release](https://github.com/adelthehuman/avantik/releases/latest).
+2. Extract the **Avantik** folder anywhere you like and open **Avantik.exe**.
+3. If Windows SmartScreen warns about an unsigned app, click **More info › Run anyway**.
+
+Hardware encoding (AMD AMF, NVIDIA NVENC, Intel QSV, MediaFoundation) and DirectML GPU acceleration for offline AI tools are detected automatically, with CPU fallback. Local AI models (RobustVideoMatting for person cutout, HTDemucs for voice isolation, YuNet + VitTrack for face/object tracking, RIFE 4.9 for optical flow) and Whisper (Vulkan/CPU) download once on first use and then run 100% offline. Settings and models stay in `%APPDATA%\Avantik`.
+
 ## What it does today
 
 **Timeline**
@@ -36,8 +48,8 @@ You do steps 3 and 4 once for each version you download. FFmpeg and the Whisper 
 - Q trims the start of a clip and W trims the end, and the gap stays. On the first video track, Q also deletes clips on other tracks that start in the part you removed
 - A blade tool that splits only the clip you click, ⇧ click with the blade to split every track at the clicked position, and ⇧C to split every track at the playhead
 - Two duplicate modes: forward on the same track (⌘D) or on another layer at the same timestamp (⇧⌘D), plus Z to detach or restore a video's audio without deleting extracted clips
-- **Link** makes other tracks follow the first video track, and **No gaps** keeps that track packed. Dropping a clip onto it shifts the clips in front
-- Clip speed from 0.25x to 4x with optional Mac-native **Optical flow (0.5x)** via Apple Vision (synthesizing 2× smooth intermediate frames for both preview and export), **Freeze frame / Extend frame**, **Reverse** video & audio, plus curved **Speed ramps** (0.1x–10x) with presets, draggable Bézier handles, automatic duration matching, and frame-accurate preview and export (with pitch-preserved or varispeed audio)
+- **Link** makes other tracks follow the first video track, and **No gaps** keeps that track packed. Dropping, dragging from another track, or duplicating forward on V1 pushes clips ahead cleanly
+- Clip speed from 0.25x to 4x with optional offline **Optical flow (0.5x)** (Apple Vision on Mac, RIFE 4.9 ONNX with DirectML on Windows — synthesizing 2× smooth intermediate frames for both preview and export), **Freeze frame / Extend frame**, **Reverse** video & audio, plus curved **Speed ramps** (0.1x–10x) with presets, draggable Bézier handles, automatic duration matching, and frame-accurate preview and export (with pitch-preserved or varispeed audio)
 - Nested timelines, up to 3 levels deep, that you can save as reusable presets
 - Keyboard shortcuts that feel familiar if you come from CapCut, plus copy and paste for clips and for their look
 - Horizontal, vertical, square, 4:5 and 4K projects, matching the aspect ratio of the first media dropped onto an empty timeline and switching automatically between top and side preview when orientation changes
@@ -53,7 +65,7 @@ You do steps 3 and 4 once for each version you download. FFmpeg and the Whisper 
 - Animated number counters on text, and shake on any clip or as an effect layer
 - Shapes with a configurable **Repeater** (offset, rotation, scale, opacity falloff), a pen tool, SVG import, and text in any font installed on your Mac, imported from a file or from Google Fonts — with **Text on custom path** (arc, circle, wave, or editable Bézier curves with keyframeable offset), letter/word in & out animations, continuous loops, and per-word timing animations (synced to Whisper captions or clip duration) with presets
 - Masks, **Track mattes** (Alpha, Alpha Inverted, Luma, Luma Inverted), keyframeable **Corner pin** with interactive 4-corner stage handles, motion blur, blend modes and effect layers (generated displacement-map effects: Turbulent displace, Ripple / Heat haze, Bulge / Fisheye, Swirl / Vortex, Glitch tear; halftone with luma-sized dots, luminance flicker, sharpen, posterize, sepia, invert, scanlines, cinema bars, RGB split, glow, grain, vignette, and presets like VHS, Dreamy, Film noir and Cyberpunk), with animated masks on the layers too
-- 18 transitions across a cut with automatic motion blur: cross dissolve, slides, whip pans, zoom in/out, spins, blur dissolve, dip to black, flash white, wipes, circle reveal and glitch
+- 18 transitions across a cut with automatic motion blur: cross dissolve, slides, whip pans, zoom in/out, spins, blur dissolve, dip to black, flash white, wipes, circle reveal and glitch — plus automatic segment playback preview whenever you pick an animation or transition (returns the playhead to its resting spot; press Space or click away to stop)
 - CSV-driven versions, like data-driven After Effects templates
 
 **Picture**
@@ -135,13 +147,15 @@ The app also accepts these, with limits:
 
 - 🤝 An AI co-editor panel inside the app, with focus markers and shared presets
 - 🎙️ More local, token-free tools: silence cuts, beat detection, loudness, voice cleanup
-- 🐧 Windows and Linux builds
+- 🐧 Linux builds
 
 ## Your files are yours
 
 Avantik is free software and projects are open JSON. No account, no telemetry, no update that can lock you out of your own work. If you connect Claude, what it reads from your project, frames and captions included, goes to your own Claude account.
 
 ## Build it
+
+### macOS
 
 You need a Mac with Apple Silicon and macOS 27.2 or later, [Node.js](https://nodejs.org) and the Xcode command line tools. To only use the app, see [Install](#install).
 
@@ -152,6 +166,16 @@ ffmpeg/build.sh    # builds the FFmpeg that ships inside the app (about a minute
 whisper/build.sh   # builds the Whisper engine for captions
 npm run app        # creates Avantik.app in this folder
 npm run dmg        # optional: also makes the installer, in out/
+```
+
+### Windows
+
+You need Windows 10/11 (64-bit), [Node.js](https://nodejs.org), and FFmpeg on `PATH`.
+
+```powershell
+npm install
+npm run app:win    # creates out/Avantik-win/Avantik.exe
+npm run zip:win    # creates the distributable archive in out/
 ```
 
 To connect Claude, open **File › Claude Connection…**, turn it on and copy the command it shows.

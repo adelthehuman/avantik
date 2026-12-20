@@ -137,10 +137,11 @@ export function redact(text: string, words: Iterable<string> = [], roots: string
   let s = String(text); const ext = (p: string) => /(\.[A-Za-z0-9]{2,5})$/.exec(p)?.[1].toLowerCase() || '', cut = (w: string, by: string) => { s = s.split(w).join(by) };
   // o JSON.parse cita um pedaço do arquivo na mensagem, e o arquivo é o projeto
   s = s.replace(/[^\n]*?(\.\.\.)?"[\s\S]*"(\.\.\.)? is not valid JSON/g, 'invalid JSON').replace(/(Unexpected token) (?:'[\s\S]{1,2}'|\S+)/g, '$1');
-  const L = new Set<string>(); for (const w of words) { const t = w?.trim(); if (!t) continue; for (const v of t[0] === '/' ? [t, t.slice(t.lastIndexOf('/') + 1)] : [t]) if (v.length > 3) for (const n of [v, v.normalize('NFC'), v.normalize('NFD')]) { L.add(n); L.add(encodeURI(n)); L.add(encodeURIComponent(n)) } }
+  const L = new Set<string>(); for (const w of words) { const t = w?.trim(); if (!t) continue; const isP = t[0] === '/' || /^[A-Za-z]:[\\/]/.test(t); const base = t.slice(Math.max(t.lastIndexOf('/'), t.lastIndexOf('\\')) + 1); for (const v of isP ? [t, base] : [t]) if (v.length > 3) for (const n of [v, v.normalize('NFC'), v.normalize('NFD')]) { L.add(n); L.add(encodeURI(n)); L.add(encodeURIComponent(n)) } }
   for (const w of [...L].sort((a, b) => b.length - a.length)) cut(w, `<private${ext(w)}>`);
   for (const r of roots) if (r) { cut('file://' + encodeURI(r), 'app'); cut('file://' + r, 'app'); cut(r, 'app') }
   s = s.replace(/(?:file:\/\/)?\/(?:Users|Volumes|private|var|tmp|Applications|Library|System|opt|usr|home)\/[^\n"'<>]*?(?=:\s|["'\n<>]|:\d+:\d+|$)/g, p => `<path${ext(p.replace(/[).\s]+$/, ''))}>`);
+  s = s.replace(/(?:file:\/\/\/)?[A-Za-z]:[\\/][^\n"'<>]*?(?=:\s|["'\n<>]|:\d+:\d+|$)/g, p => `<path${ext(p.replace(/[).\s]+$/, ''))}>`);
   if (user.length > 2) s = s.replace(new RegExp('\\b' + user.replace(/[^\w]/g, '\\$&') + '\\b', 'gi'), '<user>');
   return s;
 }

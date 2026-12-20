@@ -65,6 +65,23 @@ near(lockedB.get('A')!, 0, 'a locked clip is not in the way of the clip before i
 ok(!lockedB.has('B'), 'a locked V1 clip is not given a new start');
 near(lockedB.get('C')!, 10, 'the clip after a locked one jumps past it');
 
+// arrastar um clipe de outra pista (V2) para entre dois clipes da V1 com No gaps
+{
+  const a1 = clip('video', 'A', 0, 5, 0, 'm'), b1 = clip('video', 'B', 5, 5, 0, 'm');
+  const fromV2 = clip('video', 'X', 1, 3, 1, 'm');
+  const folA = clip('text', 'TA', 2, 1, 2), folB = clip('text', 'TB', 6, 1, 2);
+  const Q = proj([a1, b1, fromV2, folA, folB]);
+  const bMap = places(Q.clips);
+  const tMap = packedTargets(Q.clips, [fromV2.id], 5, 30, starts(Q.clips), noLock);
+  eq(order(tMap), 'A,X,B', 'dragging from V2 into V1 inserts X between A and B');
+  near(tMap.get('X')!, 5, 'X lands right after A');
+  near(tMap.get('B')!, 8, 'B shifts forward by X duration');
+  applyV1Moves(Q, tMap, { link: true, locked: noLock }, bMap);
+  eq(Q.clips.find(c => c.id === 'X')!.track, 0, 'X moves onto V1');
+  near(Q.clips.find(c => c.id === 'TA')!.start, 2, 'follower under X old V2 span stays put');
+  near(Q.clips.find(c => c.id === 'TB')!.start, 9, 'follower of B shifts along with B');
+}
+
 // ---------- inserir com espaço ----------
 const one = [clip('video', 'B', 5, 5, 0, 'm')];
 const rip = rippleTargets(one, 5, 4, new Set(), noLock, 30);

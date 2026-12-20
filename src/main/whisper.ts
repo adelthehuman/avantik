@@ -22,13 +22,31 @@ const MODEL = 'ggml-large-v3-turbo-q5_0.bin';
 const DTW_PRESET = 'large.v3.turbo';
 const MODEL_URL = 'https://huggingface.co/ggerganov/whisper.cpp/resolve/0b364b566045a405be7225ee1e415a073e04da77/ggml-large-v3-turbo-q5_0.bin?download=true';
 const MODEL_SHA1 = 'e050f7970618a659205450ad97eb95a18d69c9ee';
-const home = () => path.join(app.getPath('userData'), 'Whisper');
-const source = () => path.join(home(), 'whisper.cpp');
+const WIN = process.platform === 'win32';
+const VULKAN_URL = 'https://github.com/nyancodex/whisper-server-vulkan-windows/releases/download/v0.1.0/whisper-server-bundle.zip';
+const VULKAN_SHA256 = '587d04a2805737436d134ab9e02c80437f41a7cb64018a7cd4d8f65a76a56af1';
+const CPU_URL = 'https://github.com/ggml-org/whisper.cpp/releases/download/b5907/whisper-bin-x64.zip';
+const CPU_SHA256 = 'ecca07b277d943e9b9f4712856a144b857271a6b333104e511e1988e80db582b';
+const macHome = () => path.join(app.getPath('userData'), 'Whisper');
+const homeFile = () => path.join(app.getPath('userData'), 'whisper-home.json');
+function winHome(): string {
+  try {
+    const d = JSON.parse(fs.readFileSync(homeFile(), 'utf8')).dir;
+    if (typeof d === 'string' && d.trim() && fs.existsSync(d)) return d;
+  } catch { /* sem pasta salva ainda */ }
+  const beside = path.join(path.dirname(process.execPath), 'Whisper');
+  if (fs.existsSync(path.join(beside, 'bin', 'whisper-cli.exe')) || fs.existsSync(path.join(beside, 'models', MODEL))) return beside;
+  return macHome();
+}
+const home = () => WIN ? winHome() : macHome();
+const source = () => path.join(macHome(), 'whisper.cpp');
 /** o motor que vem no app (whisper/build.sh). Sem ele, por exemplo num app compilado em casa, o setup compila um */
-const OURS = [path.join(process.resourcesPath || '', 'whisper/whisper-cli'), path.join(__dirname, '../whisper/bin/whisper-cli')].find(f => fs.existsSync(f));
-const cli = () => OURS || path.join(source(), 'build', 'bin', 'whisper-cli');
+const OURS = WIN
+  ? [path.join(process.resourcesPath || '', 'whisper/whisper-cli.exe'), path.join(__dirname, '../whisper/bin/whisper-cli.exe')].find(f => fs.existsSync(f))
+  : [path.join(process.resourcesPath || '', 'whisper/whisper-cli'), path.join(__dirname, '../whisper/bin/whisper-cli')].find(f => fs.existsSync(f));
+const cli = () => OURS || (WIN ? path.join(home(), 'bin', 'whisper-cli.exe') : path.join(source(), 'build', 'bin', 'whisper-cli'));
 const model = () => path.join(home(), 'models', MODEL);
-const bundledCmake = () => path.join(home(), 'tools', `cmake-${CMAKE_VERSION}-macos-universal`, 'CMake.app', 'Contents', 'bin', 'cmake');
+const bundledCmake = () => path.join(macHome(), 'tools', `cmake-${CMAKE_VERSION}-macos-universal`, 'CMake.app', 'Contents', 'bin', 'cmake');
 let win: (() => BrowserWindow | null) = () => null;
 let child: ChildProcess | null = null;
 let cancelled = false;
@@ -36,7 +54,7 @@ const progress = (s: string) => { const w = win(); if (w && !w.isDestroyed()) w.
 
 function run(bin: string, args: string[], stage: string): Promise<void> {
   return new Promise((resolve, reject) => {
-    const p = spawn(bin, args, { stdio: ['ignore', 'ignore', 'pipe'] }); child = p; let tail = '';
+    const p = spawn(bin, args, { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: WIN }); child = p; let tail = '';
     p.stderr.on('data', d => {
       const s = String(d); tail = (tail + s).slice(-5000);
       const pct = /(?:^|\s)(\d{1,3})%/.exec(s)?.[1]; progress(pct ? `${stage} · ${pct}%` : stage);
@@ -72,11 +90,15 @@ function download(url: string, dest: string, stage: string, algorithm: 'sha1' | 
 }
 
 function findTool(name: string, extra: string[] = []) {
+  const names = WIN ? [name + '.exe', name] : [name];
   const search = [...(process.env.PATH || '').split(path.delimiter), '/opt/homebrew/bin', '/usr/local/bin', '/opt/local/bin', '/usr/bin', '/bin', ...extra];
-  const found = [...new Set(search)].map(d => path.isAbsolute(d) ? path.join(d, name) : '').find(f => {
-    try { fs.accessSync(f, fs.constants.X_OK); return fs.statSync(f).isFile() } catch { return false }
-  });
-  return found || null;
+  for (const n of names) {
+    const found = [...new Set(search)].map(d => path.isAbsolute(d) ? path.join(d, n) : '').find(f => {
+      try { fs.accessSync(f, fs.constants.X_OK); return fs.statSync(f).isFile() } catch { return false }
+    });
+    if (found) return found;
+  }
+  return null;
 }
 async function cmakeTool() {
   const present = findTool('cmake', ['/Applications/CMake.app/Contents/bin']); if (present) return present;
@@ -92,14 +114,89 @@ async function cmakeTool() {
 }
 
 function modelStatus() { return fs.existsSync(model()) }
+function backendFile() { return path.join(path.dirname(cli()), 'backend.txt') }
 function engineStatus() {
   if (OURS) return true;
+  if (WIN) return fs.existsSync(cli());
   const cache = path.join(source(), 'build', 'CMakeCache.txt');
   try { return fs.existsSync(cli()) && /^GGML_METAL:BOOL=ON$/m.test(fs.readFileSync(cache, 'utf8')) } catch { return false }
 }
-function status() { return { ready: engineStatus() && modelStatus(), engine: engineStatus(), metal: engineStatus(), model: modelStatus(), modelName: 'Whisper large-v3-turbo Q5_0 · about 550 MB' } }
+function backendName() {
+  if (!engineStatus()) return '';
+  if (!WIN) return 'metal';
+  try { const b = fs.readFileSync(backendFile(), 'utf8').trim(); return b === 'vulkan' || b === 'cuda' || b === 'cpu' ? b : 'cpu' } catch { return 'cpu' }
+}
+function status() { const b = backendName(); return { ready: engineStatus() && modelStatus(), engine: engineStatus(), metal: b === 'metal', model: modelStatus(), modelName: 'Whisper large-v3-turbo Q5_0 · about 550 MB', backend: b } }
+
+function findExe(dir: string): string | null {
+  for (const d of fs.readdirSync(dir, { withFileTypes: true })) {
+    const p = path.join(dir, d.name);
+    if (d.isDirectory()) { const f = findExe(p); if (f) return f }
+    else if (d.name.toLowerCase() === 'whisper-cli.exe') return p;
+  }
+  return null;
+}
+const hasVulkan = () => fs.existsSync(path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'vulkan-1.dll'));
+function cliOk(): Promise<boolean> {
+  return new Promise(resolve => {
+    const p = spawn(cli(), ['-h'], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    let out = '';
+    p.stdout.on('data', d => out += d);
+    p.stderr.on('data', d => out += d);
+    p.on('error', () => resolve(false));
+    p.on('close', () => resolve(/-dtw/.test(out) && /-ojf/.test(out) && /-nfa/.test(out)));
+  });
+}
+async function installWinZip(zip: string, backend: string) {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'avantik-whisper-'));
+  try {
+    await run(findTool('tar') || 'tar', ['-xf', zip, '-C', tmp], 'Unpacking Whisper');
+    const exe = findExe(tmp);
+    if (!exe) throw new Error('The Whisper download did not contain whisper-cli');
+    const dest = path.join(home(), 'bin');
+    fs.mkdirSync(dest, { recursive: true });
+    for (const n of fs.readdirSync(path.dirname(exe))) {
+      const p = path.join(path.dirname(exe), n);
+      if (fs.statSync(p).isFile() && /\.(exe|dll)$/i.test(n)) fs.copyFileSync(p, path.join(dest, n));
+    }
+    fs.writeFileSync(path.join(dest, 'backend.txt'), backend);
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }) }
+}
+async function setupWin() {
+  cancelled = false;
+  const folder = home();
+  fs.mkdirSync(path.join(folder, 'models'), { recursive: true });
+  try {
+    if (!engineStatus()) {
+      const choices = [...(hasVulkan() ? [{ url: VULKAN_URL, sha: VULKAN_SHA256, backend: 'vulkan', label: 'graphics card' }] : []), { url: CPU_URL, sha: CPU_SHA256, backend: 'cpu', label: 'CPU' }];
+      let lastErr: unknown = null;
+      for (const o of choices) {
+        const zip = path.join(os.tmpdir(), `avantik-whisper-${o.backend}.zip`);
+        try {
+          await download(o.url, zip, `Downloading Whisper · ${o.label}`, 'sha256', o.sha);
+          await installWinZip(zip, o.backend);
+          if (await cliOk()) { lastErr = null; break }
+          fs.rmSync(path.join(folder, 'bin'), { recursive: true, force: true });
+          lastErr = new Error('The Whisper program did not start');
+        } catch (e) {
+          lastErr = e;
+          if (o.backend === 'cpu') throw e;
+        } finally { fs.rmSync(zip, { force: true }) }
+      }
+      if (!engineStatus()) throw lastErr || new Error('The Whisper program did not install');
+    }
+    if (!modelStatus()) await download(MODEL_URL, model(), 'Downloading the 550 MB Whisper model', 'sha1', MODEL_SHA1);
+    progress(backendName() === 'cpu' ? 'Whisper is ready' : 'Whisper is ready · graphics card');
+    return status();
+  } catch (e) {
+    if (cancelled || (e as Error)?.message === 'Cancelled') throw new AvantikError('WHI-001', 'Setup cancelled');
+    const code = String((e as Error)?.message || '').includes('download') || String((e as Error)?.message || '').includes('checksum') ? 'WHI-003' : 'WHI-001';
+    throw AvantikError.from(e, code);
+  } finally { child = null; progress('') }
+}
 
 async function setup() {
+  if (WIN) return setupWin();
   cancelled = false; fs.mkdirSync(home(), { recursive: true }); fs.mkdirSync(path.dirname(model()), { recursive: true });
   try {
     if (!engineStatus()) {
@@ -140,7 +237,7 @@ async function transcribe(file: string, language: string) {
 }
 
 /** o que o Whisper guarda no disco: o modelo e o motor (whisper.cpp compilado, mais o CMake baixado se faltou) */
-export const whisperParts = () => ({ model: model(), engine: [source(), path.join(home(), 'tools')] });
+export const whisperParts = () => ({ model: model(), engine: WIN ? [path.join(home(), 'bin')] : [source(), path.join(home(), 'tools')] });
 /** apaga o modelo ou o motor. Recusa enquanto o Whisper trabalha */
 export function removeWhisper(part: 'model' | 'engine') {
   if (child) return false;

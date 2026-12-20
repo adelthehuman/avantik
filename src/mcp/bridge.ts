@@ -9,7 +9,9 @@ import path from 'node:path';
 import { Answer, INSTRUCTIONS, TOOLS } from './spec';
 
 declare const VERSION: string; // posto pelo build.mjs
-const SOCK = process.env.AVANTIK_SOCKET || path.join(os.homedir(), 'Library/Application Support/Avantik/mcp.sock');
+const SOCK = process.env.AVANTIK_SOCKET || (process.platform === 'win32'
+  ? `\\\\.\\pipe\\avantik-mcp-${os.userInfo().username.replace(/[^a-zA-Z0-9_-]/g, '_')}`
+  : path.join(os.homedir(), 'Library/Application Support/Avantik/mcp.sock'));
 const CLOSED = 'Avantik is not reachable. Ask the person to open Avantik and turn on File > Claude Connection, then try again.';
 const server = new Server({ name: 'avantik', title: 'Avantik', version: VERSION }, { capabilities: { tools: {} }, instructions: INSTRUCTIONS });
 

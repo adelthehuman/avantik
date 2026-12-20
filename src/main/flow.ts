@@ -7,7 +7,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { app } from 'electron';
 import { AvantikError, note } from '../errors';
-import { cache, decIn, FFMPEG, ffError, probe, stamp, toRGB } from './media';
+import { cache, decIn, FFMPEG, ffError, probe, proxyH264, stamp, toRGB } from './media';
+import { fetchModel, FLOW_MODEL } from './models';
 
 export interface FlowAsset { path: string; t0: number; t1: number; fps: number }
 
@@ -16,7 +17,15 @@ const procs = new Set<ChildProcess>();
 let runId = 0;
 app.on('will-quit', () => { for (const p of procs) p.kill('SIGKILL') });
 
-const helper = () => { const p = path.join(__dirname, 'flow'); if (!fs.existsSync(p)) throw new AvantikError('MED-012', 'flow helper missing'); return p };
+const helper = (model: string | null, W: number, H: number, nFrames: number): { cmd: string; args: string[]; env?: NodeJS.ProcessEnv } => {
+  if (process.platform === 'win32') {
+    const script = path.join(__dirname, 'flow-win.js');
+    if (!fs.existsSync(script) || !model) throw new AvantikError('MED-012', 'flow helper missing');
+    return { cmd: process.execPath, args: [script, model, String(W), String(H), String(nFrames)], env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } };
+  }
+  const p = path.join(__dirname, 'flow'); if (!fs.existsSync(p)) throw new AvantikError('MED-012', 'flow helper missing');
+  return { cmd: p, args: [String(W), String(H), String(nFrames)] };
+};
 /** pasta própria para vídeos de fluxo óptico: o Settings mede e limpa à parte */
 export const flowDir = () => { const d = path.join(app.getPath('userData'), 'Flow'); fs.mkdirSync(d, { recursive: true }); return d };
 
@@ -34,7 +43,7 @@ function fileOf(file: string, t0: number, t1: number): string {
 
 /** devolve o arquivo de fluxo óptico se já existir no cache, sem gerar nada */
 export async function flowReady(file: string, start: number, end: number): Promise<FlowAsset | null> {
-  if (process.platform !== 'darwin') return null;
+  if (process.platform !== 'darwin' && process.platform !== 'win32') return null;
   try {
     const info = await probe(file); if (!info.video) return null;
     const [t0, t1] = flowSpan(start, end, info.dur);
@@ -47,7 +56,7 @@ export async function flowReady(file: string, start: number, end: number): Promi
 
 /** gera (ou reaproveita do cache) o vídeo em 2× fps com Apple Vision para o trecho [start, end] */
 export async function buildFlow(file: string, start: number, end: number, tell?: (pct: number) => void): Promise<FlowAsset | null> {
-  if (process.platform !== 'darwin') throw new AvantikError('MED-012', 'macOS only');
+  if (process.platform !== 'darwin' && process.platform !== 'win32') throw new AvantikError('MED-012', 'optical flow is not available on this system');
   const info = await probe(file); if (!info.video) throw new AvantikError('MED-012', 'no video');
   const [t0, t1] = flowSpan(start, end, info.dur);
   const out = fileOf(file, t0, t1), srcFps = Math.max(1, Math.min(120, info.fps || 30)), outFps = srcFps * 2;
@@ -64,28 +73,37 @@ export async function buildFlow(file: string, start: number, end: number, tell?:
     const runProcs: ChildProcess[] = [];
     const cancel = () => { canceled = true; for (const p of runProcs) p.kill('SIGKILL') };
     const work = async (): Promise<FlowAsset | null> => {
-      const bin = helper();
+      let winModel: string | null = null;
+      if (process.platform === 'win32') {
+        try { winModel = await fetchModel(FLOW_MODEL, p => say(Math.min(10, Math.round(p * 10)))) }
+        catch (e: any) { throw new AvantikError('MED-012', String(e?.message || e)) }
+      }
+      if (canceled) return null;
       const ev = (v: number) => Math.max(2, Math.round(v / 2) * 2);
       const W = ev(info.w), H = ev(info.h);
       const ss = Math.max(0, t0 - .25), d = t0 - ss + .001;
       const nFrames = Math.max(2, Math.round((t1 - t0) * srcFps));
+      const bin = helper(winModel, W, H, nFrames);
       const tmp = `${out}.parcial${myRun}.mp4`;
+      const hide = process.platform === 'win32' ? { windowsHide: true } : {};
+      const encCfg = process.platform === 'win32' ? proxyH264('alta', 0) : { args: ['-c:v', 'h264_videotoolbox', '-q:v', '72'], bin: FFMPEG };
+      const base = winModel ? 10 : 0;
       try {
-        say(0);
+        say(base);
         const dec = spawn(FFMPEG, [
           '-nostdin', '-v', 'error', ...decIn(info), '-ss', ss.toFixed(6), '-i', file,
           '-map', '0:V:0', '-an',
           '-vf', `setpts=PTS-${d.toFixed(6)}/TB,fps=${srcFps}:round=up:start_time=0,${toRGB(info, W, H, 'lanczos', false)},format=bgra`,
           '-frames:v', String(nFrames), '-f', 'rawvideo', '-',
-        ], { stdio: ['ignore', 'pipe', 'pipe'], cwd: cache() });
-        const flw = spawn(bin, [String(W), String(H), String(nFrames)], { stdio: ['pipe', 'pipe', 'pipe'] });
-        const enc = spawn(FFMPEG, [
+        ], { stdio: ['ignore', 'pipe', 'pipe'], cwd: cache(), ...hide });
+        const flw = spawn(bin.cmd, bin.args, { stdio: ['pipe', 'pipe', 'pipe'], ...hide, env: bin.env });
+        const enc = spawn(encCfg.bin, [
           '-nostdin', '-y', '-v', 'error', '-f', 'rawvideo', '-pix_fmt', 'bgra', '-s', `${W}x${H}`, '-r', String(outFps), '-i', '-',
           '-vf', 'scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709',
-          '-c:v', 'h264_videotoolbox', '-q:v', '72',
+          ...encCfg.args,
           '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-color_range', 'tv',
           '-movflags', '+faststart', tmp,
-        ], { stdio: ['pipe', 'ignore', 'pipe'] });
+        ], { stdio: ['pipe', 'ignore', 'pipe'], ...hide });
         runProcs.push(dec, flw, enc);
         for (const p of runProcs) procs.add(p);
         dec.stdout.pipe(flw.stdin);
@@ -103,7 +121,7 @@ export async function buildFlow(file: string, start: number, end: number, tell?:
           while ((i = buf.indexOf('\n')) >= 0) {
             const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1);
             const m = /^p ([\d.]+)/.exec(line);
-            if (m) say(Math.min(99, Math.round(+m[1] * 100)));
+            if (m) say(Math.min(99, Math.round(base + (100 - base) * +m[1])));
             else if (line) flwErr = (flwErr + '\n' + line).slice(-1500);
           }
         });
