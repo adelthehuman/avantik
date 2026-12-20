@@ -1,8 +1,8 @@
 {
   "name": "avantik",
   "productName": "Avantik",
-  "version": "0.8.1",
-  "description": "Editor de vídeo e motion graphics para Mac",
+  "version": "0.8.2",
+  "description": "Editor de vídeo e motion graphics para Mac e Windows",
   "main": "dist/main.js",
   "private": true,
   "license": "GPL-3.0-only",
@@ -12,6 +12,8 @@
     "check": "node tools/check.mjs",
     "start": "node build.mjs && electron .",
     "app": "node build.mjs && node pack.mjs",
+    "app:win": "node build.mjs && node pack-win.mjs",
+    "zip:win": "npm run app:win && node installer-win.mjs",
     "dmg": "npm run app && node dmg.mjs",
     "render": "node build.mjs && electron . --render"
   },
@@ -20,9 +22,14 @@
     "@types/node": "^26.6.12",
     "electron": "^45.7.0",
     "esbuild": "^0.28.2",
+    "rcedit": "^5.0.2",
     "typescript": "^7.0.2"
   },
   "allowScripts": {
-    "esbuild@0.28.2": true
+    "esbuild@0.28.2": true,
+    "onnxruntime-node@1.31.1": true
+  },
+  "dependencies": {
+    "onnxruntime-node": "^1.31.1"
   }
 }

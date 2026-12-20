@@ -1,15 +1,23 @@
 // Servidor da conexão com o Claude: um soquete local, só para este usuário do Mac, desligado até a pessoa ligar.
 // Os pedidos vão para a janela do editor, que os executa no projeto aberto (src/editor/mcp.ts).
 import { app, BrowserWindow } from 'electron';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import net from 'node:net';
+import os from 'node:os';
 import path from 'node:path';
 import { AvantikError, isFault, note } from '../errors';
 import { handle, hide } from './log';
 import { Answer, checkArgs, Refuse, TOOLS } from '../mcp/spec';
 import { cleanName } from '../engine/model';
 
-const conf = () => path.join(app.getPath('userData'), 'mcp.json'), sockFile = () => path.join(app.getPath('userData'), 'mcp.sock');
+const conf = () => path.join(app.getPath('userData'), 'mcp.json');
+function sockFile() {
+  const ud = app.getPath('userData');
+  if (process.platform !== 'win32') return path.join(ud, 'mcp.sock');
+  const tag = app.commandLine.hasSwitch('user-data-dir') ? '-' + createHash('sha1').update(ud.toLowerCase()).digest('hex').slice(0, 12) : '';
+  return `\\\\.\\pipe\\avantik-mcp-${os.userInfo().username.replace(/[^a-zA-Z0-9_-]/g, '_')}${tag}`;
+}
 export interface McpState { on: boolean; clients: string[]; busy: number; error?: string }
 let server: net.Server | null = null, win: () => BrowserWindow | null = () => null, error = '', busy = 0, still: (json: string, t: number, size: number) => Promise<Buffer>, projects: () => string;
 const clients = new Map<net.Socket, string>();
@@ -32,8 +40,8 @@ function ask(tool: string, args: any): Promise<any> {
 // ---------- caminhos ----------
 /** caminho completo do que o Claude pediu. Só um nome vai para a pasta `dir` */
 function full(p: string, dir: string | null) {
-  const f = p.trim().replace(/^~(?=\/)/, app.getPath('home')); if (!f || f.includes('\0')) throw new Refuse('The path is empty.');
-  if (path.isAbsolute(f)) return path.normalize(f); if (!dir || f.includes('/')) throw new Refuse(`"${p}" is not an absolute path.`); return path.join(dir, f);
+  const f = p.trim().replace(/^~(?=[/\\])/, app.getPath('home')); if (!f || f.includes('\0')) throw new Refuse('The path is empty.');
+  if (path.isAbsolute(f)) return path.normalize(f); if (!dir || f.includes('/') || f.includes('\\')) throw new Refuse(`"${p}" is not an absolute path.`); return path.join(dir, f);
 }
 const real = (f: string) => { try { return fs.realpathSync(f).toLowerCase() } catch { return path.normalize(f).toLowerCase() } }; // ainda não existe: compara o caminho como veio
 /** confere onde gravar: pasta que existe, extensão certa, e nada é substituído sem a pessoa ter concordado */
@@ -111,18 +119,23 @@ function accept(s: net.Socket) {
 const taken = () => new Promise<boolean>(r => { const s = net.connect(sockFile()); s.on('connect', () => { s.destroy(); r(true) }); s.on('error', () => r(false)) });
 async function start() {
   if (server) return; if (await taken()) throw new AvantikError('MCP-001', 'another Avantik window is using the connection');
-  fs.rmSync(sockFile(), { force: true }); const S = net.createServer(accept);
-  const mask = process.umask(0o177); try { await new Promise<void>((res, rej) => { S.once('error', rej); S.listen(sockFile(), res) }) } finally { process.umask(mask) } // nasce só para o dono
+  if (process.platform !== 'win32') fs.rmSync(sockFile(), { force: true });
+  const S = net.createServer(accept);
+  if (process.platform === 'win32') {
+    await new Promise<void>((res, rej) => { S.once('error', rej); S.listen(sockFile(), res) });
+  } else {
+    const mask = process.umask(0o177); try { await new Promise<void>((res, rej) => { S.once('error', rej); S.listen(sockFile(), res) }) } finally { process.umask(mask) } // nasce só para o dono
+  }
   S.on('error', e => note(e, 'MCP-001')); server = S; error = '';
 }
-function stop() { const S = server; server = null; for (const s of clients.keys()) s.destroy(); if (S) { S.close(); fs.rmSync(sockFile(), { force: true }) } }
+function stop() { const S = server; server = null; for (const s of clients.keys()) s.destroy(); if (S) { S.close(); if (process.platform !== 'win32') fs.rmSync(sockFile(), { force: true }) } }
 app.on('will-quit', stop);
 
 handle('mcpState', 'MCP-001', state);
 handle('mcpSet', 'MCP-001', async (_e, on: boolean) => { error = ''; if (on) await start(); else stop(); fs.writeFileSync(conf(), JSON.stringify({ on })); tell(); return state() });
 /** como ligar cada programa: o comando do Claude Code e o trecho de configuração do Claude Desktop */
 handle('mcpSetup', 'MCP-001', () => {
-  const exe = process.execPath, js = path.join(__dirname, 'mcp.js'), env: Record<string, string> = { ELECTRON_RUN_AS_NODE: '1', ...(app.commandLine.hasSwitch('user-data-dir') ? { AVANTIK_SOCKET: sockFile() } : {}) }, q = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
+  const ps = process.platform === 'win32', exe = process.execPath, js = path.join(__dirname, 'mcp.js'), env: Record<string, string> = { ELECTRON_RUN_AS_NODE: '1', ...(ps || app.commandLine.hasSwitch('user-data-dir') ? { AVANTIK_SOCKET: sockFile() } : {}) }, q = (s: string) => ps ? `'${s.replace(/'/g, "''")}'` : `'${s.replace(/'/g, `'\\''`)}'`;
   return { code: `claude mcp add avantik --scope user ${Object.entries(env).map(([k, v]) => `--env ${q(k + '=' + v)}`).join(' ')} -- ${q(exe)} ${q(js)}`, desktop: JSON.stringify({ mcpServers: { avantik: { command: exe, args: [js], env } } }, null, 2) };
 });
 /** na abertura: volta ligado se ficou ligado */

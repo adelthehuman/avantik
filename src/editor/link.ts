@@ -31,7 +31,8 @@ const startOf = (c: Clip, base: Map<string, number>) => base.get(c.id) ?? c.star
  */
 export function packedTargets(clips: Clip[], moving: string[], at: number, fps: number, base: Map<string, number>, locked: (c: Clip) => boolean): Map<string, number> {
   const v1 = clips.filter(isV1), move = new Set(moving);
-  const block = moving.map(id => v1.find(c => c.id === id)).filter((c): c is Clip => !!c);
+  // aceita também clipes vindos de outra pista de vídeo sendo arrastados para o meio da V1
+  const block = moving.map(id => clips.find(c => c.id === id && !isA(c))).filter((c): c is Clip => !!c);
   const others = v1.filter(c => !move.has(c.id)).sort((a, b) => startOf(a, base) - startOf(b, base) || a.id.localeCompare(b.id));
   let seq: Clip[];
   if (at < 0 || !block.length) seq = [...v1].sort((a, b) => startOf(a, base) - startOf(b, base) || a.id.localeCompare(b.id));
@@ -84,7 +85,7 @@ export interface MoveOpts { link: boolean; locked(c: Clip): boolean }
 export function applyV1Moves(P: Project, targets: Map<string, number>, o: MoveOpts, base: Map<string, Place>): Set<string> {
   const moved = new Set<string>();
   if (o.link) for (const [id, to] of targets) {
-    const b = base.get(id); if (!b) continue;
+    const b = base.get(id); if (!b || b.track !== 0) continue; // só clipes que já estavam na V1 levam seus seguidores
     const delta = to - b.start; if (Math.abs(delta) < EPS) continue;
     for (const f of followersIn(P.clips, b.start, b.start + b.dur, new Set([id]))) {
       if (o.locked(f) || moved.has(f.id) || targets.has(f.id)) continue;

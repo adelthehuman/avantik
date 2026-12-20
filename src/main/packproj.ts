@@ -90,7 +90,12 @@ export function resolvePackaged(raw: any, baseDir: string): any {
 }
 
 const runZip = (cwd: string, outZip: string) => new Promise<void>((res, rej) => {
-  execFile('/usr/bin/zip', ['-r', '-q', outZip, '.'], { cwd, maxBuffer: 16 * 1024 * 1024 }, err => err ? rej(err) : res());
+  if (process.platform === 'win32') {
+    // bsdtar (Windows 10/11) cria ZIP padrão com suporte a ZIP64 (> 4 GB) por streaming
+    execFile('tar.exe', ['-a', '-cf', outZip, '.'], { cwd, maxBuffer: 16 * 1024 * 1024, windowsHide: true }, err => err ? rej(err) : res());
+  } else {
+    execFile('/usr/bin/zip', ['-r', '-q', outZip, '.'], { cwd, maxBuffer: 16 * 1024 * 1024 }, err => err ? rej(err) : res());
+  }
 });
 
 /** empacota um projeto (JSON + mídias, fontes e LUTs existentes) num arquivo .avntk */
@@ -137,7 +142,8 @@ export function readAvntk(avntkPath: string, packagesDir: string): { path: strin
   if (!fs.existsSync(marker)) {
     fs.rmSync(outDir, { recursive: true, force: true });
     fs.mkdirSync(outDir, { recursive: true });
-    execFileSync('/usr/bin/unzip', ['-oq', avntkPath, '-d', outDir], { maxBuffer: 16 * 1024 * 1024 });
+    if (process.platform === 'win32') execFileSync('tar.exe', ['-xf', avntkPath, '-C', outDir], { maxBuffer: 16 * 1024 * 1024, windowsHide: true });
+    else execFileSync('/usr/bin/unzip', ['-oq', avntkPath, '-d', outDir], { maxBuffer: 16 * 1024 * 1024 });
     fs.writeFileSync(marker, '1');
   }
   let projFile = path.join(outDir, 'project.anim.json');

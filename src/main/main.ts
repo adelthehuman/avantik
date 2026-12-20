@@ -13,7 +13,8 @@ import { initWhisper, whisperParts, removeWhisper } from './whisper';
 import { PT } from '../i18n/pt';
 import { voices, heard, cleanVoices, emptyVoices, voiceDir } from './voice';
 import { initLibrary } from './library';
-import { FFMPEG, ffError, softFFmpeg, probe, playable, poster, thumbs, image, cleanCache, emptyCache, Frames, Pipe, pcm, loudness, stereo, tempo, track, sound, readAt, hdrLut } from './media';
+import { FFMPEG, ffError, softFFmpeg, proxyH264, winVideoArgs, probe, playable, poster, thumbs, image, cleanCache, emptyCache, Frames, Pipe, pcm, loudness, stereo, tempo, track, sound, readAt, hdrLut } from './media';
+import { emptyModels, modelsDir } from './models';
 import { cancelTrack, trackVideo, TrackAsk } from './track';
 import { buildMatte, cancelMatte, cleanMattes, emptyMattes, matteFrame, matteInfo } from './matte';
 import { buildFlow, cancelFlow, cleanFlows, emptyFlows, flowDir, flowReady, FlowAsset } from './flow';
@@ -28,6 +29,7 @@ import { isAvntk, packageAvntk, readAvntk, walkFolderForNames } from './packproj
 // O Chromium reserva só 512 MB para as camadas da janela. Passando disso ele deixa de desenhar pedaços da interface;
 // num editor, com vídeo, 3D e motion blur em tela Retina, o limite acompanha a memória do Mac.
 app.commandLine.appendSwitch('force-gpu-mem-available-mb', String(Math.round(Math.min(4096, Math.max(1024, os.totalmem() / 2 ** 20 / 5)))));
+if (process.platform === 'win32') app.setAppUserModelId('local.avantik');
 
 const DIST = __dirname;
 const ROOT = path.join(DIST, '..');
@@ -39,6 +41,7 @@ let allowClose = false;
 function createWindow() {
   win = new BrowserWindow({
     width: 1480, height: 920, minWidth: 900, minHeight: 600, backgroundColor: '#171719', title: 'Avantik',
+    icon: path.join(DIST, 'icon.png'),
     show: !process.env.EDITOR_TEST, // testes automáticos rodam sem aparecer na tela
     webPreferences: { preload: path.join(DIST, 'preload.js'), contextIsolation: true, sandbox: false, offscreen: !!process.env.EDITOR_TEST },
   });
@@ -73,37 +76,39 @@ function localize(items: Electron.MenuItemConstructorOptions[]): Electron.MenuIt
   return items.map(i => ({ ...i, ...(i.label ? { label: named[i.label] ?? PT[i.label] ?? i.label } : i.role && roles[i.role] ? { label: roles[i.role] } : {}), ...(Array.isArray(i.submenu) ? { submenu: localize(i.submenu as Electron.MenuItemConstructorOptions[]) } : {}) }));
 }
 function buildMenu() {
+  const mac = process.platform === 'darwin';
+  const fileItems: Electron.MenuItemConstructorOptions[] = [
+    { label: 'New Project', accelerator: 'CmdOrCtrl+N', click: () => send('new') },
+    { label: 'Open…', accelerator: 'CmdOrCtrl+O', click: () => send('open') },
+    { label: 'Open Recent', submenu: recents().filter(r => r.ok).map(r => ({ label: r.name, click: () => openFile(r.path) })) },
+    { label: 'Save', accelerator: 'CmdOrCtrl+S', click: () => send('save') },
+    { label: 'Save As…', accelerator: 'CmdOrCtrl+Shift+S', click: () => send('saveAs') },
+    { label: 'Package Project (.avntk)…', click: () => send('packageAvntk') },
+    { label: 'Relink Missing Media…', click: () => send('relinkMedia') },
+    { label: 'Rename Project…', click: () => send('rename') },
+    { type: 'separator' },
+    { label: 'Clear Cache…', click: () => send('clearCache') },
+    { type: 'separator' },
+    { label: 'Import Media…', accelerator: 'CmdOrCtrl+I', click: () => send('import') },
+    { label: 'Search Assets', accelerator: 'CmdOrCtrl+K', click: () => send('search') },
+    { label: 'Favorite Media', click: () => send('favorites') },
+    { label: 'Presets', click: () => send('presets') },
+    { label: 'Import SVG as Shape…', click: () => send('svg') },
+    { label: 'Import CSV Spreadsheet…', click: () => send('csv') },
+    { label: 'Import Font…', click: () => send('font') },
+    { type: 'separator' },
+    { label: 'Export Video…', accelerator: 'CmdOrCtrl+E', click: () => send('exportVideo') },
+    { label: 'Extract Current Frame', click: () => send('extractFrame') },
+    { label: 'Export Captions (.txt, .srt)…', click: () => send('exportCaptions') },
+    { label: 'Generate Captions with Whisper…', click: () => send('whisper') },
+    { type: 'separator' },
+    { label: 'Claude Connection…', click: () => send('mcp') },
+    { type: 'separator' },
+    { label: 'Example: Watch, Laptop and Controller', click: () => send('demo') },
+  ];
   const T: Electron.MenuItemConstructorOptions[] = [
-    { label: NAME, submenu: [{ role: 'about', label: 'About ' + NAME }, { type: 'separator' }, { label: 'Settings…', accelerator: 'CmdOrCtrl+,', click: () => send('settings') }, { type: 'separator' }, { role: 'services', label: 'Services' }, { type: 'separator' }, { role: 'hide', label: 'Hide ' + NAME }, { role: 'hideOthers', label: 'Hide Others' }, { role: 'unhide', label: 'Show All' }, { type: 'separator' }, { role: 'quit', label: 'Quit ' + NAME }] },
-    { label: 'File', submenu: [
-      { label: 'New Project', accelerator: 'CmdOrCtrl+N', click: () => send('new') },
-      { label: 'Open…', accelerator: 'CmdOrCtrl+O', click: () => send('open') },
-      { label: 'Open Recent', submenu: recents().filter(r => r.ok).map(r => ({ label: r.name, click: () => openFile(r.path) })) },
-      { label: 'Save', accelerator: 'CmdOrCtrl+S', click: () => send('save') },
-      { label: 'Save As…', accelerator: 'CmdOrCtrl+Shift+S', click: () => send('saveAs') },
-      { label: 'Package Project (.avntk)…', click: () => send('packageAvntk') },
-      { label: 'Relink Missing Media…', click: () => send('relinkMedia') },
-      { label: 'Rename Project…', click: () => send('rename') },
-      { type: 'separator' },
-      { label: 'Clear Cache…', click: () => send('clearCache') },
-      { type: 'separator' },
-      { label: 'Import Media…', accelerator: 'CmdOrCtrl+I', click: () => send('import') },
-      { label: 'Search Assets', accelerator: 'CmdOrCtrl+K', click: () => send('search') },
-      { label: 'Favorite Media', click: () => send('favorites') },
-      { label: 'Presets', click: () => send('presets') },
-      { label: 'Import SVG as Shape…', click: () => send('svg') },
-      { label: 'Import CSV Spreadsheet…', click: () => send('csv') },
-      { label: 'Import Font…', click: () => send('font') },
-      { type: 'separator' },
-      { label: 'Export Video…', accelerator: 'CmdOrCtrl+E', click: () => send('exportVideo') },
-      { label: 'Extract Current Frame', click: () => send('extractFrame') },
-      { label: 'Export Captions (.txt, .srt)…', click: () => send('exportCaptions') },
-      { label: 'Generate Captions with Whisper…', click: () => send('whisper') },
-      { type: 'separator' },
-      { label: 'Claude Connection…', click: () => send('mcp') },
-      { type: 'separator' },
-      { label: 'Example: Watch, Laptop and Controller', click: () => send('demo') },
-    ] },
+    ...(mac ? [{ label: NAME, submenu: [{ role: 'about', label: 'About ' + NAME }, { type: 'separator' }, { label: 'Settings…', accelerator: 'CmdOrCtrl+,', click: () => send('settings') }, { type: 'separator' }, { role: 'services', label: 'Services' }, { type: 'separator' }, { role: 'hide', label: 'Hide ' + NAME }, { role: 'hideOthers', label: 'Hide Others' }, { role: 'unhide', label: 'Show All' }, { type: 'separator' }, { role: 'quit', label: 'Quit ' + NAME }] as Electron.MenuItemConstructorOptions[] }] : []),
+    { label: 'File', submenu: mac ? fileItems : [...fileItems, { type: 'separator' }, { label: 'Settings…', accelerator: 'CmdOrCtrl+,', click: () => send('settings') }, { role: 'quit', label: 'Quit ' + NAME }] },
     { label: 'Edit', submenu: [
       { label: 'Undo', accelerator: 'CmdOrCtrl+Z', click: () => send('undo') },
       { label: 'Redo', accelerator: 'CmdOrCtrl+Shift+Z', click: () => send('redo') },
@@ -117,8 +122,8 @@ function buildMenu() {
       { label: 'Unnest', accelerator: 'Alt+Shift+G', click: () => send('unnest') },
     ] },
     { label: 'View', submenu: [{ label: 'Captions', accelerator: 'Shift+CmdOrCtrl+T', click: () => send('captions') }, { label: 'Video Scopes', click: () => send('scopes') }, { type: 'separator' }, { role: 'reload' }, { role: 'toggleDevTools' }, { type: 'separator' }, { role: 'togglefullscreen' }] },
-    { role: 'windowMenu', submenu: [{ role: 'minimize' }, { role: 'zoom' }, { type: 'separator' }, { role: 'front' }] },
-    { role: 'help', label: 'Help', submenu: [{ label: 'Report a Bug…', click: () => send('report') }, { label: 'Show Log Files', click: () => showLogs().catch(e => note(e, 'APP-007')) }] },
+    mac ? { role: 'windowMenu', submenu: [{ role: 'minimize' }, { role: 'zoom' }, { type: 'separator' }, { role: 'front' }] } : { label: 'Window', submenu: [{ role: 'minimize' }, { role: 'close' }] },
+    { role: 'help', label: 'Help', submenu: [...(mac ? [] : [{ role: 'about', label: 'About ' + NAME } as Electron.MenuItemConstructorOptions, { type: 'separator' } as Electron.MenuItemConstructorOptions]), { label: 'Report a Bug…', click: () => send('report') }, { label: 'Show Log Files', click: () => showLogs().catch(e => note(e, 'APP-007')) }] },
   ];
   Menu.setApplicationMenu(Menu.buildFromTemplate(localize(T)));
 }
@@ -160,9 +165,21 @@ const autoFile = (f: string | null) => f ? f.replace(/\.json$/i, '') + '.autosav
 const runFile = () => path.join(app.getPath('userData'), 'running.json');
 let crash: { file: string | null } | null = null, mine = false;
 const markRun = (file: string | null) => { if (mine) try { fs.writeFileSync(runFile(), JSON.stringify({ pid: process.pid, file })) } catch (e) { note(e, 'APP-004') } };
+function sameApp(pid: number) {
+  if (!(pid > 0) || pid === process.pid) return false;
+  try {
+    if (process.platform === 'win32') {
+      const out = execFileSync('tasklist', ['/FI', `PID eq ${pid}`, '/FO', 'CSV', '/NH'], { encoding: 'utf8', windowsHide: true, timeout: 8000 });
+      const name = /^"([^"]+)"/.exec(out.trim())?.[1] || '';
+      return name.toLowerCase() === path.basename(process.execPath).toLowerCase();
+    }
+    const who = execFileSync('/bin/ps', ['-p', String(pid), '-o', 'comm='], { encoding: 'utf8', timeout: 8000 }).trim();
+    return path.basename(who) === path.basename(process.execPath);
+  } catch { return false } // o processo não existe mais: foi queda
+}
 function startRun() {
   let r: any = null; try { r = JSON.parse(fs.readFileSync(runFile(), 'utf8')) } catch (e: any) { if (e.code !== 'ENOENT') note(e, 'APP-004') } // não existir é o normal
-  if (r) { let who = ''; try { who = execFileSync('/bin/ps', ['-p', String(+r.pid), '-o', 'comm='], { encoding: 'utf8' }).trim() } catch { /* o ps falha quando o processo não existe mais: foi queda */ } if (path.basename(who) === path.basename(process.execPath) && +r.pid !== process.pid) return; crash = { file: r.file || null } } // outra janela do app aberta não é queda
+  if (r) { if (sameApp(+r.pid)) return; crash = { file: r.file || null } } // outra janela do app aberta não é queda
   mine = true; markRun(crash?.file || null);
 }
 app.on('will-quit', () => { if (mine) fs.rmSync(runFile(), { force: true }) });
@@ -177,7 +194,11 @@ handle('readAutosave', 'PRJ-006', (_e, file: string | null) => { const f = autoF
 // ---------- pasta de projetos e recentes ----------
 /** a pasta "projects" ao lado do app (ou do código); sem ela, Documentos */
 function projectsDir() {
-  for (const d of [path.resolve(process.execPath, '../../../../projects'), path.join(ROOT, 'projects')]) if (fs.existsSync(d)) return d;
+  const exeDir = path.dirname(process.execPath);
+  const dirs = process.platform === 'win32'
+    ? [path.join(exeDir, 'Projetos'), path.join(exeDir, 'projects'), path.join(ROOT, 'projects')]
+    : [path.resolve(process.execPath, '../../../../projects'), path.join(ROOT, 'projects')];
+  for (const d of dirs) if (fs.existsSync(d)) return d;
   return app.getPath('documents');
 }
 const projectFiles = () => { try { return fs.readdirSync(projectsDir(), { withFileTypes: true }).flatMap(d => { const p = path.join(projectsDir(), d.name); return d.isDirectory() ? fs.readdirSync(p).map(f => path.join(p, f)) : [p] }).filter(f => (f.endsWith('.json') || f.endsWith('.avntk')) && !f.endsWith('.autosave.json')) } catch (e) { note(e, 'PRJ-003'); return [] } };
@@ -227,7 +248,7 @@ handle('openProject', 'PRJ-003', async () => {
 });
 handle('packageProject', 'PRJ-004', async (_e, text: string, suggest?: string) => {
   const sug = typeof suggest === 'string' ? suggest : '';
-  const def = sug.startsWith('/')
+  const def = path.isAbsolute(sug)
     ? path.join(path.dirname(sug), (cleanName(path.basename(sug)) || 'Untitled') + '.avntk')
     : path.join(projectsDir(), (cleanName(sug) || 'Untitled') + '.avntk');
   const r = await dialog.showSaveDialog(win!, { defaultPath: def, filters: [{ name: 'Avantik Package (.avntk)', extensions: ['avntk'] }] });
@@ -258,7 +279,7 @@ function renameInPlace(from: string, to: string) {
 handle('saveProject', 'PRJ-004', async (_e, file: string | null, text: string, suggest?: string) => {
   if (!file) {
     const sug = typeof suggest === 'string' ? suggest : '';
-    const def = sug.startsWith('/')
+    const def = path.isAbsolute(sug)
       ? path.join(path.dirname(sug), (cleanName(path.basename(sug)) || 'Untitled') + '.json')
       : path.join(projectsDir(), (cleanName(sug) || 'Untitled') + '.json');
     const r = await dialog.showSaveDialog(win!, { defaultPath: def, filters: [{ name: 'Project', extensions: ['json'] }, { name: 'Avantik Package (.avntk)', extensions: ['avntk'] }] });
@@ -325,7 +346,7 @@ handle('reveal', 'APP-007', (_e, p: string) => { fs.statSync(p); shell.showItemI
 
 /** forma de onda: 100 picos por segundo, normalizados de 0 a 1 */
 handle('peaks', 'AUD-002', async (_e, file: string) => (await probe(file)).audio ? new Promise<number[]>((res, rej) => {
-  const ff = spawn(FFMPEG, ['-v', 'error', '-i', file, '-ac', '1', '-ar', '4000', '-f', 's16le', '-']);
+  const ff = spawn(FFMPEG, ['-v', 'error', '-i', file, '-ac', '1', '-ar', '4000', '-f', 's16le', '-'], { windowsHide: process.platform === 'win32' });
   const chunks: Buffer[] = []; let err = '';
   ff.stderr.on('data', d => { err = (err + d).slice(-2000) }); ff.stdout.on('data', d => chunks.push(d));
   ff.on('error', rej);
@@ -362,15 +383,18 @@ handle('reverseMedia', 'MED-003', async (_e, file: string, start: number, dur: n
   const out = path.join(dir, `${path.parse(file).name}-rev-${key}${ext}`), tmp = out + '.tmp' + ext;
   if (!fs.existsSync(out)) {
     const args = ['-y', '-v', 'error', '-ss', s0.toFixed(4), '-t', d.toFixed(4), '-i', file];
+    let bin = FFMPEG;
     if (isAudioOnly || !info.video) {
       args.push('-vn', '-af', 'areverse', '-c:a', 'aac', '-b:a', '256k', tmp);
     } else {
-      args.push('-vf', 'reverse', '-c:v', 'h264_videotoolbox', '-q:v', '70', '-pix_fmt', 'yuv420p', '-movflags', '+faststart');
+      const enc = process.platform === 'win32' ? proxyH264('alta', 0) : { args: ['-c:v', 'h264_videotoolbox', '-q:v', '70'], bin: FFMPEG };
+      bin = enc.bin;
+      args.push('-vf', 'reverse', ...enc.args, '-pix_fmt', 'yuv420p', '-movflags', '+faststart');
       if (info.audio) args.push('-af', 'areverse', '-c:a', 'aac', '-b:a', '256k'); else args.push('-an');
       args.push(tmp);
     }
     await new Promise<void>((res, rej) => {
-      const ff = spawn(FFMPEG, args); let err = '';
+      const ff = spawn(bin, args, { windowsHide: process.platform === 'win32' }); let err = '';
       ff.stderr.on('data', b => err += b); ff.on('error', rej);
       ff.on('close', code => code === 0 ? res() : rej(ffError(err, 'MED-003')));
     });
@@ -392,11 +416,12 @@ handle('upscaleMedia', 'MED-003', async (_e, file: string, kind: 'image' | 'vide
     const lim = Math.min(1, maxDim / Math.max(rawW, rawH));
     const tw = Math.max(2, Math.round(rawW * lim / 2) * 2), th = Math.max(2, Math.round(rawH * lim / 2) * 2);
     const vf = `scale=${tw}:${th}:flags=lanczos+accurate_rnd+full_chroma_int,cas=0.32`;
+    const enc = kind === 'video' && process.platform === 'win32' ? proxyH264('alta', 0) : { args: ['-c:v', 'h264_videotoolbox', '-q:v', '74'], bin: FFMPEG };
     const args = kind === 'image'
       ? ['-y', '-v', 'error', '-i', file, '-vf', vf, '-frames:v', '1', tmp]
-      : ['-y', '-v', 'error', '-i', file, '-vf', vf, '-c:v', 'h264_videotoolbox', '-q:v', '74', '-pix_fmt', 'yuv420p', '-c:a', 'copy', '-movflags', '+faststart', tmp];
+      : ['-y', '-v', 'error', '-i', file, '-vf', vf, ...enc.args, '-pix_fmt', 'yuv420p', '-c:a', 'copy', '-movflags', '+faststart', tmp];
     await new Promise<void>((res, rej) => {
-      const ff = spawn(FFMPEG, args); let err = '';
+      const ff = spawn(kind === 'image' ? FFMPEG : enc.bin, args, { windowsHide: process.platform === 'win32' }); let err = '';
       ff.stderr.on('data', b => err += b); ff.on('error', rej);
       ff.on('close', code => code === 0 ? res() : rej(ffError(err, 'MED-003')));
     });
@@ -432,13 +457,15 @@ handle('storage', 'APP-008', async () => {
     logs: await logsSize(),
     model: await du(W.model),
     engine: (await Promise.all(W.engine.map(du))).reduce((a, b) => a + b, 0),
+    aiModels: process.platform === 'win32' ? await du(modelsDir()) : 0,
   };
 }, true);
 /** limpa uma parte de cada vez (ou todos os caches de uma vez com 'all'). busy: uma exportação ou o Whisper está usando agora */
 handle('clearStore', 'APP-008', (_e, kind: string) => {
   if (kind === 'model' || kind === 'engine') return { busy: !removeWhisper(kind) };
   if (sessions.size) return { busy: true };
-  if (kind === 'previews') emptyCache();
+  if (kind === 'aiModels') emptyModels();
+  else if (kind === 'previews') emptyCache();
   else if (kind === 'voice') emptyVoices();
   else if (kind === 'masks') emptyMattes();
   else if (kind === 'flow') emptyFlows();
@@ -570,15 +597,24 @@ export async function renderVideo(json: string, out: string, opts: ExportOpts, p
   const halted = () => stop || (cancelExport && !opts.still);
   const chip = !!opts.hw || !softFFmpeg(); // sem x264 e x265 por perto, o chip faz o trabalho
   const ffmpeg = (args: string[], code: 'EXP-005' | 'AUD-005') => {
-    const proc = spawn(FFMPEG, ['-y', '-v', 'error', ...args]), st = { proc, err: '', dead: false, closed: null as unknown as Promise<void> }; procs.add(proc);
+    const proc = spawn(FFMPEG, ['-y', '-v', 'error', ...args], { windowsHide: process.platform === 'win32' }), st = { proc, err: '', dead: false, closed: null as unknown as Promise<void> }; procs.add(proc);
     proc.stderr!.on('data', d => st.err += d); proc.stdin!.on('error', () => { }); // aqui só o cano fechado: o erro de verdade chega pelo stderr
     st.closed = new Promise<void>((res, rej) => { const end = (c: number) => { st.dead = true; procs.delete(proc); if (c && !halted()) rej(ffError(st.err, code)); else res() }; proc.on('error', e => { st.err += e.message; end(1) }); proc.on('close', c => end(c ?? 1)) });
     st.closed.catch(() => { }); return st; // quem espera por closed recebe o erro
   };
-  const venc: string[] = pro ? ['-c:v', 'prores_ks', '-profile:v', codec === 'prores4444' ? '4444' : q === 'baixa' ? 'lt' : q === 'media' ? 'standard' : 'hq', '-vendor', 'apl0']
-    : chip ? ['-c:v', codec + '_videotoolbox', '-q:v', String(VTQ[q])]
-      : ['-c:v', codec === 'hevc' ? 'libx265' : 'libx264', '-crf', String(CRF[codec][q]), '-preset', q === 'maxima' ? 'slow' : 'medium', ...(codec === 'hevc' ? ['-x265-params', 'log-level=error'] : [])];
-  if (codec === 'hevc') venc.push('-tag:v', 'hvc1');
+  let venc: string[];
+  let encBin: string | null;
+  if (process.platform === 'win32' && !pro) {
+    const wv = winVideoArgs(codec as 'h264' | 'hevc', q, chip);
+    venc = wv ? wv.args : [];
+    encBin = wv ? wv.bin : null;
+  } else {
+    venc = pro ? ['-c:v', 'prores_ks', '-profile:v', codec === 'prores4444' ? '4444' : q === 'baixa' ? 'lt' : q === 'media' ? 'standard' : 'hq', '-vendor', 'apl0']
+      : chip ? ['-c:v', codec + '_videotoolbox', '-q:v', String(VTQ[q])]
+        : ['-c:v', codec === 'hevc' ? 'libx265' : 'libx264', '-crf', String(CRF[codec][q]), '-preset', q === 'maxima' ? 'slow' : 'medium', ...(codec === 'hevc' ? ['-x265-params', 'log-level=error'] : [])];
+    if (codec === 'hevc') venc.push('-tag:v', 'hvc1');
+    encBin = pro || chip ? FFMPEG : softFFmpeg();
+  }
   const tags = ['-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-color_range', 'tv'], pix = codec === 'prores4444' ? 'yuva444p10le' : codec === 'prores' ? 'yuv422p10le' : 'yuv420p';
   const ext = pro ? '.mov' : '.mp4', partFile = (i: number) => path.join(dir, `p${i}${ext}`);
 
@@ -612,7 +648,7 @@ export async function renderVideo(json: string, out: string, opts: ExportOpts, p
       let R = readers.get(c.id); if (R) return R;
       R = (async () => {
         const orig = P.media[c.media].path;
-        const useFlow = process.platform === 'darwin' && c.type === 'video' && !!c.p?.optFlow && (rate(c) < 1 - 1e-3 || hasRamp(c));
+        const useFlow = (process.platform === 'darwin' || process.platform === 'win32') && c.type === 'video' && !!c.p?.optFlow && (rate(c) < 1 - 1e-3 || hasRamp(c));
         const fl = useFlow ? await buildFlow(orig, c.srcIn || 0, srcAt(c, c.dur)) : null;
         const file = fl ? fl.path : orig, off = fl ? fl.t0 : 0;
         const info = await probe(file), mx = (p: string) => Math.max(c.p[p], ...(c.kf?.[p] || []).map((k: any) => k.v)), startF = firstOf(c), left = Math.max(1 / fps, Math.min(span(c)[1], b / fps) - startF / fps);
@@ -630,7 +666,7 @@ export async function renderVideo(json: string, out: string, opts: ExportOpts, p
     });
     const ff = opts.still ? { code: null as number | null, err: '', closed: Promise.resolve(0), write: async (_: Uint8Array) => { }, finish() { }, kill() { } } : new Pipe(['-y', '-v', 'error', '-f', 'rawvideo', '-pix_fmt', 'bgra', '-s', `${W}x${H}`, '-r', String(fps), '-i', '-',
       // converte com a matriz BT.709 e etiqueta o arquivo, para as cores não mudarem de um player para outro
-      '-vf', `scale=out_color_matrix=bt709:out_range=tv,format=${pix},setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709`, ...venc, ...tags, '-video_track_timescale', String(Math.round(fps * 1000)), partFile(idx)], { bin: pro || chip ? FFMPEG : softFFmpeg()! }); procs.add(ff);
+      '-vf', `scale=out_color_matrix=bt709:out_range=tv,format=${pix},setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709`, ...venc, ...tags, '-video_track_timescale', String(Math.round(fps * 1000)), partFile(idx)], { bin: encBin! }); procs.add(ff);
     let busy: Promise<void> = Promise.resolve();
     try {
       for (let i = w0; i < b; i++) {
@@ -690,6 +726,7 @@ export async function renderVideo(json: string, out: string, opts: ExportOpts, p
     const f = path.join(dir, 'som.wav'); await ffmpeg([...args, '-filter_complex', fil.join(';'), '-map', '[aout]', '-c:a', 'pcm_f32le', '-t', String(total / fps), f], 'AUD-005').closed; return f;
   };
   try {
+    if (!opts.still && !encBin) throw new AvantikError('EXP-002', 'no video encoder');
     if (opts.still) { await renderPart(await openStage(), 0); return { ok: true } }
     const first = await openStage(), sound = mixSound(first.webContents).catch(e => { throw AvantikError.from(e, 'AUD-005') }); sound.catch(() => { }); // o erro aparece no await lá embaixo
     // quem tem som tratado espera a janela: o grafo de áudio usa a mesma página
@@ -753,6 +790,25 @@ if (ri >= 0) {
   }).catch(x => { const e = note(x, 'EXP-002', 'error'); console.log(`\n${e.code} ${e.title}${e.about ? ': ' + e.about : ''}\n${e.text} ${e.hint}${e.detail ? '\n' + e.detail : ''}`); app.exit(1) });
   app.on('window-all-closed', () => { });
 } else {
+  if (process.platform === 'win32' && !process.env.EDITOR_TEST) {
+    const openedProj = (args: string[]) => {
+      for (const a of args) {
+        if (!a || a.startsWith('-') || !/\.(json|avntk)$/i.test(a) || /\.autosave\.json$/i.test(a)) continue;
+        const f = path.resolve(a);
+        if (f.includes(`${path.sep}node_modules${path.sep}`)) continue;
+        try { if (fs.existsSync(f) && fs.statSync(f).isFile()) return f } catch { /* ignora argumento que não é arquivo */ }
+      }
+      return null;
+    };
+    if (!app.requestSingleInstanceLock()) app.exit(0);
+    app.on('second-instance', (_e, cmd) => {
+      const f = openedProj(cmd);
+      if (f) openFile(f);
+      else if (win) { if (win.isMinimized()) win.restore(); win.focus() }
+    });
+    const first = openedProj(process.argv);
+    if (first) pending = first;
+  }
   app.whenReady().then(() => { startLog(); startRun(); try { cleanCache(); cleanMattes(); cleanVoices(); cleanFlows() } catch (e) { note(e, 'APP-008') } initLibrary(); buildMenu(); createWindow(); initMcp(() => win, stillOf, projectsDir); initWhisper(() => win) });
   app.on('window-all-closed', () => app.quit());
   app.on('activate', () => { if (!win) createWindow() });

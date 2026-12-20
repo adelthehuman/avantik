@@ -4,7 +4,7 @@ import { spawn } from 'node:child_process';
 import { parentPort, workerData } from 'node:worker_threads';
 
 const { bin, args, cwd, size, ahead } = workerData as { bin: string; args: string[]; cwd?: string; /** bytes por quadro ao ler; 0 = escrever */ size: number; ahead: number };
-const port = parentPort!, ff = spawn(bin, args, { cwd }); let err = '', over = false;
+const port = parentPort!, ff = spawn(bin, args, { cwd, windowsHide: process.platform === 'win32' }); let err = '', over = false;
 port.postMessage({ pid: ff.pid });
 ff.stderr.on('data', d => { err = (err + d).slice(-2000) });
 const finish = (code: number) => { if (over) return; over = true; port.postMessage({ end: true, code, err }); port.close() };

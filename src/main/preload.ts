@@ -75,6 +75,8 @@ const api = {
   upscaleMedia: (file: string, kind: 'image' | 'video', factor: number) => ipcRenderer.invoke('upscaleMedia', file, kind, factor),
   onFlow: (cb: (pct: number, file: string) => void) => { ipcRenderer.removeAllListeners('flowProgress'); ipcRenderer.on('flowProgress', (_e, pct, file) => cb(pct, file)) },
   isMac: () => process.platform === 'darwin',
+  isWin: () => process.platform === 'win32',
+  hasLocalAi: () => process.platform === 'darwin' || process.platform === 'win32',
   quit: () => ipcRenderer.invoke('finishQuit'),
   clearCache: () => ipcRenderer.invoke('clearCache'),
   thumbs: (p: string) => ipcRenderer.invoke('thumbs', p),

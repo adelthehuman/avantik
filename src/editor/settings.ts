@@ -15,12 +15,12 @@ interface Ctx {
   /** a língua mudou: traduz a janela e o menu */ lang(l: string): void;
   /** uma parte foi apagada: a interface esquece o que apontava para lá */ cleared(kind: string): void;
 }
-type Store = 'previews' | 'voice' | 'masks' | 'flow' | 'reverses' | 'upscales' | 'packages' | 'frames' | 'backups' | 'logs' | 'model' | 'engine';
-const STORES: [Store, string, string][] = [
+type Store = 'previews' | 'voice' | 'masks' | 'flow' | 'reverses' | 'upscales' | 'packages' | 'frames' | 'backups' | 'logs' | 'model' | 'engine' | 'aiModels';
+const STORES = (): [Store, string, string][] => [
   ['previews', 'Preview copies', 'Light copies, thumbnails, waveforms and extracted sound used to play the timeline. They are made again when you play.'],
   ['voice', 'Voice isolation', 'Separated voice and background sound. Made again when a clip with Voice on needs them.'],
   ['masks', 'Person masks', 'Background removal masks. Clips with Person turned on lose the cutout until you make the mask again.'],
-  ['flow', 'Optical flow', 'Interpolated 2× frames made by Apple Vision for smooth slow motion. Made again when a clip needs them.'],
+  ['flow', 'Optical flow', api.isWin() ? 'Interpolated 2× frames made by the local RIFE AI model for smooth slow motion. Made again when a clip needs them.' : 'Interpolated 2× frames made by Apple Vision for smooth slow motion. Made again when a clip needs them.'],
   ['reverses', 'Reversed clips', 'Cached reversed video and audio clips.'],
   ['upscales', 'Upscaled media', 'Cached 2× and 4× upscaled images and videos.'],
   ['packages', 'Unpacked packages', 'Extracted media from opened .avntk project packages. Re-extracted when you open the package again.'],
@@ -28,9 +28,10 @@ const STORES: [Store, string, string][] = [
   ['backups', 'Recovery backups', 'Old discarded recovery snapshots kept in case you changed your mind.'],
   ['logs', 'Log files', 'Local diagnostic logs used when reporting a bug.'],
 ];
-const MODELS: [Store, string, string][] = [
+const MODELS = (): [Store, string, string][] => [
   ['model', 'Whisper model', 'large-v3-turbo, used for Whisper captions. Downloaded again the next time you generate captions.'],
-  ['engine', 'Whisper engine', 'whisper.cpp built for this Mac, and CMake if it was downloaded. Built again the next time you generate captions.'],
+  ['engine', 'Whisper engine', api.isWin() ? 'whisper.cpp engine for Windows. Downloaded again the next time you generate captions.' : 'whisper.cpp built for this Mac, and CMake if it was downloaded. Built again the next time you generate captions.'],
+  ...(api.isWin() ? [['aiModels', 'Local AI models', 'Offline ONNX models for person cutout, voice isolation, face/object tracking and optical flow. Downloaded again when needed.'] as [Store, string, string]] : []),
 ];
 const CLEAR_ALL = 'This deletes everything listed under Storage. Preview copies, voice isolation and optical flow are made again when needed.';
 const CLEAR_LOST = 'This cannot be undone for recovery backups, extracted frames and person masks. Projects that use reversed clips, upscaled media or an open .avntk package will show missing media.';
@@ -50,7 +51,7 @@ export function openSettings(X: Ctx) {
   const rows = (list: [Store, string, string][]) => {
     const box = el('div', 'stores');
     for (const [k, name, hint] of list) {
-      const r = el('div', 'store'), txt = el('div'), amt = el('span', 'amt', '…'), b = el('button', '', k === 'model' || k === 'engine' ? 'Delete' : 'Clear') as HTMLButtonElement;
+      const r = el('div', 'store'), txt = el('div'), amt = el('span', 'amt', '…'), b = el('button', '', k === 'model' || k === 'engine' || k === 'aiModels' ? 'Delete' : 'Clear') as HTMLButtonElement;
       txt.append(el('b', '', name), el('p', 'hint', hint)); r.append(txt, amt, b); r.dataset.store = k; box.append(r);
       b.onclick = async () => {
         b.disabled = true;
@@ -64,7 +65,8 @@ export function openSettings(X: Ctx) {
     }
     return box;
   };
-  const caches = rows(STORES), models = rows(MODELS);
+  const storeList = STORES(), modelList = MODELS();
+  const caches = rows(storeList), models = rows(modelList);
   const allBtn = el('button', '', 'Clear all caches') as HTMLButtonElement;
   // aqui também saem coisas que o app não refaz sozinho: pergunta antes, e volta para o Settings nos dois casos
   allBtn.onclick = () => X.dialog('Clear all caches?', [el('p', '', CLEAR_ALL), el('p', '', CLEAR_LOST)], [
@@ -84,7 +86,7 @@ export function openSettings(X: Ctx) {
     try {
       const s: Record<Store, number> = await api.storage();
       let cacheTotal = 0;
-      for (const [k] of STORES) cacheTotal += s[k] || 0;
+      for (const [k] of storeList) cacheTotal += s[k] || 0;
       allBtn.disabled = !cacheTotal;
       for (const r of [...caches.children, ...models.children] as HTMLElement[]) { const n = s[r.dataset.store as Store] || 0; r.querySelector('.amt')!.textContent = size(n); (r.querySelector('button') as HTMLButtonElement).disabled = !n }
     } catch (e) { showError(e, 'APP-008') }

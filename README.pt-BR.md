@@ -4,7 +4,7 @@
 
 **O editor de vídeo de código aberto em que pessoas e IA editam juntas.**
 
-O Avantik é um editor para Mac, para quem quer a rapidez do CapCut com animação no estilo do After Effects, sem assinatura, sem arquivos de projeto trancados e sem telemetria.
+O Avantik é um editor de código aberto para **Mac e Windows**, para quem quer a rapidez do CapCut com animação no estilo do After Effects, sem assinatura, sem arquivos de projeto trancados e sem telemetria.
 
 Corte um reel em minutos. Depois vá mais fundo: keyframes, vínculos (parenting), nulos, 3D, máscaras, motion blur, timelines aninhadas, camadas de efeitos, cor com LUTs. Tudo numa timeline só, sem ficar indo e voltando entre programas.
 
@@ -15,6 +15,8 @@ O Claude pode trabalhar dentro do seu projeto aberto, pelo servidor MCP que já 
 Não gosta de IA? Sem problema. A conexão fica desligada até você ligar, e o Avantik é um editor completo sozinho. A IA é a coeditora; quem dirige é você.
 
 ## Instalação
+
+### macOS
 
 **Você precisa de:** um Mac com Apple Silicon (M1 ou mais novo) e **macOS 27.2 ou mais novo**. Macs com Intel não funcionam. O app ocupa cerca de 310 MB, mais 550 MB se você usar as legendas pelo Whisper.
 
@@ -29,6 +31,16 @@ Os passos 3 e 4 são feitos uma vez para cada versão baixada. O FFmpeg e o moto
 
 **Para remover**, arraste o Avantik para o Lixo. Para apagar também as preferências, os caches, os presets, os favoritos e o modelo do Whisper, apague essa mesma pasta.
 
+### Windows
+
+**Você precisa de:** Windows 10 ou 11 (64 bits) e [FFmpeg](https://ffmpeg.org) instalado no `PATH` (por exemplo `winget install Gyan.FFmpeg` ou `choco install ffmpeg`).
+
+1. Baixe o pacote `-win-x64.zip` da [versão mais recente](https://github.com/adelthehuman/avantik/releases/latest).
+2. Extraia a pasta **Avantik** onde preferir e abra o **Avantik.exe**.
+3. Se o Windows SmartScreen avisar sobre app sem assinatura paga, clique em **Mais informações › Executar assim mesmo**.
+
+A codificação por placa de vídeo (AMD AMF, NVIDIA NVENC, Intel QSV, MediaFoundation) e a aceleração DirectML para os recursos de IA offline são detectadas automaticamente, com retorno para CPU. Os modelos locais de IA (RobustVideoMatting para recorte de pessoa, HTDemucs para isolamento de voz, YuNet + VitTrack para rastreamento de rosto/objeto, RIFE 4.9 para fluxo óptico) e o Whisper (Vulkan/CPU) são baixados uma única vez no primeiro uso e depois rodam 100% sem internet. Preferências e modelos ficam em `%APPDATA%\Avantik`.
+
 ## O que ele já faz
 
 **Timeline**
@@ -36,8 +48,8 @@ Os passos 3 e 4 são feitos uma vez para cada versão baixada. O FFmpeg e o moto
 - Q apara o começo do clipe e W apara o fim, e o buraco fica. Na primeira pista de vídeo, o Q também apaga os clipes das outras pistas que começam no trecho que saiu
 - Lâmina que divide só o clipe clicado, ⇧ clique com a lâmina para dividir todas as pistas na posição clicada, e ⇧C para dividir todas as pistas na playhead
 - Dois modos de duplicação: à frente na mesma pista (⌘D) ou em outra camada no mesmo instante (⇧⌘D), além de Z para separar ou restaurar o áudio do vídeo sem apagar o áudio extraído
-- **Ligação** faz as outras pistas seguirem a primeira de vídeo, e **Sem espaços** mantém essa pista sem buracos. Soltar um clipe nela empurra os da frente
-- Velocidade do clipe de 0,25x a 4x com **Fluxo óptico (0,5x)** nativo no Mac via Apple Vision (sintetizando quadros intermediários em 2× para prévia e exportação), **Congelar quadro / Estender quadro**, **Reverter** vídeo e áudio e **Rampas de velocidade** com curvas Bézier (0,1x–10x), presets prontos, ajuste automático de duração e sincronia entre prévia e exportação (com áudio preservando o tom ou variando o tom)
+- **Ligação** faz as outras pistas seguirem a primeira de vídeo, e **Sem espaços** mantém essa pista sem buracos. Soltar um clipe, arrastar de outra pista ou duplicar à frente na V1 empurra os clipes seguintes sem sobrepor
+- Velocidade do clipe de 0,25x a 4x com **Fluxo óptico (0,5x)** offline (Apple Vision no Mac, RIFE 4.9 ONNX com DirectML no Windows — sintetizando quadros intermediários em 2× para prévia e exportação), **Congelar quadro / Estender quadro**, **Reverter** vídeo e áudio e **Rampas de velocidade** com curvas Bézier (0,1x–10x), presets prontos, ajuste automático de duração e sincronia entre prévia e exportação (com áudio preservando o tom ou variando o tom)
 - Timelines aninhadas, com até 3 níveis, que podem virar presets reutilizáveis
 - Atalhos de teclado familiares para quem vem do CapCut, e copiar e colar de clipes e da aparência deles
 - Projetos na horizontal, na vertical, quadrados, 4:5 e 4K, ajustando a proporção pela primeira mídia colocada numa timeline vazia e trocando automaticamente a prévia entre o topo e a lateral quando a orientação muda
@@ -53,7 +65,7 @@ Os passos 3 e 4 são feitos uma vez para cada versão baixada. O FFmpeg e o moto
 - Contador numérico animado no texto, e tremor em qualquer clipe ou como camada de efeito
 - Formas com **Repetidor** configurável (deslocamento, rotação, escala e queda de opacidade), caneta, importação de SVG, e texto com qualquer fonte instalada no Mac, importada de um arquivo ou do Google Fonts — com **Texto em caminho personalizado** (arco, círculo, onda ou curvas Bézier editáveis com deslocamento animável), animações de entrada/saída por letra ou palavra, loops contínuos e animações por palavra (sincronizadas com legendas Whisper ou pela duração do clipe) com presets prontos
 - Máscaras, **Track matte** (Alpha, Alpha invertido, Luma, Luma invertido), **Corner pin** com keyframes e alças interativas nos 4 cantos, motion blur, modos de mesclagem e camadas de efeitos (efeitos com mapas de deslocamento gerados: Deslocamento turbulento, Ondas / Onda de calor, Olho de peixe, Redemoinho / Vórtice e Rasgo glitch; meio-tom com pontos guiados pela luminância, cintilação de luminância, nitidez, posterizar, sépia, inverter, linhas de TV, barras de cinema, separação RGB, brilho, grão, vinheta e presets como VHS, Sonho, Filme noir e Cyberpunk), com máscara animada também nas camadas
-- 18 transições no corte com motion blur automático: dissolver, deslizar, chicote, zoom in/out, giro, desfoque, passagem pelo preto, clarão branco, cortina, abertura em círculo e glitch
+- 18 transições no corte com motion blur automático: dissolver, deslizar, chicote, zoom in/out, giro, desfoque, passagem pelo preto, clarão branco, cortina, abertura em círculo e glitch — além de prévia automática do trecho sempre que você escolhe uma animação ou transição (a playhead volta ao ponto anterior ao terminar; Espaço ou clicar fora interrompe)
 - Versões a partir de uma planilha CSV, como os modelos com dados do After Effects
 
 **Imagem**
@@ -135,13 +147,15 @@ O app também aceita estes, com limites:
 
 - 🤝 Painel da IA coeditora dentro do app, com marcadores de foco e predefinições compartilhadas
 - 🎙️ Mais ferramentas locais, sem gastar tokens: corte de silêncios, detecção de batidas, volume, limpeza de voz
-- 🐧 Versões para Windows e Linux
+- 🐧 Versões para Linux
 
 ## Seus arquivos são seus
 
 O Avantik é software livre, e os projetos são JSON aberto. Sem conta, sem telemetria, sem atualização que tranque você fora do próprio trabalho. Se você conectar o Claude, o que ele lê do projeto, inclusive quadros e legendas, vai para a sua conta do Claude.
 
 ## Como compilar
+
+### macOS
 
 Você precisa de um Mac com Apple Silicon e macOS 27.2 ou mais novo, [Node.js](https://nodejs.org) e as ferramentas de linha de comando do Xcode. Para só usar o app, veja [Instalação](#instalação).
 
@@ -152,6 +166,16 @@ ffmpeg/build.sh    # compila o FFmpeg que vai dentro do app (cerca de um minuto)
 whisper/build.sh   # compila o motor do Whisper, para as legendas
 npm run app        # gera o Avantik.app nesta pasta
 npm run dmg        # opcional: faz também o instalador, em out/
+```
+
+### Windows
+
+Você precisa do Windows 10/11 (64 bits), [Node.js](https://nodejs.org) e FFmpeg no `PATH`.
+
+```powershell
+npm install
+npm run app:win    # gera out/Avantik-win/Avantik.exe
+npm run zip:win    # gera o pacote distribuível em out/
 ```
 
 Para conectar o Claude, abra **File › Claude Connection…**, ligue e copie o comando que aparece.
