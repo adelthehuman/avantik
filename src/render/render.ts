@@ -33,13 +33,13 @@ const raf2 = () => new Promise(r => requestAnimationFrame(() => requestAnimation
   return [...bad];
 });
 /** trata o som de um clipe e entrega ao processo principal */
-(window as any).__bake = safe((id: string, file: string) => bake(P.clips.find(c => c.id === id)!, (at, d, sp, vari) => api.pcm(file, at, d, sp, vari), b => api.baked(b)).then(() => true));
+(window as any).__bake = safe((id: string, file: string) => bake(P.clips.find(c => c.id === id)!, (at, d, sp, vari) => api.pcm(file, at, d, sp, vari), b => api.baked(b), P).then(() => true));
 /** desenha o quadro i (tempo t): animações e vídeos lidos do arquivo original */
 const personMask = (c: { type: string; p: any; media: string | null }, t: number) => {
   if ((c.type !== 'video' && c.type !== 'image') || !c.p.cut || (c.p.cutQ !== 'fast' && c.p.cutQ !== 'balanced' && c.p.cutQ !== 'accurate')) return null;
   const file = P.media[c.media || '']?.path; if (!file) return null;
   // foto: a máscara é o quadro em t=0, em qualquer instante da timeline
-  const at = c.type === 'image' ? 0 : srcAt(c as any, holdLt(c as any, t));
+  const at = c.type === 'image' ? 0 : srcAt(c as any, holdLt(c as any, t, P.fps));
   return api.matteFrame(file, c.p.cutQ, at);
 };
 (window as any).__seek = safe(async (t: number, i: number) => {
@@ -50,7 +50,7 @@ const personMask = (c: { type: string; p: any; media: string | null }, t: number
   eng.render(t); L.forEach(({ c, cv, img }, k) => {
     const f = F[k], Y = f?.yuv, side = Y && Y.rot % 2 === 1, w = img ? img.naturalWidth : side ? f.h : f.w, h = img ? img.naturalHeight : side ? f.w : f.h;
     if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h }
-    const x = cv.getContext('2d', { willReadFrequently: true })!; // na memória: o quadro já está pronto quando a tela é capturada
+    const x = cv.getContext('2d', c.p.cut ? { willReadFrequently: true } : undefined)!; // leitura CPU só quando há recorte de pessoa
     const punch = () => { const m = M[k]; if (m?.data) punchMatte(x, w, h, m.data, m.w, m.h) };
     if (!img && !isGraded(c) && !Y) { x.putImageData(new ImageData(new Uint8ClampedArray(f.data.buffer, f.data.byteOffset, w * h * 4), w, h), 0, 0); punch(); eng.painted(c.id); return }
     // o mesmo shader da prévia converte o quadro do decodificador e aplica HDR, ajustes e LUT

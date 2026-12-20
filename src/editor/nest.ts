@@ -1,7 +1,7 @@
 // Aninhados: junta clipes numa timeline própria, abre essa timeline no editor e desfaz.
 // O editor trabalha sempre num Project comum (`P`). Com um aninhado aberto, P é uma vista dele: os clipes e as pistas são os do
 // aninhado, e mídias, fontes, cores e quadros por segundo são os do projeto. whole() junta tudo de volta para salvar e desfazer.
-import { Clip, f3, isA, Key, levels, mk, NEST_MAX, Project, rate, Seq, topOf, TrackMeta, uid, used, XF } from '../engine/model';
+import { Clip, f3, hasRamp, isA, Key, levels, mk, NEST_MAX, Project, Seq, sliceRamp, srcAt, topOf, TrackMeta, uid, used, XF } from '../engine/model';
 
 const SEQ = ['W', 'H', 'tracks', 'atracks', 'vt', 'at', 'clips'] as const, ALL = ['fps', 'bg', 'media', 'fonts', 'css', 'data', 'luts', 'nests', 'bins'] as const;
 const pick = (P: any): Seq => Object.fromEntries(SEQ.map(k => [k, P[k]])) as any, clone = <T,>(o: T): T => JSON.parse(JSON.stringify(o));
@@ -74,8 +74,12 @@ export function makeNests(X: Ctx) {
     for (const k of Q.clips) { // só o trecho que o aninhado mostrava
       const s = off + k.start, e = s + k.dur, l = Math.max(s, a), r = Math.min(e, b);
       if (r - l < E) { if (!kids.has(k.id)) { gone.add(k.id); continue } Object.assign(k, { type: 'null', media: null, nest: undefined, start: r6(a), dur: r6(c.dur) }); shift(k, a - s); continue } // um pai fora do trecho continua movendo os filhos, sem aparecer
-      if (l - s > E) { k.srcIn = r6((k.srcIn || 0) + (l - s) * rate(k)); shift(k, l - s); if (k.inA.d <= l - s) k.inA = { k: 'none', d: k.inA.d }; k.p.fi = Math.max(0, k.p.fi - (l - s)) }
-      if (e - r > E) { if (k.outA.d <= e - r) k.outA = { k: 'none', d: k.outA.d }; k.p.fo = Math.max(0, k.p.fo - (e - r)) }
+      if (l - s > E || e - r > E) {
+        const d0 = k.dur;
+        if (l - s > E) { k.srcIn = r6(srcAt(k, l - s)); shift(k, l - s); if (k.inA.d <= l - s) k.inA = { k: 'none', d: k.inA.d }; k.p.fi = Math.max(0, k.p.fi - (l - s)) }
+        if (e - r > E) { if (k.outA.d <= e - r) k.outA = { k: 'none', d: k.outA.d }; k.p.fo = Math.max(0, k.p.fo - (e - r)) }
+        if (hasRamp(k)) k.ramp = sliceRamp(k.ramp!, Math.max(0, l - s), Math.min(d0, r - s));
+      }
       k.start = r6(l); k.dur = r6(r - l);
     }
     const L = Q.clips.filter(k => !gone.has(k.id)), T = [...new Set(L.filter(k => !isA(k)).map(k => k.track))].sort((x, y) => x - y), at = c.track; p.clips = p.clips.filter(o => o !== c);

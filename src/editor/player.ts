@@ -1,7 +1,7 @@
 // Prévia de vídeo em tempo real: decodifica o arquivo original na placa (WebCodecs), aplica a cor no shader
 // e entrega cada quadro no canvas do clipe. O tempo quem manda é a timeline.
 import type { Clip } from '../engine/model';
-import { clamp, rate } from '../engine/model';
+import { clamp, hasRamp, rate, speedAt } from '../engine/model';
 import { Painter, Cube, isGraded, gradeAt } from '../engine/grade';
 import { punchMatte } from '../engine/matte';
 
@@ -81,7 +81,7 @@ class Source {
 export interface VItem { c: Clip; cv: HTMLCanvasElement; media?: HTMLMediaElement; img?: HTMLImageElement; t: number; lt: number; show: boolean; w: number; h: number; after?: () => void }
 /** máscara já na memória. undefined quer dizer que ainda está a caminho: o quadro antigo fica */
 export interface MattePx { w: number; h: number; px: Uint8Array; i: number }
-interface Host { vid(mediaId: string): Vid | null; lut(id: string): Cube | null; hdrLut(k: 'hlg' | 'pq'): Cube | null; read: Read; fail(mediaId: string, e: unknown): void; matte(c: Clip, srcTime: number, playing: boolean): MattePx | null | undefined }
+interface Host { vid(mediaId: string): Vid | null; lut(id: string): Cube | null; hdrLut(k: 'hlg' | 'pq'): Cube | null; read: Read; fail(mediaId: string, e: unknown): void; flow?(c: Clip): { vid: Vid; t0: number } | null; matte(c: Clip, srcTime: number, playing: boolean): MattePx | null | undefined }
 interface St { it: VItem; src?: Source; vid?: Vid; sig: string; used: number; off: number; hook?: HTMLMediaElement }
 const STEPS = [.1, .15, .2, .25, .33, .42, .5, .6, .75, 1];
 
@@ -96,17 +96,18 @@ export class VideoHost {
       let s = this.st.get(it.c.id); if (!s) this.st.set(it.c.id, s = { it, sig: '', used: now, off: 0 });
       if (s.it.cv !== it.cv) s.sig = ''; s.it = it; s.used = now;
       if (it.img) { this.paint(s); continue }
-      const v = this.H.vid(it.c.media || '');
+      const fl = it.c.p.optFlow && (rate(it.c) < 1 - 1e-3 || hasRamp(it.c)) ? this.H.flow?.(it.c) : null;
+      const v = fl?.vid || this.H.vid(it.c.media || '');
       if (!v) { // formatos que só o elemento de vídeo toca (WebM com transparência): usa o quadro atual dele. Sem índice, um leitor antigo não pode falhar em cima da mídia nova
         if (s.src) { s.src.close(); s.src = undefined; s.vid = undefined; s.sig = '' }
         const m = it.media as HTMLVideoElement; if (m && s.hook !== m) { s.hook = m; const S = s; for (const ev of ['seeked', 'loadeddata']) m.addEventListener(ev, () => { S.sig = ''; this.paint(S) }) }
         this.paint(s); continue;
       }
       if (s.vid !== v || !s.src || s.src.dead) { if (s.src?.dead && s.vid === v) continue; s.src?.close(); s.vid = v; s.sig = ''; const S = s, id = it.c.media!; s.src = new Source(v, this.H.read, () => this.paint(S), e => this.H.fail(id, e)) }
-      // o som tem relógio próprio: a imagem acompanha o som do clipe para a fala não descolar
+      // o som tem relógio próprio: a imagem acompanha o som do clipe para a fala não descolar (nunca em quadro congelado)
       let t = it.t; const m = it.media;
-      if (playing && it.show && m && !m.paused && m.readyState > 2) { const d = m.currentTime - it.t; if (Math.abs(d) < .25 * Math.max(1, rate(it.c) * this.clock)) s.off += (d - s.off) * .08; t += s.off } else s.off = 0;
-      s.src.want(Math.max(0, t), playing); this.paint(s);
+      if (!it.c.p.freeze && playing && it.show && m && !m.paused && m.readyState > 2) { const d = m.currentTime - it.t; if (Math.abs(d) < .25 * Math.max(1, speedAt(it.c, it.lt) * this.clock)) s.off += (d - s.off) * .08; t += s.off } else s.off = 0;
+      s.src.want(Math.max(0, t - (fl?.t0 || 0)), playing && !it.c.p.freeze); this.paint(s);
     }
   }
   /** encerra decodificadores e descarta os quadros do projeto anterior */

@@ -12,10 +12,15 @@ export interface Ctx {
 
 export function makeShapes(X: Ctx, svg: SVGElement) {
   /* ---------- caneta ---------- */
-  let pen: { sub: Sub; hover: number[] | null; done?: (s: Sub) => void } | null = null;
-  let edit: { id: string; s: number; i: number; mask?: boolean } | null = null;
-  /** o caminho em edição: o da própria forma ou o da máscara */
-  const path = (c: Clip): Sub[] => edit?.mask ? c.p.mPath : c.p.path, world = (c: Clip) => edit?.mask ? X.maskWorld(c) : X.world(c);
+  let pen: { sub: Sub; hover: number[] | null; done?: (s: Sub) => void; openOk?: boolean } | null = null;
+  let edit: { id: string; s: number; i: number; mask?: boolean; tpath?: boolean } | null = null;
+  /** o caminho em edição: o da própria forma, o da máscara ou o do texto em caminho */
+  const path = (c: Clip): Sub[] => edit?.mask ? c.p.mPath : edit?.tpath ? c.p.tPathData : c.p.path;
+  const world = (c: Clip) => {
+    if (edit?.mask) return X.maskWorld(c);
+    const o = X.world(c); if (!o || !edit?.tpath) return o;
+    return { ...o, w: Math.max(40, +c.p.tPathW || 720), h: Math.max(40, +c.p.tPathH || 320) };
+  };
   const px = (v: number) => v * X.ks();
   const near = (a: number[], b: number[], d = 10) => Math.hypot(a[0] - b[0], a[1] - b[1]) * X.ks() < d;
 
@@ -35,15 +40,22 @@ export function makeShapes(X: Ctx, svg: SVGElement) {
   const handle = (n: Node6, live = false) => [2, 4].map(k => Math.hypot(n[k] - n[0], n[k + 1] - n[1]) < 1e-3 ? '' :
     `<line class="ph" x1="${px(n[0])}" y1="${px(n[1])}" x2="${px(n[k])}" y2="${px(n[k + 1])}"/><circle class="pc"${live ? ` data-k="${k}"` : ''} cx="${px(n[k])}" cy="${px(n[k + 1])}" r="5"/>`).join('');
   const worldPath = (c: Clip, o: any) => mapPath(path(c), (u, v) => X.toWorld(o, (u - .5) * o.w, (v - .5) * o.h));
-  const editing = () => edit ? X.P().clips.find(c => c.id === edit!.id && (edit!.mask ? c.p.mask === 'path' && c.p.mPath : c.type === 'path')) || null : null;
+  const editing = () => edit ? X.P().clips.find(c => c.id === edit!.id && (edit!.mask ? c.p.mask === 'path' && c.p.mPath : edit!.tpath ? c.type === 'text' && c.p.tPath === 'custom' && c.p.tPathData : c.type === 'path')) || null : null;
 
   function drag(mv: (p: number[], e: PointerEvent) => void, up: () => void, pt: (e: PointerEvent) => number[]) {
     const m = (e: PointerEvent) => mv(pt(e), e), u = () => { removeEventListener('pointermove', m); removeEventListener('pointerup', u); up() };
     addEventListener('pointermove', m); addEventListener('pointerup', u);
   }
-  function startPen(done?: (s: Sub) => void) { stop(); if (!done) X.select(null); pen = { sub: { c: false, p: [] }, hover: null, done }; document.body.classList.add('pen'); X.toast('Click to add points, drag to curve them. Close on the first point or press Enter.'); draw() }
+  function startPen(done?: (s: Sub) => void, openOk = false) { stop(); if (!done) X.select(null); pen = { sub: { c: false, p: [] }, hover: null, done, openOk }; document.body.classList.add('pen'); X.toast('Click to add points, drag to curve them. Close on the first point or press Enter.'); draw() }
   function finishPen(close: boolean) {
-    const s = pen!.sub, done = pen!.done; s.c = close || !!done; stop(); if (done) { if (s.p.length > 2) done(s); else X.toast('The mask needs at least three points'); return }
+    const s = pen!.sub, done = pen!.done, openOk = !!pen!.openOk;
+    s.c = close || (!!done && !openOk);
+    stop();
+    if (done) {
+      if (s.p.length >= (openOk ? 2 : 3)) done(s);
+      else X.toast(openOk ? 'The path needs at least two points' : 'The mask needs at least three points');
+      return;
+    }
     if (s.p.length < 2 || (close && s.p.length < 3 && !s.p.some(n => n[0] !== n[4] || n[1] !== n[5]))) return;
     const P = X.P();
     X.add([mkPath([s], { name: close ? 'Drawn shape' : 'Stroke', ...(close ? {} : { sw: 12, stroke: '#ff4d2e' }) }, P.W, P.H)]);
@@ -87,6 +99,7 @@ export function makeShapes(X: Ctx, svg: SVGElement) {
   /** depois de mexer nos pontos, ajusta a caixa do clipe sem deslocar o desenho */
   function rebox(c: Clip) {
     if (edit?.mask) return reboxMask(c);
+    if (edit?.tpath) { X.touch(c); return }
     const lt = X.t() - c.start, w = kv(c, 'w', lt), h = kv(c, 'h', lt), { path, box } = normPath(c.p.path);
     if (Math.abs(box.x) + Math.abs(box.y) + Math.abs(box.w - 1) + Math.abs(box.h - 1) < 1e-7) { X.touch(c); return }
     const ox = (box.x + box.w / 2 - .5) * w, oy = (box.y + box.h / 2 - .5) * h, a = kv(c, 'rot', lt) * Math.PI / 180, s = kv(c, 'scale', lt);
@@ -105,6 +118,8 @@ export function makeShapes(X: Ctx, svg: SVGElement) {
   }
   /** mostra os pontos da máscara livre */
   function editMask(c: Clip) { pen = null; edit = { id: c.id, s: 0, i: 0, mask: true }; document.body.classList.add('nodes'); X.refresh(); draw() }
+  /** mostra os pontos do caminho personalizado de um texto */
+  function editTextPath(c: Clip) { pen = null; edit = { id: c.id, s: 0, i: 0, tpath: true }; document.body.classList.add('nodes'); X.refresh(); draw() }
 
   /** entra na edição de pontos; formas básicas viram caminho editável */
   function editNodes(c: Clip) {
@@ -128,7 +143,7 @@ export function makeShapes(X: Ctx, svg: SVGElement) {
     // perto de um trecho: cria um ponto ali
     const W = worldPath(c, world(c)); let B = { d: 14 / X.ks(), s: -1, i: 0, u: 0 };
     W.forEach((s, si) => segs(s).forEach(([i, j]) => { for (let u = .02; u < 1; u += .02) { const q = bez(s.p[i], s.p[j], u), d = Math.hypot(q[0] - p[0], q[1] - p[1]); if (d < B.d) B = { d, s: si, i, u } } }));
-    if (B.s >= 0) { edit = { id: c.id, s: B.s, i: splitSeg(path(c)[B.s], B.i, B.u), mask: edit!.mask }; X.touch(c); X.commit(); draw() } else stop();
+    if (B.s >= 0) { edit = { id: c.id, s: B.s, i: splitSeg(path(c)[B.s], B.i, B.u), mask: edit!.mask, tpath: edit!.tpath }; X.touch(c); X.commit(); draw() } else stop();
     return true;
   }
   /** teclas; true = usada */
@@ -201,7 +216,7 @@ export function makeShapes(X: Ctx, svg: SVGElement) {
     X.add(out); X.toast(`${items.length} ${items.length > 1 ? 'shapes imported' : 'shape imported'}`);
   }
 
-  return { draw, editMask, startPen, stop, down, dbl, hover, key, editNodes, libClip, importSVG, active: () => !!pen || !!edit, editingId: () => edit?.id || null, uid };
+  return { draw, editMask, editTextPath, startPen, stop, down, dbl, hover, key, editNodes, libClip, importSVG, active: () => !!pen || !!edit, editingId: () => edit?.id || null, uid };
 }
 const RING = LIB.findIndex(l => l[0] === 'Ring');
 export const libIcon = (d: string) => `<svg viewBox="-4 -4 108 108"><path d="${d}" fill="currentColor" fill-rule="evenodd"/></svg>`;

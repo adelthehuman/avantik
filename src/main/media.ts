@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { Worker } from 'node:worker_threads';
 import { readTrack } from './mp4';
+import { Loudness, parseEbur128 } from '../engine/audio';
 import { AvantikError, Code, note } from '../errors';
 import { setFFmpeg } from './log';
 
@@ -96,13 +97,13 @@ export const hdrLut = (kind: 'hlg' | 'pq') => fs.readFileSync(path.join(cache(),
 function lutFile(kind: 'hlg' | 'pq') { const n = `hdr-${kind}-v${LUTV}.cube`, f = path.join(cache(), n); if (!fs.existsSync(f)) fs.writeFileSync(f, lutText(kind)); return n }
 
 /** filtros que levam o vídeo para RGB no tamanho pedido, com a matriz certa e o LUT quando é HDR */
-function toRGB(i: Info, w: number, h: number, flags = 'bicubic', raw = false) {
+export function toRGB(i: Info, w: number, h: number, flags = 'bicubic', raw = false) {
   const s = `scale=${w}:${h}:flags=${flags}+accurate_rnd+full_chroma_int` + (/rgb|bgr|gbr/.test(i.pix) ? '' : `:in_color_matrix=${i.matrix}:in_range=${i.full ? 'pc' : 'tv'}`);
   if (raw) return `${s},format=${i.alpha ? 'gbrap16le' : 'gbrp16le'}`; // sem cor aplicada: o shader faz o resto
   return i.hdr ? `${s},format=gbrp10le,lut3d=file=${lutFile(i.hdr)}:interp=tetrahedral` : `${s},format=${i.alpha ? 'gbrap' : 'gbrp'}`;
 }
 // os vpx com transparência só mostram o canal alfa com o decodificador da libvpx
-const decIn = (i: Info) => i.alpha && (i.codec === 'vp9' || i.codec === 'vp8') ? ['-c:v', i.codec === 'vp9' ? 'libvpx-vp9' : 'libvpx']
+export const decIn = (i: Info) => i.alpha && (i.codec === 'vp9' || i.codec === 'vp8') ? ['-c:v', i.codec === 'vp9' ? 'libvpx-vp9' : 'libvpx']
   : !i.alpha && i.w * i.h > 2.5e6 && ['hevc', 'h264', 'prores'].includes(i.codec) ? ['-hwaccel', 'videotoolbox'] : [];
 
 /* ---------- proxies ---------- */
@@ -224,6 +225,20 @@ export async function pcm(file: string, at: number, dur: number, speed = 1, vari
   const i = await probe(file), ss = i.acodec === 'mp3' ? 0 : Math.max(0, at - .5);
   return run(FFMPEG, ['-v', 'error', ...(ss ? ['-ss', ss.toFixed(6)] : []), '-i', file, '-map', '0:a:0', '-af', `atrim=start=${(at - ss).toFixed(6)}:duration=${(dur * speed).toFixed(6)},asetpts=PTS-STARTPTS,${stereo(i)}${tempo(speed, vari)}${speed === 1 ? '' : `,atrim=duration=${dur.toFixed(6)}`},aformat=sample_fmts=flt`, '-f', 'f32le', '-'], { maxBuffer: 2 ** 31 - 1 });
 }
+/** mede loudness integrado (LUFS) e pico verdadeiro (dBFS) do trecho usado pelo clipe */
+export async function loudness(file: string, at: number, dur: number): Promise<Loudness> {
+  const i = await probe(file); if (!i.audio) return { lufs: null, peak: null };
+  const start = Math.max(0, at || 0), len = Math.max(0.01, dur || Math.max(0.01, (i.dur || 0) - start));
+  const ss = i.acodec === 'mp3' ? 0 : Math.max(0, start - .5);
+  const af = `atrim=start=${(start - ss).toFixed(6)}:duration=${len.toFixed(6)},asetpts=PTS-STARTPTS,${stereo(i)},ebur128=peak=true`;
+  return new Promise<Loudness>((res, rej) => {
+    const ff = spawn(FFMPEG, ['-nostdin', '-hide_banner', ...(ss ? ['-ss', ss.toFixed(6)] : []), '-i', file, '-map', '0:a:0', '-vn', '-af', af, '-f', 'null', '-']);
+    procs.add(ff); let err = '';
+    ff.stderr.on('data', d => { err = (err + d).slice(-8192) });
+    ff.on('error', (e: any) => { procs.delete(ff); rej(e.code === 'ENOENT' ? new AvantikError('APP-003', e.message) : e) });
+    ff.on('close', c => { procs.delete(ff); c === 0 ? res(parseEbur128(err)) : rej(ffError(err, 'AUD-007')) });
+  });
+}
 
 /* ---------- quadros do original, para a exportação ---------- */
 /** ffmpeg numa linha de execução à parte (pipe.ts): um aviso por quadro, em vez de um a cada 64 KB */
@@ -246,16 +261,21 @@ export class Pipe {
 const pipes = new Set<Pipe>();
 app.on('will-quit', () => { for (const p of pipes) p.kill() });
 
-/** entrega os quadros em RGBA, em ordem, já na cadência do vídeo exportado */
+/** entrega os quadros em RGBA, em ordem, já na cadência do vídeo exportado (ou na cadência nativa da mídia em rampas de velocidade) */
 export class Frames {
-  w: number; h: number; /** os quadros saem como o decodificador entrega (NV12 ou P010, sem girar); a cor fica com a placa de vídeo */ yuv: boolean; private ff: Pipe; private q: Uint8Array[] = []; private n = -1; private cur: Uint8Array | null = null; private end = false; private told = false; private wake: (() => void) | null = null;
-  constructor(private file: string, i: Info, o: { at: number; /** em segundos da timeline */ dur: number; fps: number; scale: number; raw?: boolean; speed?: number }) {
+  w: number; h: number; /** os quadros saem como o decodificador entrega (NV12 ou P010, sem girar); a cor fica com a placa de vídeo */ yuv: boolean;
+  /** no modo rampa, entrega quadros da mídia original em srcFps a partir de src0 */ readonly ramped: boolean; readonly src0: number; readonly srcFps: number;
+  private ff: Pipe; private q: Uint8Array[] = []; private n = -1; private cur: Uint8Array | null = null; private end = false; private told = false; private wake: (() => void) | null = null;
+  constructor(private file: string, i: Info, o: { at: number; /** em segundos da timeline */ dur: number; fps: number; scale: number; raw?: boolean; speed?: number; ramp?: { srcEnd: number } }) {
     const k = Math.min(1, o.scale), yuv = this.yuv = /^(yuvj?420p|yuv420p10le)$/.test(i.pix) && i.sw === (i.rot % 2 ? i.h : i.w) && i.sh === (i.rot % 2 ? i.w : i.h) && i.sw % 2 === 0 && i.sh % 2 === 0, deep = i.pix.includes('10'); this.w = Math.max(2, Math.round(i.w * k)); this.h = Math.max(2, Math.round(i.h * k));
     // começa um pouco antes e desconta, para o quadro que já estava na tela no ponto de corte aparecer
     const ss = Math.max(0, o.at - .25), d = o.at - ss + .001;
     const ev = (v: number) => Math.max(2, Math.round(v / 2) * 2); if (yuv) { this.w = k < 1 ? ev(i.sw * k) : i.sw; this.h = k < 1 ? ev(i.sh * k) : i.sh }
     const col = yuv ? `${this.w === i.sw && this.h === i.sh ? '' : `scale=${this.w}:${this.h}:flags=lanczos+accurate_rnd,`}format=${deep ? 'p010le' : 'nv12'}` : `${toRGB(i, this.w, this.h, 'lanczos', o.raw)},format=${o.raw ? 'rgba64le' : 'rgba'}`;
-    this.ff = new Pipe(['-v', 'error', ...(yuv ? ['-noautorotate', ...(['hevc', 'h264'].includes(i.codec) && i.sw * i.sh > 9e5 ? ['-hwaccel', 'videotoolbox'] : [])] : decIn(i)), '-ss', ss.toFixed(6), '-i', file, '-map', '0:V:0', '-an', '-vf', `setpts=${o.speed && o.speed !== 1 ? `(PTS-${d.toFixed(6)}/TB)/${o.speed}` : `PTS-${d.toFixed(6)}/TB`},fps=${o.fps}:round=up:start_time=0,${col}`, '-t', (o.dur + 1 / o.fps).toFixed(6), '-f', 'rawvideo', '-'],
+    this.ramped = !!o.ramp; this.src0 = o.at; this.srcFps = this.ramped ? Math.max(1, Math.min(120, i.fps || o.fps)) : o.fps;
+    const frames = this.ramped ? Math.max(1, Math.ceil(Math.max(0, o.ramp!.srcEnd - o.at) * this.srcFps) + 2) : Math.max(1, Math.round(o.dur * o.fps));
+    const pts = this.ramped || !o.speed || o.speed === 1 ? `PTS-${d.toFixed(6)}/TB` : `(PTS-${d.toFixed(6)}/TB)/${o.speed}`;
+    this.ff = new Pipe(['-v', 'error', ...(yuv ? ['-noautorotate', ...(['hevc', 'h264'].includes(i.codec) && i.sw * i.sh > 9e5 ? ['-hwaccel', 'videotoolbox'] : [])] : decIn(i)), '-ss', ss.toFixed(6), '-i', file, '-map', '0:V:0', '-an', '-vf', `setpts=${pts},fps=${this.srcFps}:round=up:start_time=0,${col}`, '-frames:v', String(frames), '-f', 'rawvideo', '-'],
       { size: yuv ? this.w * this.h * 3 / 2 * (deep ? 2 : 1) : this.w * this.h * (o.raw ? 8 : 4), ahead: 4, cwd: cache() });
     this.ff.onframe = b => { this.q.push(b); this.wake?.() };
     this.ff.closed.then(() => { this.end = true; this.wake?.() });

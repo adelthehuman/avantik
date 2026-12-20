@@ -34,38 +34,40 @@ You do steps 3 and 4 once for each version you download. FFmpeg and the Whisper 
 **Timeline**
 - Multi-track timeline with split, snapping and up to 200 steps of undo
 - Q trims the start of a clip and W trims the end, and the gap stays. On the first video track, Q also deletes clips on other tracks that start in the part you removed
-- A blade tool that splits only the clip you click, and ⇧C to split every track at the playhead
+- A blade tool that splits only the clip you click, ⇧ click with the blade to split every track at the clicked position, and ⇧C to split every track at the playhead
+- Two duplicate modes: forward on the same track (⌘D) or on another layer at the same timestamp (⇧⌘D), plus Z to detach or restore a video's audio without deleting extracted clips
 - **Link** makes other tracks follow the first video track, and **No gaps** keeps that track packed. Dropping a clip onto it shifts the clips in front
-- Clip speed from 0.25x to 4x that keeps the voice's pitch and moves captions and graphics along
+- Clip speed from 0.25x to 4x with optional Mac-native **Optical flow (0.5x)** via Apple Vision (synthesizing 2× smooth intermediate frames for both preview and export), **Freeze frame / Extend frame**, **Reverse** video & audio, plus curved **Speed ramps** (0.1x–10x) with presets, draggable Bézier handles, automatic duration matching, and frame-accurate preview and export (with pitch-preserved or varispeed audio)
 - Nested timelines, up to 3 levels deep, that you can save as reusable presets
 - Keyboard shortcuts that feel familiar if you come from CapCut, plus copy and paste for clips and for their look
-- Horizontal, vertical, square, 4:5 and 4K projects, with the preview on the side for vertical video
+- Horizontal, vertical, square, 4:5 and 4K projects, matching the aspect ratio of the first media dropped onto an empty timeline and switching automatically between top and side preview when orientation changes
 
 **Media**
-- A media window with folders, sorting, search, and a thumbnail or list view. Click a file to watch it in the main preview, with sound. Drop it on a clip of the same kind to replace that clip's media
+- A media window with folders, sorting, search, and a thumbnail or list view. Click a file to watch it in the main preview, with sound. Drop it on a clip of the same kind to replace that clip's media, or extract the current playhead frame straight to the media pool as PNG
 - Favorite and recent media that follow you across projects, with one search for everything
 - Original files play in real time when the Mac can decode them, and lighter copies are made in the background when it can't
 
 **Animation and graphics**
-- Keyframes, animation presets, parenting, nulls and 3D with camera
+- Keyframes, animation presets, **Procedural animation** (stackable parametric behaviors like Float, Orbit, Pendulum, Bounce, Spin, Pulse, Wiggle, Blink and Scroll, plus safe per-property math expressions), parenting, nulls and 3D with camera and real WebGL2 3D extrusion & bevels (text, shapes, media — with one-click Match fill color)
 - A graph editor for keyframe curves, with custom Bézier easing
 - Animated number counters on text, and shake on any clip or as an effect layer
-- Shapes, a pen tool, SVG import, and text in any font installed on your Mac, imported from a file or from Google Fonts
-- Masks, motion blur, blend modes and effect layers (RGB split, glow, grain, vignette), with animated masks on the layers too
-- Transitions across a cut: slide in four directions, zoom in, zoom out
+- Shapes with a configurable **Repeater** (offset, rotation, scale, opacity falloff), a pen tool, SVG import, and text in any font installed on your Mac, imported from a file or from Google Fonts — with **Text on custom path** (arc, circle, wave, or editable Bézier curves with keyframeable offset), letter/word in & out animations, continuous loops, and per-word timing animations (synced to Whisper captions or clip duration) with presets
+- Masks, **Track mattes** (Alpha, Alpha Inverted, Luma, Luma Inverted), keyframeable **Corner pin** with interactive 4-corner stage handles, motion blur, blend modes and effect layers (generated displacement-map effects: Turbulent displace, Ripple / Heat haze, Bulge / Fisheye, Swirl / Vortex, Glitch tear; halftone with luma-sized dots, luminance flicker, sharpen, posterize, sepia, invert, scanlines, cinema bars, RGB split, glow, grain, vignette, and presets like VHS, Dreamy, Film noir and Cyberpunk), with animated masks on the layers too
+- 18 transitions across a cut with automatic motion blur: cross dissolve, slides, whip pans, zoom in/out, spins, blur dissolve, dip to black, flash white, wipes, circle reveal and glitch
 - CSV-driven versions, like data-driven After Effects templates
 
 **Picture**
-- Crop, and person cutout on video and photos (on-device, with Apple's Vision)
+- Crop, rounded corners and **outline stroke around media clips**, offline **2× / 4× native Upscale** (Lanczos + adaptive detail sharpening), GPU chroma key (green/blue screen or any color with spill suppression), and person cutout on video and photos (on-device, with Apple's Vision)
 - Offline face and object tracking: the mask follows, so you can blur a face that moves
-- Color grading with `.cube` LUTs, and HDR footage (HLG/PQ) converted to standard color in real time
+- Dedicated Color tab with Lift/Gamma/Gain color wheels (videos, photos, and adjustment layers), `.cube` LUTs, HDR footage (HLG/PQ) converted to standard color in real time, and a floating live Video Scopes overlay (Rec.709 Vectorscope, Luma Waveform, RGB Parade, Histogram)
 
 **Sound**
-- EQ, compressor, reverb and distortion, identical in preview and export, with a mix level meter
+- Audio normalization (LUFS and peak targets, with peak ceiling protection), **channel routing** (Stereo, Collapse to mono L+R, Left as mono, Right as mono), automatic de-click micro-crossfades when audio clips touch, and equal-power crossfades when overlapping audio clips on the same track
+- EQ, compressor (with voice, podcast, music, punch and limiter presets), reverb and distortion, identical in preview and export, with a mix level meter
 - Voice isolation, with Apple's on-device model: keep only the voice, or remove it and keep the music and ambience
 
 **Captions**
-- Local Whisper captions: phrases timed from word timings, transcribed on your Mac with Metal acceleration
+- Local Whisper captions: transcribe a single clip or the entire project at once (video and audio clips, skipping muted tracks and deduplicating repeated cuts of the same source file), with phrases timed from word timings on your Mac with Metal acceleration
 - A captions list that follows the timeline: edit in place, ⌘Enter for a second line, Enter to split a caption at the word Whisper heard
 - Caption tracks that always stay in front of every other track, one button to give every caption the position and scale of the one you placed, and an ALL CAPS toggle that keeps the original text
 
@@ -73,7 +75,7 @@ You do steps 3 and 4 once for each version you download. FFmpeg and the Whisper 
 - Claude connection (MCP), with a status indicator in the top bar. One call can change many clips or write a whole animation. It follows Link and No gaps, and it can organize media folders
 - Fast parallel export with hardware encoding
 - Interface in English or Brazilian Portuguese, three interface sizes, panels you can resize by dragging their edges, and one place to see and clear caches and downloaded models
-- Autosave with crash recovery, and clear error messages with codes and local logs
+- Self-contained **`.avntk` project packaging** (bundles project JSON + all media, fonts and LUTs into one portable file that opens and saves natively), **interactive Missing Media Relink** (locate individually or recursively search a folder), autosave with crash recovery, and clear error messages with codes and local logs
 
 ## Works offline
 

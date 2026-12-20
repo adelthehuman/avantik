@@ -34,38 +34,40 @@ Os passos 3 e 4 são feitos uma vez para cada versão baixada. O FFmpeg e o moto
 **Timeline**
 - Timeline com várias pistas, divisão, ímã e até 200 passos de desfazer
 - Q apara o começo do clipe e W apara o fim, e o buraco fica. Na primeira pista de vídeo, o Q também apaga os clipes das outras pistas que começam no trecho que saiu
-- Lâmina que divide só o clipe clicado, e ⇧C para dividir todas as pistas na playhead
+- Lâmina que divide só o clipe clicado, ⇧ clique com a lâmina para dividir todas as pistas na posição clicada, e ⇧C para dividir todas as pistas na playhead
+- Dois modos de duplicação: à frente na mesma pista (⌘D) ou em outra camada no mesmo instante (⇧⌘D), além de Z para separar ou restaurar o áudio do vídeo sem apagar o áudio extraído
 - **Ligação** faz as outras pistas seguirem a primeira de vídeo, e **Sem espaços** mantém essa pista sem buracos. Soltar um clipe nela empurra os da frente
-- Velocidade do clipe de 0,25x a 4x, que mantém o tom da voz e leva junto legendas e artes
+- Velocidade do clipe de 0,25x a 4x com **Fluxo óptico (0,5x)** nativo no Mac via Apple Vision (sintetizando quadros intermediários em 2× para prévia e exportação), **Congelar quadro / Estender quadro**, **Reverter** vídeo e áudio e **Rampas de velocidade** com curvas Bézier (0,1x–10x), presets prontos, ajuste automático de duração e sincronia entre prévia e exportação (com áudio preservando o tom ou variando o tom)
 - Timelines aninhadas, com até 3 níveis, que podem virar presets reutilizáveis
 - Atalhos de teclado familiares para quem vem do CapCut, e copiar e colar de clipes e da aparência deles
-- Projetos na horizontal, na vertical, quadrados, 4:5 e 4K, com a prévia na lateral para vídeo vertical
+- Projetos na horizontal, na vertical, quadrados, 4:5 e 4K, ajustando a proporção pela primeira mídia colocada numa timeline vazia e trocando automaticamente a prévia entre o topo e a lateral quando a orientação muda
 
 **Mídias**
-- Janela de mídias com pastas, ordenação, busca, e exibição em miniaturas ou em lista. Clique num arquivo para ver na prévia principal, com som. Solte em cima de um clipe do mesmo tipo para trocar a mídia dele
+- Janela de mídias com pastas, ordenação, busca, e exibição em miniaturas ou em lista. Clique num arquivo para ver na prévia principal, com som. Solte em cima de um clipe do mesmo tipo para trocar a mídia dele, ou extraia o quadro atual da playhead direto para a janela de mídias em PNG
 - Mídias favoritas e recentes que acompanham você entre projetos, com uma busca para tudo
 - Os arquivos originais tocam em tempo real quando o Mac consegue decodificar; quando não, cópias leves são feitas em segundo plano
 
 **Animação e artes**
-- Keyframes, animações prontas, vínculos, nulos e 3D com câmera
+- Keyframes, animações prontas, **Animação procedural** (comportamentos empilháveis como Flutuar, Órbita, Pêndulo, Quicar, Girar, Pulsar, Oscilação orgânica, Piscar e Deslizamento, além de expressões matemáticas seguras por propriedade), vínculos, nulos e 3D com câmera e extrusão 3D real em WebGL2 com chanfro (texto, formas e mídia — com botão para igualar à cor do preenchimento)
 - Editor de curvas dos keyframes, com suavização Bézier personalizada
 - Contador numérico animado no texto, e tremor em qualquer clipe ou como camada de efeito
-- Formas, caneta, importação de SVG, e texto com qualquer fonte instalada no Mac, importada de um arquivo ou do Google Fonts
-- Máscaras, motion blur, modos de mesclagem e camadas de efeitos (separação RGB, brilho, grão, vinheta), com máscara animada também nas camadas
-- Transições no corte: deslizar nas quatro direções, zoom in e zoom out
+- Formas com **Repetidor** configurável (deslocamento, rotação, escala e queda de opacidade), caneta, importação de SVG, e texto com qualquer fonte instalada no Mac, importada de um arquivo ou do Google Fonts — com **Texto em caminho personalizado** (arco, círculo, onda ou curvas Bézier editáveis com deslocamento animável), animações de entrada/saída por letra ou palavra, loops contínuos e animações por palavra (sincronizadas com legendas Whisper ou pela duração do clipe) com presets prontos
+- Máscaras, **Track matte** (Alpha, Alpha invertido, Luma, Luma invertido), **Corner pin** com keyframes e alças interativas nos 4 cantos, motion blur, modos de mesclagem e camadas de efeitos (efeitos com mapas de deslocamento gerados: Deslocamento turbulento, Ondas / Onda de calor, Olho de peixe, Redemoinho / Vórtice e Rasgo glitch; meio-tom com pontos guiados pela luminância, cintilação de luminância, nitidez, posterizar, sépia, inverter, linhas de TV, barras de cinema, separação RGB, brilho, grão, vinheta e presets como VHS, Sonho, Filme noir e Cyberpunk), com máscara animada também nas camadas
+- 18 transições no corte com motion blur automático: dissolver, deslizar, chicote, zoom in/out, giro, desfoque, passagem pelo preto, clarão branco, cortina, abertura em círculo e glitch
 - Versões a partir de uma planilha CSV, como os modelos com dados do After Effects
 
 **Imagem**
-- Recorte, e recorte de pessoa em vídeo e foto (no próprio Mac, com o Vision da Apple)
+- Recorte, cantos arredondados e **contorno em volta de clipes de mídia**, **Ampliação nativa 2× / 4×** offline (Lanczos + nitidez adaptativa), chroma key na placa de vídeo (fundo verde, azul ou qualquer cor com redução de vazamento), e recorte de pessoa em vídeo e foto (no próprio Mac, com o Vision da Apple)
 - Rastreamento de rosto e objeto, sem internet: a máscara acompanha, e dá para desfocar um rosto em movimento
-- Cor com LUTs `.cube`, e vídeo HDR (HLG/PQ) convertido para cor padrão em tempo real
+- Aba Cor dedicada com rodas Lift/Gamma/Gain (vídeos, fotos e camadas de ajuste), LUTs `.cube`, vídeo HDR (HLG/PQ) convertido para cor padrão em tempo real e painel flutuante de Escopos de vídeo ao vivo (Vectorscope Rec.709, Luma Waveform, RGB Parade e Histograma)
 
 **Som**
-- Equalizador, compressor, reverberação e distorção, idênticos na prévia e na exportação, com medidor de nível da mix
+- Normalização de áudio (alvos em LUFS e pico, com proteção contra distorção), **seletor de canais** (Estéreo, Colapsar para mono E+D, Esquerdo como mono, Direito como mono), micro-crossfade automático sem cliques quando dois clipes de áudio se encostam e crossfade real de potência constante quando se sobrepõem na mesma pista
+- Equalizador, compressor (com presets de voz, podcast, música, impacto e limitador), reverberação e distorção, idênticos na prévia e na exportação, com medidor de nível da mix
 - Isolamento de voz, com o modelo da própria Apple, no Mac: deixa só a voz, ou tira a voz e mantém a música e o ambiente
 
 **Legendas**
-- Legendas pelo Whisper, no próprio Mac: frases montadas a partir do tempo de cada palavra, com aceleração Metal
+- Legendas pelo Whisper, no próprio Mac: transcreve um clipe específico ou o projeto inteiro de uma vez (clipes de vídeo e áudio, pulando pistas mudas e transcrevendo cada arquivo-fonte apenas uma vez), com frases montadas a partir do tempo de cada palavra e aceleração Metal
 - Lista de legendas que acompanha a timeline: edição ali mesmo, ⌘Enter para a segunda linha, Enter para dividir a legenda na palavra que o Whisper ouviu
 - Pistas de legenda que ficam sempre na frente de todas as outras, um botão que dá a todas as legendas a posição e a escala da que você ajustou, e um botão de TUDO MAIÚSCULO que guarda o texto original
 
@@ -73,7 +75,7 @@ Os passos 3 e 4 são feitos uma vez para cada versão baixada. O FFmpeg e o moto
 - Conexão com o Claude (MCP), com aviso de estado na barra de cima. Uma chamada muda vários clipes ou grava uma animação inteira. Ela respeita a ligação e o sem espaços, e organiza as pastas de mídia
 - Exportação rápida, em paralelo e pelo chip do Mac
 - Interface em inglês ou português do Brasil, três tamanhos de interface, painéis que mudam de tamanho arrastando a borda e um lugar só para ver e limpar caches e modelos baixados
-- Salvamento automático com recuperação após queda, e erros claros, com código e registro local
+- **Empacotamento de projetos em `.avntk`** (junta o JSON e todas as mídias, fontes e LUTs num arquivo portátil que abre e salva nativamente), **revinculação interativa de mídias ausentes** (localizar uma a uma ou varrer uma pasta recursivamente), salvamento automático com recuperação após queda e erros claros com código e registro local
 
 ## Funciona sem internet
 

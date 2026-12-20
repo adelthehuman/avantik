@@ -1,13 +1,86 @@
 // Cor: LUT de HDR, ajustes e LUT do usuário num único shader, o mesmo na prévia e na exportação.
 import type { Clip } from './model';
-import { kv, GRADE_DEF } from './model';
+import { clamp, kv, GRADE_DEF, WHEEL_KEYS } from './model';
 import { AvantikError } from '../errors';
 
 export interface Cube { n: number; data: Float32Array; min: number[]; max: number[] }
-export interface Grade { exp: number; con: number; temp: number; tint: number; hi: number; sh: number; sat: number; mix: number }
+export interface WheelLGG { lift: [number, number, number]; gamma: [number, number, number]; gain: [number, number, number]; active: boolean }
+export interface Grade { exp: number; con: number; temp: number; tint: number; hi: number; sh: number; sat: number; mix: number; ckOn: number; ckR: number; ckG: number; ckB: number; ckSim: number; ckSm: number; ckSp: number; wOn: number; wLift: [number, number, number]; wGam: [number, number, number]; wGain: [number, number, number] }
 export const GKEYS = Object.keys(GRADE_DEF).filter(k => k !== 'lut' && k !== 'lutMix');
-export const isGraded = (c: Clip) => (c.type === 'video' || c.type === 'image') && (!!c.p.lut || GKEYS.some(k => c.p[k] || c.kf[k]?.length));
-export const gradeAt = (c: Clip, lt: number): Grade => ({ exp: kv(c, 'gExp', lt), con: kv(c, 'gCon', lt), temp: kv(c, 'gTemp', lt), tint: kv(c, 'gTint', lt), hi: kv(c, 'gHi', lt), sh: kv(c, 'gSh', lt), sat: kv(c, 'gSat', lt), mix: kv(c, 'lutMix', lt) });
+export const hasWheels = (c: Clip) => WHEEL_KEYS.some(k => Math.abs(+c.p[k] || 0) > 1e-4 || !!c.kf[k]?.length);
+export const isGraded = (c: Clip) => (c.type === 'video' || c.type === 'image') && (!!c.p.lut || !!c.p.ckOn || hasWheels(c) || GKEYS.some(k => c.p[k] || c.kf[k]?.length));
+
+const SQRT3 = Math.sqrt(3), SQRT3_2 = SQRT3 * 0.5;
+/** converte a posição (px, py) no disco unitário da roda (R=-120°, G=0°, B=+120°) em deslocamento RGB de soma zero */
+export function wheelDiskToRgb(px: number, py: number): [number, number, number] {
+  const r = Math.hypot(px, py);
+  if (r > 1) { px /= r; py /= r }
+  return [-0.5 * px - SQRT3_2 * py, px, -0.5 * px + SQRT3_2 * py];
+}
+/** inverso exato de wheelDiskToRgb: recupera a posição (px, py) do ponto na roda */
+export function wheelRgbToDisk(r: number, g: number, b: number): [number, number] {
+  let px = (2 / 3) * (g - 0.5 * r - 0.5 * b);
+  let py = (b - r) / SQRT3;
+  const len = Math.hypot(px, py);
+  if (len > 1) { px /= len; py /= len }
+  return [px, py];
+}
+/** converte os 12 valores das rodas (Lift/Gamma/Gain RGB + luminância) nos vetores usados pelo shader e pelo filtro SVG */
+export function wheelsFrom(p: Record<string, any>): WheelLGG {
+  const lr = +p.wLr || 0, lg = +p.wLg || 0, lb = +p.wLb || 0, ly = +p.wLy || 0;
+  const mr = +p.wMr || 0, mg = +p.wMg || 0, mb = +p.wMb || 0, my = +p.wMy || 0;
+  const hr = +p.wHr || 0, hg = +p.wHg || 0, hb = +p.wHb || 0, hy = +p.wHy || 0;
+  const active = Math.abs(lr) > 1e-4 || Math.abs(lg) > 1e-4 || Math.abs(lb) > 1e-4 || Math.abs(ly) > 1e-4
+    || Math.abs(mr) > 1e-4 || Math.abs(mg) > 1e-4 || Math.abs(mb) > 1e-4 || Math.abs(my) > 1e-4
+    || Math.abs(hr) > 1e-4 || Math.abs(hg) > 1e-4 || Math.abs(hb) > 1e-4 || Math.abs(hy) > 1e-4;
+  return {
+    active,
+    lift: [clamp((lr + ly) * .35, -.7, .7), clamp((lg + ly) * .35, -.7, .7), clamp((lb + ly) * .35, -.7, .7)],
+    gamma: [2 ** -(mr * .65 + my * .75), 2 ** -(mg * .65 + my * .75), 2 ** -(mb * .65 + my * .75)],
+    gain: [2 ** (hr * .65 + hy * .85), 2 ** (hg * .65 + hy * .85), 2 ** (hb * .65 + hy * .85)],
+  };
+}
+/** curva Lift / Gamma / Gain por canal (idêntica no shader WebGL2 e no feComponentTransfer SVG) */
+export function wheelEval(v: number, lift: number, gamma: number, gain: number): number {
+  const v1 = clamp(v * gain + lift * (1 - v), 0, 1);
+  return Math.pow(v1, gamma);
+}
+/** gera a tabela de 65 pontos para <feFuncR/G/B type="table"> da camada de ajuste */
+export function wheelTable(lift: number, gamma: number, gain: number, steps = 65): string {
+  const out = new Array<string>(steps);
+  for (let i = 0; i < steps; i++) out[i] = wheelEval(i / (steps - 1), lift, gamma, gain).toFixed(4);
+  return out.join(' ');
+}
+function hexRgb(s: string): [number, number, number] {
+  const m = /^#?([0-9a-f]{6})$/i.exec(s || ''), n = m ? parseInt(m[1], 16) : 0x00b140;
+  return [(n >> 16 & 255) / 255, (n >> 8 & 255) / 255, (n & 255) / 255];
+}
+export const gradeAt = (c: Clip, lt: number): Grade => {
+  const [ckR, ckG, ckB] = hexRgb(c.p.ckCol);
+  const wp: Record<string, number> = {};
+  for (const k of WHEEL_KEYS) wp[k] = +kv(c, k, lt) || 0;
+  const wh = wheelsFrom(wp);
+  return {
+    exp: kv(c, 'gExp', lt), con: kv(c, 'gCon', lt), temp: kv(c, 'gTemp', lt), tint: kv(c, 'gTint', lt),
+    hi: kv(c, 'gHi', lt), sh: kv(c, 'gSh', lt), sat: kv(c, 'gSat', lt), mix: kv(c, 'lutMix', lt),
+    ckOn: c.p.ckOn ? 1 : 0, ckR, ckG, ckB, ckSim: clamp(+kv(c, 'ckSim', lt) || 0, 0, 1), ckSm: clamp(+kv(c, 'ckSm', lt) || 0, 0, 1), ckSp: clamp(+kv(c, 'ckSp', lt) || 0, 0, 1),
+    wOn: wh.active ? 1 : 0, wLift: wh.lift, wGam: wh.gamma, wGain: wh.gain,
+  };
+};
+/** mesma conta YCbCr + supressão de vazamento do shader, para conferências fora da GPU */
+export function chromaKeySample(rgb: [number, number, number], key: [number, number, number], sim: number, sm: number, sp: number): { r: number; g: number; b: number; a: number } {
+  const cbcr = (c: [number, number, number]): [number, number] => [-0.168736 * c[0] - 0.331264 * c[1] + 0.5 * c[2], 0.5 * c[0] - 0.418688 * c[1] - 0.081312 * c[2]];
+  const kcc = cbcr(key), pcc = cbcr(rgb), d = Math.hypot(pcc[0] - kcc[0], pcc[1] - kcc[1]);
+  const t0 = sim * .55, t1 = t0 + Math.max(.001, sm * .35);
+  const ss = (e0: number, e1: number, x: number) => { const u = clamp((x - e0) / (e1 - e0), 0, 1); return u * u * (3 - 2 * u) };
+  const a = ss(t0, t1, d);
+  let [r, g, b] = rgb;
+  if (sp > 0 && Math.hypot(kcc[0], kcc[1]) > 1e-4) {
+    const f = clamp((1 - ss(t0, t1 + .22 * sp, d)) * sp, 0, 1), l = .2126 * r + .7152 * g + .0722 * b;
+    r += (l - r) * f; g += (l - g) * f; b += (l - b) * f;
+  }
+  return { r, g, b, a };
+}
 
 /** .cube de 1 ou 3 dimensões */
 export function parseCube(text: string): Cube {
@@ -37,7 +110,7 @@ in vec2 p;out vec2 u;void main(){u=vec2(p.x*.5+.5,.5-p.y*.5);gl_Position=vec4(p,
 const FS = (raw: boolean, yuv = false) => `#version 300 es
 precision highp float;precision highp int;precision highp sampler3D;precision highp usampler2D;
 in vec2 u;out vec4 o;uniform ${raw || yuv ? 'usampler2D' : 'sampler2D'} src;${yuv ? 'uniform usampler2D uvs;uniform vec4 ycc;uniform vec3 rng;vec2 C(ivec2 p,ivec2 m){return vec2(texelFetch(uvs,clamp(p,ivec2(0),m),0).rg);}' : ''}uniform sampler3D hl,ul;uniform int rot,hdr,useU;uniform vec2 step_;uniform int taps;
-uniform float hn,un,ex,con,hi,sh,sat,mx;uniform vec3 wb,umin,umax;
+uniform float hn,un,ex,con,hi,sh,sat,mx,ckSim,ckSm,ckSp;uniform int ckOn,wOn;uniform vec3 wb,umin,umax,ckCol,wLift,wGam,wGain;
 #define TET(F) vec3 F(vec3 c){c=clamp(c,0.,1.)*(N-1.);vec3 b=min(floor(c),N-2.),f=c-b;ivec3 i=ivec3(b);vec3 a=T(0,0,0),h=T(1,1,1);\\
 if(f.r>f.g){if(f.g>f.b)return (1.-f.r)*a+(f.r-f.g)*T(1,0,0)+(f.g-f.b)*T(1,1,0)+f.b*h;if(f.r>f.b)return (1.-f.r)*a+(f.r-f.b)*T(1,0,0)+(f.b-f.g)*T(1,0,1)+f.g*h;return (1.-f.b)*a+(f.b-f.r)*T(0,0,1)+(f.r-f.g)*T(1,0,1)+f.g*h;}\\
 if(f.b>f.g)return (1.-f.b)*a+(f.b-f.g)*T(0,0,1)+(f.g-f.r)*T(0,1,1)+f.r*h;if(f.b>f.r)return (1.-f.g)*a+(f.g-f.b)*T(0,1,0)+(f.b-f.r)*T(0,1,1)+f.r*h;return (1.-f.g)*a+(f.g-f.r)*T(0,1,0)+(f.r-f.b)*T(1,1,0)+f.b*h;}
@@ -50,6 +123,7 @@ TET(hdrLut)
 #define T(x,y,z) texelFetch(ul,i+ivec3(x,y,z),0).rgb
 TET(userLut)
 const vec3 LW=vec3(.2126,.7152,.0722);
+vec2 cbcr(vec3 c){return vec2(-.168736*c.r-.331264*c.g+.5*c.b,.5*c.r-.418688*c.g-.081312*c.b);}
 vec3 hlgIn(vec3 e){return mix((exp((e-.55991073)/.17883277)+.28466892)/12.,e*e/3.,lessThanEqual(e,vec3(.5)));}
 vec3 hlgOut(vec3 l){return mix(.17883277*log(max(12.*l-.28466892,1e-6))+.55991073,sqrt(3.*l),lessThanEqual(l,vec3(1./12.)));}
 vec3 pqIn(vec3 e){vec3 p=pow(e,vec3(1./78.84375));return pow(max(p-.8359375,0.)/(18.8515625-18.6875*p),vec3(1./.1593017578125));}
@@ -66,7 +140,9 @@ ${yuv ? ` vec2 q=rot==1?vec2(u.y,1.-u.x):rot==2?1.-u:rot==3?vec2(1.-u.y,u.x):u;i
  vec3 x=clamp(c.rgb,0.,1.);bool lin=ex!=0.||wb!=vec3(1.);vec3 g=wb*exp2(ex);
  if(hdr>0){if(lin)x=hdr==1?hlgOut(min(hlgIn(x)*g,1.)):pqOut(min(pqIn(x)*g,1.));x=hdrLut(x);}
  else if(lin)x=pow(clamp(gain(pow(x,vec3(2.2)),g),0.,1.),vec3(1./2.2));
+ if(ckOn>0){vec2 kcc=cbcr(ckCol),pcc=cbcr(x);float d=distance(pcc,kcc),t0=ckSim*.55,t1=t0+max(.001,ckSm*.35);c.a*=smoothstep(t0,t1,d);if(ckSp>0.&&length(kcc)>1e-4){float sp=1.-smoothstep(t0,t1+.22*ckSp,d);x=mix(x,vec3(dot(x,LW)),clamp(sp*ckSp,0.,1.));}}
  if(con>0.)x=mix(x,x*x*(3.-2.*x),con);else if(con<0.)x=mix(x,.25+x*.5,-con);
+ if(wOn>0)x=pow(clamp(x*wGain+wLift*(1.-x),0.,1.),wGam);
  if(sh!=0.||hi!=0.){float l=dot(x,LW),m=l+sh*.9*l*(1.-l)*(1.-l)+hi*.9*l*l*(1.-l);x*=l>1e-4?m/l:1.;}
  if(sat!=0.)x=mix(vec3(dot(x,LW)),x,1.+sat);
  x=clamp(x,0.,1.);if(useU>0)x=mix(x,userLut((x-umin)/(umax-umin)),mx);
@@ -114,6 +190,8 @@ export class Painter {
     gl.uniform1i(u('taps'), r > 1.01 ? Math.min(4, Math.max(2, Math.ceil(r / 2))) : 1); gl.uniform2f(u('step_'), Math.max(1, rx) / o.sw, Math.max(1, ry) / o.sh);
     gl.uniform1f(u('hn'), hdr ? o.hdrLut!.n : 2); gl.uniform1f(u('un'), o.lut?.n || 2); gl.uniform3fv(u('umin'), o.lut?.min || [0, 0, 0]); gl.uniform3fv(u('umax'), o.lut?.max || [1, 1, 1]);
     gl.uniform1f(u('ex'), g?.exp || 0); gl.uniform1f(u('con'), g?.con || 0); gl.uniform1f(u('hi'), g?.hi || 0); gl.uniform1f(u('sh'), g?.sh || 0); gl.uniform1f(u('sat'), g?.sat || 0); gl.uniform1f(u('mx'), g ? g.mix : 1); gl.uniform3fv(u('wb'), g && (g.temp || g.tint) ? whiteBal(g) : [1, 1, 1]);
+    gl.uniform1i(u('ckOn'), g?.ckOn || 0); gl.uniform3f(u('ckCol'), g?.ckR ?? 0, g?.ckG ?? .694, g?.ckB ?? .251); gl.uniform1f(u('ckSim'), g?.ckSim ?? .35); gl.uniform1f(u('ckSm'), g?.ckSm ?? .15); gl.uniform1f(u('ckSp'), g?.ckSp ?? .5);
+    gl.uniform1i(u('wOn'), g?.wOn || 0); gl.uniform3fv(u('wLift'), g?.wLift || [0, 0, 0]); gl.uniform3fv(u('wGam'), g?.wGam || [1, 1, 1]); gl.uniform3fv(u('wGain'), g?.wGain || [1, 1, 1]);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); return this.cv.transferToImageBitmap();
   }
 }

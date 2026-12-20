@@ -1,5 +1,5 @@
 // Editor de curvas. Desenha e edita os mesmos keyframes do clipe: não há um segundo motor.
-import { ANIM, BEZ_PRESET, Bez, COLOR, Clip, EASES, Key, easeFn, f3, setEase } from '../engine/model';
+import { ANIM, BEZ_PRESET, Bez, Clip, COLOR, EASES, Key, easeFn, f3, setEase } from '../engine/model';
 
 const NUM = ANIM.filter(p => !COLOR.has(p));
 const NAME: Record<string, string> = { skI: 'Shake', skS: 'Shake speed', skX: 'Shake X', skY: 'Shake Y', skR: 'Shake rotation' };
@@ -83,7 +83,7 @@ export function makeGraph(X: GraphCtx) {
     for (const k of keys) { g.fillStyle = sel.includes(k) ? '#fff' : '#875bff'; g.strokeStyle = '#171719'; g.lineWidth = 1; g.beginPath(); g.rect(M.x(k.t) - 4.5, M.y(k.v) - 4.5, 9, 9); g.fill(); g.stroke() }
     const lt = X.t() - c.start; if (lt >= -1e-3 && lt <= c.dur + 1e-3) { g.strokeStyle = '#f4f4f5'; g.beginPath(); g.moveTo(M.x(lt), PAD.t); g.lineTo(M.x(lt), h - PAD.b); g.stroke() }
     const kind = !keys.length ? 'no keyframes' : keys.every(k => (k.e || 'smooth') === (keys[0].e || 'smooth')) ? (EASES[keys[0].e || 'smooth'] || keys[0].e) : 'Mixed';
-    stat.textContent = `${prop} · ${kind} · ${keys.length} key${keys.length === 1 ? '' : 's'}`;
+    stat.textContent = `${NAME[prop] || prop} · ${kind} · ${keys.length} key${keys.length === 1 ? '' : 's'}`;
     const e0 = sel[0]?.e || keys.find(k => sel.includes(k))?.e || (sel.length ? sel[0].e : keys[0]?.e) || 'smooth';
     if (easeEl && document.activeElement !== easeEl) easeEl.value = EASES[e0] ? e0 : 'smooth';
     (cv as any).__hit = { c, keys, V, M, w, h };

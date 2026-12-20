@@ -7,7 +7,7 @@ import path from 'node:path';
 
 const { productName: NAME, version } = JSON.parse(readFileSync('package.json', 'utf8')), APP = `${NAME}.app`, OUT = path.resolve('out', `${NAME}-${version}-arm64.dmg`);
 // num app para outras pessoas nada pode faltar em silêncio
-for (const f of ['ffmpeg/ffmpeg', 'ffmpeg/ffprobe', 'ffmpeg/libdav1d.7.dylib', 'ffmpeg/LICENSES.txt', 'whisper/whisper-cli', 'whisper/LICENSE.txt', 'app/dist/matte', 'app/dist/track', 'app/dist/voice', 'LICENSE.txt'])
+for (const f of ['ffmpeg/ffmpeg', 'ffmpeg/ffprobe', 'ffmpeg/libdav1d.7.dylib', 'ffmpeg/LICENSES.txt', 'whisper/whisper-cli', 'whisper/LICENSE.txt', 'app/dist/matte', 'app/dist/track', 'app/dist/voice', 'app/dist/flow', 'LICENSE.txt'])
   if (!existsSync(path.join(APP, 'Contents/Resources', f))) { console.error(`falta ${f} no ${APP}. Rode ffmpeg/build.sh, whisper/build.sh e npm run app`); process.exit(1) }
 run('codesign', ['--verify', '--deep', '--strict', APP], { stdio: 'inherit' });
 

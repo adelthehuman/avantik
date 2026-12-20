@@ -2,6 +2,7 @@
 // Clicar leva o cursor até a legenda; o texto se edita ali mesmo. Enter divide a legenda no cursor do texto, ⌘Enter quebra a linha dentro dela.
 // A divisão usa o tempo das palavras do Whisper quando o texto ainda bate com elas; senão, divide o tempo na proporção das letras.
 import type { Clip, Project } from '../engine/model';
+import { captionClipName } from '../engine/textanim';
 
 export interface CapHost {
   P: () => Project; t: () => number; sel: () => string | null; esc: (s: string) => string;
@@ -80,6 +81,7 @@ export function makeCaptions(X: CapHost) {
     const W = c.words, tok = s.match(/\S+/g) || [], i = (s.slice(0, k).match(/\S+/g) || []).length;
     const same = !!W && W.length === tok.length && W.every((w, j) => w[0] === tok[j]), edge = !/\S/.test(s[k - 1] ?? ' ') || !/\S/.test(s[k] ?? ' ');
     const n = X.cut(c, at), d = n.start - c.start; c.p.text = a; n.p.text = b;
+    c.name = captionClipName(a); n.name = captionClipName(b);
     if (same && edge) { c.words = W!.slice(0, i); n.words = W!.slice(i).map(([q, x, y]) => [q, +(x - d).toFixed(3), +(y - d).toFixed(3)]) }
     else { delete c.words; delete n.words } // dividiu no meio de uma palavra, ou o texto já não bate com as palavras
     X.rebuilt(n);
@@ -94,7 +96,7 @@ export function makeCaptions(X: CapHost) {
   });
   list.addEventListener('input', e => {
     const ed = e.target as HTMLElement, c = byId((ed.closest('[data-cap]') as HTMLElement).dataset.cap!); if (!c) return;
-    c.p.text = ed.textContent || ''; sig = sigOf(tracks(), rows()); X.touched(c); // é a própria edição: a lista fica como está
+    c.p.text = ed.textContent || ''; c.name = captionClipName(c.p.text); sig = sigOf(tracks(), rows()); X.touched(c); // é a própria edição: a lista fica como está
   });
   list.addEventListener('focusout', () => X.commit());
   list.addEventListener('keydown', e => {

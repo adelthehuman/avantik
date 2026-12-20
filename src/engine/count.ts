@@ -1,6 +1,6 @@
 // Contador numérico e tremor procedural. Puro: a prévia e a exportação chamam as mesmas funções.
 // O valor depende só do instante, nunca de Math.random nem do caminho até o quadro.
-import { Bez, Clip, Project, SHAPES, Xf, byId, clamp, compose, easeFn, inv, kv, liveSpan, marked, normBez } from './model';
+import { Bez, Clip, Project, SHAPES, Xf, byId, clamp, compose, easeFn, inv, kv, liveSpan, marked, normBez, topOf } from './model';
 import { bez, segs, Sub } from './path';
 
 const LIM = 1e12;
@@ -98,11 +98,11 @@ function easeArea(k: { e?: string; bz?: Bez }, u: number): number {
   return s * h / 2;
 }
 
-/** fase = integral da velocidade desde o começo do clipe. Velocidade 0 não anda. Não usa o fps. */
-export function shakePhase(c: Clip, lt: number): number {
-  const t = local(lt), raw = c.kf.skS;
+/** integral da velocidade de uma propriedade (skS ou flkS) desde o início do clipe */
+function speedPhase(c: Clip, prop: 'skS' | 'flkS', lt: number): number {
+  const t = local(lt), raw = c.kf[prop];
   const keys = (raw || []).filter(k => isFinite(k.t) && isFinite(+k.v)).map(k => ({ t: k.t, v: Math.max(0, +k.v), e: k.e, bz: k.bz })).sort((a, b) => a.t - b.t);
-  if (!keys.length) return t * Math.max(0, isFinite(+c.p.skS) ? +c.p.skS : 0);
+  if (!keys.length) return t * Math.max(0, isFinite(+c.p[prop]) ? +c.p[prop] : 0);
   const v0 = keys[0].v;
   if (t <= keys[0].t) return t * v0;
   let acc = keys[0].t * v0;
@@ -116,6 +116,20 @@ export function shakePhase(c: Clip, lt: number): number {
   const last = keys[keys.length - 1];
   if (t > last.t) acc += (t - last.t) * last.v;
   return acc;
+}
+/** fase = integral da velocidade desde o começo do clipe. Velocidade 0 não anda. Não usa o fps. */
+export const shakePhase = (c: Clip, lt: number): number => speedPhase(c, 'skS', lt);
+/** fase da cintilação de luminância, determinística e integrando keyframes de flkS */
+export const flickerPhase = (c: Clip, lt: number): number => speedPhase(c, 'flkS', lt);
+/** multiplicador de luminância da cintilação no instante local lt. 1 quando desligado (flk = 0). */
+export function flickerBright(c: Clip, lt: number): number {
+  const t = local(lt), amp = clamp(+kv(c, 'flk', t) || 0, 0, 1);
+  if (!(amp > 1e-4)) return 1;
+  const phase = flickerPhase(c, t);
+  const wave = 0.5 + 0.5 * Math.sin(phase * 2 * Math.PI);
+  const organic = 0.5 + 0.5 * sample(phase * 2, 0x517cc1b7, 0.35);
+  const mix = 0.65 * wave + 0.35 * organic;
+  return +((1 - 0.85 * amp) + 1.2 * amp * mix).toFixed(4);
 }
 
 function sample(phase: number, salt: number, sm: number): number {
@@ -198,4 +212,29 @@ export function hasLayerShake(P: Project, c: Clip): boolean {
   if (c.parent || c.type === 'audio' || c.type === 'fx') return false;
   const scope = c.up?.id || '';
   return P.clips.some(fx => fx.type === 'fx' && fx.p.skOn && fx.track > c.track && (fx.up?.id || '') === scope);
+}
+/** o clipe pode receber motion blur vindo do tremor (próprio ou de uma camada de efeito acima) */
+export function hasShakeBlur(P: Project, c: Clip): boolean {
+  if (c.type === 'audio' || c.type === 'fx' || c.type === 'null') return false;
+  if (c.p.skOn && c.p.skMb && canShake(c.type)) return true;
+  const top = topOf(P, c), scope = top.up?.id || '';
+  return P.clips.some(fx => fx.type === 'fx' && fx.p.skOn && fx.p.skMb && fx.track > top.track && (fx.up?.id || '') === scope);
+}
+/** no instante t, há um tremor com motion blur agindo sobre este clipe? */
+export function shakeBlurAt(P: Project, c: Clip, t: number): boolean {
+  if (c.type === 'audio' || c.type === 'fx' || c.type === 'null' || !isFinite(t)) return false;
+  if (c.p.skOn && c.p.skMb && canShake(c.type)) {
+    const [a, b] = liveSpan(P, c);
+    if (t >= a - 1e-5 && t < b - 1e-5) return true;
+  }
+  const top = topOf(P, c);
+  if (top.parent || top.type === 'audio' || top.type === 'fx') return false;
+  const scope = top.up?.id || '', here = placeOf(P, top, t);
+  for (const fx of P.clips) {
+    if (fx.type !== 'fx' || !fx.p.skOn || !fx.p.skMb || fx.track <= top.track || (fx.up?.id || '') !== scope || marked(P, fx, 'off')) continue;
+    const [a, b] = liveSpan(P, fx);
+    if (t < a - 1e-5 || t >= b - 1e-5) continue;
+    if (underLayer(P, fx, here.x, here.y, t)) return true;
+  }
+  return false;
 }

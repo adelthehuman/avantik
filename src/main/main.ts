@@ -1,23 +1,26 @@
 // Processo principal do Electron: janela, menus, diálogos de arquivo e exportação de vídeo.
 import { app, BrowserWindow, Menu, clipboard, dialog, shell, NativeImage } from 'electron';
+import { createHash } from 'node:crypto';
 import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { crc32 } from 'node:zlib';
 import { AvantikError, note, open as unwrap, privateWords } from '../errors';
-import { handle, hide, report, showLogs, startLog } from './log';
+import { clearLogs, handle, hide, logsSize, report, showLogs, startLog } from './log';
 import { initMcp } from './mcp';
 import { initWhisper, whisperParts, removeWhisper } from './whisper';
 import { PT } from '../i18n/pt';
 import { voices, heard, cleanVoices, emptyVoices, voiceDir } from './voice';
 import { initLibrary } from './library';
-import { FFMPEG, ffError, softFFmpeg, probe, playable, poster, thumbs, image, cleanCache, emptyCache, Frames, Pipe, pcm, stereo, tempo, track, sound, readAt, hdrLut } from './media';
+import { FFMPEG, ffError, softFFmpeg, probe, playable, poster, thumbs, image, cleanCache, emptyCache, Frames, Pipe, pcm, loudness, stereo, tempo, track, sound, readAt, hdrLut } from './media';
 import { cancelTrack, trackVideo, TrackAsk } from './track';
 import { buildMatte, cancelMatte, cleanMattes, emptyMattes, matteFrame, matteInfo } from './matte';
-import { fxTail, needsFx, upGain } from '../engine/audio';
-import { alignAll, cleanName, flat, liveSpan, marked, rate, span, srcAt, total as duration } from '../engine/model';
+import { buildFlow, cancelFlow, cleanFlows, emptyFlows, flowDir, flowReady, FlowAsset } from './flow';
+import { audioCrossfades, channelPanFilter, fxTail, needsFx, upGain } from '../engine/audio';
+import { alignAll, cleanName, flat, hasRamp, holdLt, liveSpan, marked, rate, span, srcAt, total as duration } from '../engine/model';
 import { isGraded } from '../engine/grade';
+import { isAvntk, packageAvntk, readAvntk, walkFolderForNames } from './packproj';
 
 // O decodificador do macOS clareia os meios-tons dos vídeos (gama 1.96 da Apple) e o arquivo exportado
 // sairia diferente do original. Por software, cada tom sai igual ao que entrou.
@@ -78,6 +81,8 @@ function buildMenu() {
       { label: 'Open Recent', submenu: recents().filter(r => r.ok).map(r => ({ label: r.name, click: () => openFile(r.path) })) },
       { label: 'Save', accelerator: 'CmdOrCtrl+S', click: () => send('save') },
       { label: 'Save As…', accelerator: 'CmdOrCtrl+Shift+S', click: () => send('saveAs') },
+      { label: 'Package Project (.avntk)…', click: () => send('packageAvntk') },
+      { label: 'Relink Missing Media…', click: () => send('relinkMedia') },
       { label: 'Rename Project…', click: () => send('rename') },
       { type: 'separator' },
       { label: 'Clear Cache…', click: () => send('clearCache') },
@@ -91,6 +96,7 @@ function buildMenu() {
       { label: 'Import Font…', click: () => send('font') },
       { type: 'separator' },
       { label: 'Export Video…', accelerator: 'CmdOrCtrl+E', click: () => send('exportVideo') },
+      { label: 'Extract Current Frame', click: () => send('extractFrame') },
       { label: 'Export Captions (.txt, .srt)…', click: () => send('exportCaptions') },
       { label: 'Generate Captions with Whisper…', click: () => send('whisper') },
       { type: 'separator' },
@@ -105,11 +111,12 @@ function buildMenu() {
       { type: 'separator' },
       { label: 'Copy Attributes', accelerator: 'CmdOrCtrl+Shift+C', click: () => send('copyAttrs') },
       { label: 'Paste Attributes', accelerator: 'CmdOrCtrl+Shift+V', click: () => send('pasteAttrs') },
-      { label: 'Duplicate Clip', accelerator: 'CmdOrCtrl+D', click: () => send('dup') },
+      { label: 'Duplicate Forward', accelerator: 'CmdOrCtrl+D', click: () => send('dup') },
+      { label: 'Duplicate to Layer', accelerator: 'CmdOrCtrl+Shift+D', click: () => send('dupLayer') },
       { label: 'Nest Clips', accelerator: 'Alt+G', click: () => send('nest') },
       { label: 'Unnest', accelerator: 'Alt+Shift+G', click: () => send('unnest') },
     ] },
-    { label: 'View', submenu: [{ label: 'Captions', accelerator: 'Shift+CmdOrCtrl+T', click: () => send('captions') }, { type: 'separator' }, { role: 'reload' }, { role: 'toggleDevTools' }, { type: 'separator' }, { role: 'togglefullscreen' }] },
+    { label: 'View', submenu: [{ label: 'Captions', accelerator: 'Shift+CmdOrCtrl+T', click: () => send('captions') }, { label: 'Video Scopes', click: () => send('scopes') }, { type: 'separator' }, { role: 'reload' }, { role: 'toggleDevTools' }, { type: 'separator' }, { role: 'togglefullscreen' }] },
     { role: 'windowMenu', submenu: [{ role: 'minimize' }, { role: 'zoom' }, { type: 'separator' }, { role: 'front' }] },
     { role: 'help', label: 'Help', submenu: [{ label: 'Report a Bug…', click: () => send('report') }, { label: 'Show Log Files', click: () => showLogs().catch(e => note(e, 'APP-007')) }] },
   ];
@@ -123,7 +130,26 @@ const openFile = (file: string) => {
   if (win && !win.webContents.isLoading()) { win.webContents.send('openPending'); win.focus() } else if (!win && app.isReady()) createWindow();
 };
 app.on('open-file', (e, file) => { e.preventDefault(); openFile(file) });
-handle('pending', 'PRJ-003', () => { const f = pending; pending = null; return f && fs.existsSync(f) ? { path: f, text: fs.readFileSync(f, 'utf8') } : null });
+const readProjAny = (p: string) => {
+  if (!fs.existsSync(p)) return null;
+  if (isAvntk(p)) return readAvntk(p, userDir('Packages'));
+  return { path: p, text: fs.readFileSync(p, 'utf8'), at: fs.statSync(p).mtimeMs };
+};
+handle('pending', 'PRJ-003', () => { const f = pending; pending = null; return f ? readProjAny(f) : null });
+/** captura o palco já composto (vídeo, LUT, camadas de ajuste e texto) reduzido para os escopos ao vivo */
+handle('captureStage', 'APP-005', async (e, rect: { x: number; y: number; width: number; height: number }, maxW = 320) => {
+  const x = Math.max(0, Math.round(rect?.x || 0)), y = Math.max(0, Math.round(rect?.y || 0));
+  const w = Math.max(0, Math.round(rect?.width || 0)), h = Math.max(0, Math.round(rect?.height || 0));
+  if (w < 8 || h < 8) return null;
+  const img = await e.sender.capturePage({ x, y, width: w, height: h });
+  const sz = img.getSize();
+  if (sz.width < 2 || sz.height < 2) return null;
+  const tw = Math.min(Math.max(64, Math.round(maxW)), sz.width);
+  const th = Math.max(2, Math.round(sz.height * tw / sz.width));
+  const small = tw < sz.width ? img.resize({ width: tw, height: th, quality: 'good' }) : img;
+  const out = small.getSize();
+  return { w: out.width, h: out.height, bgra: small.toBitmap() };
+});
 /** cópia do projeto que estava aberto com mudanças não salvas */
 handle('backup', 'PRJ-005', (_e, text: string) => { const d = path.join(app.getPath('userData'), 'Copias'); fs.mkdirSync(d, { recursive: true }); fs.writeFileSync(path.join(d, new Date().toISOString().replace(/[:.]/g, '-') + '.json'), text) });
 
@@ -154,28 +180,63 @@ function projectsDir() {
   for (const d of [path.resolve(process.execPath, '../../../../projects'), path.join(ROOT, 'projects')]) if (fs.existsSync(d)) return d;
   return app.getPath('documents');
 }
-const projectFiles = () => { try { return fs.readdirSync(projectsDir(), { withFileTypes: true }).flatMap(d => { const p = path.join(projectsDir(), d.name); return d.isDirectory() ? fs.readdirSync(p).map(f => path.join(p, f)) : [p] }).filter(f => f.endsWith('.json') && !f.endsWith('.autosave.json')) } catch (e) { note(e, 'PRJ-003'); return [] } };
+const projectFiles = () => { try { return fs.readdirSync(projectsDir(), { withFileTypes: true }).flatMap(d => { const p = path.join(projectsDir(), d.name); return d.isDirectory() ? fs.readdirSync(p).map(f => path.join(p, f)) : [p] }).filter(f => (f.endsWith('.json') || f.endsWith('.avntk')) && !f.endsWith('.autosave.json')) } catch (e) { note(e, 'PRJ-003'); return [] } };
 const recFile = () => path.join(app.getPath('userData'), 'recentes.json');
 type Recent = { path: string; at: number };
 function recList(): Recent[] {
   try { return JSON.parse(fs.readFileSync(recFile(), 'utf8')) } catch (e: any) { if (e.code !== 'ENOENT') note(e, 'APP-004') }
   return projectFiles().map(p => ({ path: p, at: fs.statSync(p).mtimeMs })).sort((a, b) => b.at - a.at).slice(0, 10); // primeira vez: os que já existem na pasta
 }
-const recents = () => recList().map(r => ({ ...r, name: path.basename(r.path).replace(/(\.anim)?\.json$/, ''), dir: path.dirname(r.path).replace(os.homedir(), '~'), ok: fs.existsSync(r.path) }));
+const recents = () => recList().map(r => ({ ...r, name: path.basename(r.path).replace(/((\.anim)?\.json|\.avntk)$/i, ''), dir: path.dirname(r.path).replace(os.homedir(), '~'), ok: fs.existsSync(r.path) }));
 function addRecent(p: string) { fs.writeFileSync(recFile(), JSON.stringify([{ path: p, at: Date.now() }, ...recList().filter(r => r.path !== p)].slice(0, 10))); buildMenu() }
 handle('recents', 'APP-004', recents);
 handle('addRecent', 'APP-004', (_e, p: string) => addRecent(p));
-handle('readProject', 'PRJ-003', (_e, p: string) => fs.existsSync(p) ? { path: p, text: fs.readFileSync(p, 'utf8'), at: fs.statSync(p).mtimeMs } : null);
+handle('readProject', 'PRJ-003', (_e, p: string) => readProjAny(p));
 /** o projeto mudou de pasta? procura o mesmo arquivo na pasta de projetos */
 handle('findProject', 'PRJ-003', (_e, p: string) => fs.existsSync(p) ? p : projectFiles().find(f => path.basename(f) === path.basename(p)) || null);
 /** mídias que sumiram do lugar, mas estão ao lado do projeto: devolve o caminho novo de cada uma */
 handle('relink', 'PRJ-003', (_e, file: string | null, paths: string[]) => { const o: Record<string, string> = {}; if (file) for (const p of paths) if (!fs.existsSync(p)) { const n = path.join(path.dirname(file), path.basename(p)); if (fs.existsSync(n)) o[p] = n } return o });
+/** devolve quais caminhos da lista não existem no disco */
+handle('checkMissing', 'PRJ-003', (_e, paths: string[]) => (paths || []).filter(p => typeof p === 'string' && !!p && !fs.existsSync(p)));
+/** escolhe um arquivo substituto para uma mídia ausente */
+handle('pickRelinkFile', 'MED-003', async (_e, oldPath: string, kind: string) => {
+  const dir = oldPath ? path.dirname(oldPath) : projectsDir();
+  const def = fs.existsSync(dir) ? dir : projectsDir();
+  const exts = kind === 'video' ? VIDEO : kind === 'audio' ? AUDIO : kind === 'image' ? IMAGE : kind === 'lut' ? ['cube'] : kind === 'font' ? ['ttf', 'otf', 'woff', 'woff2'] : [...VIDEO, ...AUDIO, ...IMAGE];
+  const r = await dialog.showOpenDialog(win!, { defaultPath: def, properties: ['openFile'], filters: [{ name: 'Media', extensions: exts }, { name: 'All Files', extensions: ['*'] }] });
+  return r.canceled || !r.filePaths[0] ? null : r.filePaths[0];
+});
+/** escolhe uma pasta e procura recursivamente pelos nomes ausentes */
+handle('searchRelinkFolder', 'MED-003', async (_e, missingNames: string[]) => {
+  const r = await dialog.showOpenDialog(win!, { defaultPath: projectsDir(), properties: ['openDirectory'] });
+  if (r.canceled || !r.filePaths[0]) return null;
+  const folder = r.filePaths[0];
+  return { folder, found: walkFolderForNames(folder, missingNames || []) };
+});
+/** varre uma pasta informada diretamente (usado pelo MCP sem abrir diálogo) */
+handle('scanRelinkFolder', 'MED-003', (_e, folder: string, missingNames: string[]) => {
+  if (!folder || !fs.existsSync(folder) || !fs.statSync(folder).isDirectory()) return {};
+  return walkFolderForNames(folder, missingNames || []);
+});
 
 // ---------- arquivos ----------
 handle('openProject', 'PRJ-003', async () => {
-  const r = await dialog.showOpenDialog(win!, { defaultPath: projectsDir(), filters: [{ name: 'Project', extensions: ['json'] }], properties: ['openFile'] });
+  const r = await dialog.showOpenDialog(win!, { defaultPath: projectsDir(), filters: [{ name: 'Avantik Project', extensions: ['json', 'avntk'] }], properties: ['openFile'] });
   if (r.canceled || !r.filePaths[0]) return null;
-  return { path: r.filePaths[0], text: fs.readFileSync(r.filePaths[0], 'utf8') };
+  return readProjAny(r.filePaths[0]);
+});
+handle('packageProject', 'PRJ-004', async (_e, text: string, suggest?: string) => {
+  const sug = typeof suggest === 'string' ? suggest : '';
+  const def = sug.startsWith('/')
+    ? path.join(path.dirname(sug), (cleanName(path.basename(sug)) || 'Untitled') + '.avntk')
+    : path.join(projectsDir(), (cleanName(sug) || 'Untitled') + '.avntk');
+  const r = await dialog.showSaveDialog(win!, { defaultPath: def, filters: [{ name: 'Avantik Package (.avntk)', extensions: ['avntk'] }] });
+  if (r.canceled || !r.filePath) return null;
+  const dest = isAvntk(r.filePath) ? r.filePath : r.filePath + '.avntk';
+  hide([dest]);
+  const res = await packageAvntk(text, dest, userDir('Packages'));
+  addRecent(dest);
+  return res;
 });
 handle('saveText', 'EXP-009', async (_e, name: string, text: string) => {
   const ext = path.extname(name).slice(1), r = await dialog.showSaveDialog(win!, { defaultPath: path.isAbsolute(name) ? name : path.join(projectsDir(), name), filters: [{ name: ext.toUpperCase(), extensions: [ext] }] });
@@ -200,10 +261,11 @@ handle('saveProject', 'PRJ-004', async (_e, file: string | null, text: string, s
     const def = sug.startsWith('/')
       ? path.join(path.dirname(sug), (cleanName(path.basename(sug)) || 'Untitled') + '.json')
       : path.join(projectsDir(), (cleanName(sug) || 'Untitled') + '.json');
-    const r = await dialog.showSaveDialog(win!, { defaultPath: def, filters: [{ name: 'Project', extensions: ['json'] }] });
+    const r = await dialog.showSaveDialog(win!, { defaultPath: def, filters: [{ name: 'Project', extensions: ['json'] }, { name: 'Avantik Package (.avntk)', extensions: ['avntk'] }] });
     if (r.canceled || !r.filePath) return null; file = r.filePath;
   }
   hide([file]);
+  if (isAvntk(file)) { await packageAvntk(text, file, userDir('Packages')); return file }
   // grava ao lado e troca de uma vez: com o disco cheio, o projeto anterior continua inteiro
   const to = fs.existsSync(file) ? fs.realpathSync(file) : file, tmp = to + '.tmp'; if (fs.existsSync(to)) fs.accessSync(to, fs.constants.W_OK);
   try { fs.writeFileSync(tmp, text); fs.renameSync(tmp, to) } catch (e) { fs.rmSync(tmp, { force: true }); throw e }
@@ -239,7 +301,7 @@ handle('importMedia', 'MED-003', async () => {
 handle('classify', 'MED-003', (_e, paths: string[]) => Promise.all(paths.map(kindOf)));
 async function kindOf(p: string) {
   const ext = path.extname(p).slice(1).toLowerCase();
-  let kind: string | null = IMAGE.includes(ext) ? 'image' : ext === 'json' ? 'project' : ext === 'csv' ? 'csv' : ext === 'cube' ? 'lut' : ['ttf', 'otf', 'woff', 'woff2'].includes(ext) ? 'font' : null;
+  let kind: string | null = IMAGE.includes(ext) ? 'image' : (ext === 'json' || ext === 'avntk') ? 'project' : ext === 'csv' ? 'csv' : ext === 'cube' ? 'lut' : ['ttf', 'otf', 'woff', 'woff2'].includes(ext) ? 'font' : null;
   // para o resto quem decide é o conteúdo, não a extensão (um .mp4 pode ser só som)
   if (!kind) try { const i = await probe(p); kind = i.video ? 'video' : i.audio ? 'audio' : null } catch (x) {
     hide([p]); const e = AvantikError.from(x, 'MED-003', path.basename(p)); if (e.code !== 'MED-003') { note(e, 'MED-003', 'error'); return { path: p, name: path.basename(p), kind, fault_: e.toFault() } } // sumiu ou sem permissão; o resto é formato desconhecido
@@ -288,8 +350,63 @@ handle('trackMaskStop', 'MED-011', () => { cancelTrack(); return true }, true);
 handle('matteCancel', 'MED-010', () => { cancelMatte(); return true }, true);
 handle('matteInfo', 'MED-010', (_e, file: string, q: string) => matteInfo(file, q), true);
 handle('matteFrame', 'MED-010', (_e, file: string, q: string, t: number) => matteFrame(file, q, t), true);
+handle('flowBuild', 'MED-012', (e, file: string, start: number, end: number) => buildFlow(file, start, end, p => { if (!e.sender.isDestroyed()) e.sender.send('flowProgress', p, file) }));
+handle('flowReady', 'MED-012', (_e, file: string, start: number, end: number) => flowReady(file, start, end), true);
+handle('flowCancel', 'MED-012', () => { cancelFlow(); return true }, true);
+/** gera cópia invertida (vídeo + áudio ou só áudio) em cache Reverses/ usando aceleração de hardware */
+handle('reverseMedia', 'MED-003', async (_e, file: string, start: number, dur: number, isAudioOnly: boolean) => {
+  const info = await probe(file), s0 = Math.max(0, start), d = Math.max(0.05, Math.min(dur, Math.max(0.05, (info.dur || dur) - s0)));
+  const st = fs.statSync(file), dir = userDir('Reverses'); fs.mkdirSync(dir, { recursive: true });
+  const key = createHash('sha1').update(`rev1|${file}|${st.size}|${st.mtimeMs}|${s0.toFixed(3)}|${d.toFixed(3)}|${isAudioOnly ? 1 : 0}`).digest('hex').slice(0, 18);
+  const ext = isAudioOnly || !info.video ? '.m4a' : '.mp4';
+  const out = path.join(dir, `${path.parse(file).name}-rev-${key}${ext}`), tmp = out + '.tmp' + ext;
+  if (!fs.existsSync(out)) {
+    const args = ['-y', '-v', 'error', '-ss', s0.toFixed(4), '-t', d.toFixed(4), '-i', file];
+    if (isAudioOnly || !info.video) {
+      args.push('-vn', '-af', 'areverse', '-c:a', 'aac', '-b:a', '256k', tmp);
+    } else {
+      args.push('-vf', 'reverse', '-c:v', 'h264_videotoolbox', '-q:v', '70', '-pix_fmt', 'yuv420p', '-movflags', '+faststart');
+      if (info.audio) args.push('-af', 'areverse', '-c:a', 'aac', '-b:a', '256k'); else args.push('-an');
+      args.push(tmp);
+    }
+    await new Promise<void>((res, rej) => {
+      const ff = spawn(FFMPEG, args); let err = '';
+      ff.stderr.on('data', b => err += b); ff.on('error', rej);
+      ff.on('close', code => code === 0 ? res() : rej(ffError(err, 'MED-003')));
+    });
+    fs.renameSync(tmp, out);
+  }
+  const oi = await probe(out);
+  return { path: out, name: path.parse(file).name + ' (rev)' + ext, kind: isAudioOnly || !info.video ? 'audio' : 'video', w: oi.w, h: oi.h, dur: oi.dur };
+});
+/** upscale nativo offline (Lanczos alta precisão + nitidez adaptativa CAS) em cache Upscales/ */
+handle('upscaleMedia', 'MED-003', async (_e, file: string, kind: 'image' | 'video', factor: number) => {
+  const f = factor === 4 ? 4 : 2, st = fs.statSync(file), dir = userDir('Upscales'); fs.mkdirSync(dir, { recursive: true });
+  const key = createHash('sha1').update(`up1|${file}|${st.size}|${st.mtimeMs}|${kind}|${f}`).digest('hex').slice(0, 18);
+  const ext = kind === 'image' ? '.png' : '.mp4';
+  const out = path.join(dir, `${path.parse(file).name}-${f}x-${key}${ext}`), tmp = out + '.tmp' + ext;
+  if (!fs.existsSync(out)) {
+    const info = await probe(file);
+    const maxDim = kind === 'image' ? 8192 : 3840;
+    const rawW = Math.max(2, (info.w || 1920) * f), rawH = Math.max(2, (info.h || 1080) * f);
+    const lim = Math.min(1, maxDim / Math.max(rawW, rawH));
+    const tw = Math.max(2, Math.round(rawW * lim / 2) * 2), th = Math.max(2, Math.round(rawH * lim / 2) * 2);
+    const vf = `scale=${tw}:${th}:flags=lanczos+accurate_rnd+full_chroma_int,cas=0.32`;
+    const args = kind === 'image'
+      ? ['-y', '-v', 'error', '-i', file, '-vf', vf, '-frames:v', '1', tmp]
+      : ['-y', '-v', 'error', '-i', file, '-vf', vf, '-c:v', 'h264_videotoolbox', '-q:v', '74', '-pix_fmt', 'yuv420p', '-c:a', 'copy', '-movflags', '+faststart', tmp];
+    await new Promise<void>((res, rej) => {
+      const ff = spawn(FFMPEG, args); let err = '';
+      ff.stderr.on('data', b => err += b); ff.on('error', rej);
+      ff.on('close', code => code === 0 ? res() : rej(ffError(err, 'MED-003')));
+    });
+    fs.renameSync(tmp, out);
+  }
+  const oi = await probe(out);
+  return { path: out, name: `${path.parse(file).name} (${f}×)${ext}`, kind, w: oi.w, h: oi.h, dur: oi.dur };
+});
 handle('finishQuit', 'APP-004', () => { allowClose = true; if (win && !win.isDestroyed()) win.close(); else app.quit(); return true }, true);
-handle('clearCache', 'APP-008', () => { if (sessions.size) return { busy: true }; emptyMattes(); emptyCache(); return { busy: false } });
+handle('clearCache', 'APP-008', () => { if (sessions.size) return { busy: true }; emptyMattes(); emptyFlows(); emptyVoices(); emptyCache(); clearLogs(); return { busy: false } }); // invertidos e ampliados são mídia do projeto: só saem por Settings
 /** bytes de um arquivo ou de uma pasta inteira; o que não existe conta zero */
 async function du(p: string): Promise<number> {
   try {
@@ -302,19 +419,51 @@ const userDir = (d: string) => path.join(app.getPath('userData'), d);
 /** o que o Settings mostra: cada cache e cada modelo baixado, em bytes */
 handle('storage', 'APP-008', async () => {
   const W = whisperParts();
-  return { previews: await du(userDir('Proxies')), voice: await du(voiceDir()), masks: await du(userDir('Mattes')), model: await du(W.model), engine: (await Promise.all(W.engine.map(du))).reduce((a, b) => a + b, 0) };
+  return {
+    previews: await du(userDir('Proxies')),
+    voice: await du(voiceDir()),
+    masks: await du(userDir('Mattes')),
+    flow: await du(flowDir()),
+    reverses: await du(userDir('Reverses')),
+    upscales: await du(userDir('Upscales')),
+    packages: await du(userDir('Packages')),
+    frames: await du(userDir('Frames')),
+    backups: await du(userDir('Copias')),
+    logs: await logsSize(),
+    model: await du(W.model),
+    engine: (await Promise.all(W.engine.map(du))).reduce((a, b) => a + b, 0),
+  };
 }, true);
-/** limpa uma parte de cada vez. busy: uma exportação ou o Whisper está usando agora */
+/** limpa uma parte de cada vez (ou todos os caches de uma vez com 'all'). busy: uma exportação ou o Whisper está usando agora */
 handle('clearStore', 'APP-008', (_e, kind: string) => {
   if (kind === 'model' || kind === 'engine') return { busy: !removeWhisper(kind) };
   if (sessions.size) return { busy: true };
-  if (kind === 'previews') emptyCache(); else if (kind === 'voice') emptyVoices(); else if (kind === 'masks') emptyMattes(); else throw new AvantikError('APP-008', 'unknown store');
+  if (kind === 'previews') emptyCache();
+  else if (kind === 'voice') emptyVoices();
+  else if (kind === 'masks') emptyMattes();
+  else if (kind === 'flow') emptyFlows();
+  else if (kind === 'reverses') fs.rmSync(userDir('Reverses'), { recursive: true, force: true });
+  else if (kind === 'upscales') fs.rmSync(userDir('Upscales'), { recursive: true, force: true });
+  else if (kind === 'packages') fs.rmSync(userDir('Packages'), { recursive: true, force: true });
+  else if (kind === 'frames') fs.rmSync(userDir('Frames'), { recursive: true, force: true });
+  else if (kind === 'backups') fs.rmSync(userDir('Copias'), { recursive: true, force: true });
+  else if (kind === 'logs') clearLogs();
+  else if (kind === 'all') {
+    emptyCache(); emptyVoices(); emptyMattes(); emptyFlows();
+    fs.rmSync(userDir('Reverses'), { recursive: true, force: true });
+    fs.rmSync(userDir('Upscales'), { recursive: true, force: true });
+    fs.rmSync(userDir('Packages'), { recursive: true, force: true });
+    fs.rmSync(userDir('Frames'), { recursive: true, force: true });
+    fs.rmSync(userDir('Copias'), { recursive: true, force: true });
+    clearLogs();
+  } else throw new AvantikError('APP-008', 'unknown store');
   return { busy: false };
 });
 /** dá para codificar sem o chip? */
 handle('softEncode', 'APP-003', () => !!softFFmpeg());
 handle('track', 'MED-006', (_e, file: string) => track(file));
 handle('sound', 'AUD-001', (_e, file: string) => sound(file));
+handle('loudness', 'AUD-007', (_e, file: string, at: number, dur: number) => loudness(file, at, dur));
 handle('voice', 'AUD-006', (e, file: string) => voices(file, n => { if (!e.sender.isDestroyed()) e.sender.send('voiceProgress', file, n) }));
 handle('readAt', 'MED-009', (_e, file: string, off: number, len: number) => readAt(file, off, len));
 handle('hdrLut', 'APP-004', (_e, k: 'hlg' | 'pq') => hdrLut(k));
@@ -351,6 +500,7 @@ handle('exportVideo', 'EXP-002', async (e, json: string, out: string, opts: Expo
   cancelExport = false;
   return renderVideo(json, out, opts, (f, n) => e.sender.send('exportProgress', f, n));
 });
+handle('extractFrame', 'EXP-003', async (_e, json: string, at: number, projFile: string | null) => extractFramePng(json, at, projFile));
 
 // ---------- renderização quadro a quadro ----------
 export interface ExportOpts {
@@ -456,15 +606,28 @@ export async function renderVideo(json: string, out: string, opts: ExportOpts, p
   const renderPart = async (rw: BrowserWindow, idx: number) => {
     const [a, b] = parts[idx], w0 = Math.max(0, a - WARM), wc = rw.webContents, wcId = wc.id;
     // cada clipe de vídeo tem o seu leitor, aberto pouco antes de o clipe entrar e fechado quando sai
-    const readers = new Map<string, Promise<Frames>>(), firstOf = (c: any) => Math.max(w0, Math.ceil(span(c)[0] * fps - 1e-4)), winOf = (c: any) => liveSpan(P, c);
+    const readers = new Map<string, Promise<{ R: Frames; I: Awaited<ReturnType<typeof probe>>; fl: FlowAsset | null }>>(), winOf = (c: any) => liveSpan(P, c);
+    const firstOf = (c: any) => { const [sa, sb] = span(c), f0 = Math.ceil(sa * fps - 1e-4), fLast = Math.max(f0, Math.ceil(sb * fps - 1e-4) - 1); return Math.min(Math.max(w0, f0), fLast) };
     const open = (c: any) => {
       let R = readers.get(c.id); if (R) return R;
       R = (async () => {
-        const file = P.media[c.media].path, info = await probe(file), mx = (p: string) => Math.max(c.p[p], ...(c.kf?.[p] || []).map((k: any) => k.v)), left = Math.min(span(c)[1], b / fps) - c.start - Math.max(0, firstOf(c) / fps - c.start);
-        return new Frames(file, info, { raw: isGraded(c), speed: rate(c), at: srcAt(c, Math.max(0, firstOf(c) / fps - c.start)), dur: Math.max(1 / fps, left), fps, scale: Math.max(mx('w') / info.w, mx('h') / info.h) * maxScale(P, c) * k });
+        const orig = P.media[c.media].path;
+        const useFlow = process.platform === 'darwin' && c.type === 'video' && !!c.p?.optFlow && (rate(c) < 1 - 1e-3 || hasRamp(c));
+        const fl = useFlow ? await buildFlow(orig, c.srcIn || 0, srcAt(c, c.dur)) : null;
+        const file = fl ? fl.path : orig, off = fl ? fl.t0 : 0;
+        const info = await probe(file), mx = (p: string) => Math.max(c.p[p], ...(c.kf?.[p] || []).map((k: any) => k.v)), startF = firstOf(c), left = Math.max(1 / fps, Math.min(span(c)[1], b / fps) - startF / fps);
+        const startLt = Math.max(0, startF / fps - c.start), endLt = Math.min(c.dur, Math.max(startLt + 1 / fps, Math.min(span(c)[1], b / fps) - c.start));
+        const reader = c.p.freeze
+          ? new Frames(file, info, { raw: isGraded(c), speed: 1, at: Math.max(0, +c.p.freezeT || 0), dur: 2 / fps, fps, scale: Math.max(mx('w') / info.w, mx('h') / info.h) * maxScale(P, c) * k })
+          : new Frames(file, info, { raw: isGraded(c), speed: rate(c), at: Math.max(0, srcAt(c, startLt) - off), dur: left, fps, scale: Math.max(mx('w') / info.w, mx('h') / info.h) * maxScale(P, c) * k, ...(hasRamp(c) ? { ramp: { srcEnd: Math.max(0, srcAt(c, endLt) - off) } } : {}) });
+        return { R: reader, I: info, fl };
       })(); R.catch(() => { }) /* aberto antes da hora: quem pede o quadro recebe o erro */; readers.set(c.id, R); return R;
     };
-    sessions.set(wcId, async (id, i) => { const c = byId.get(id), R = await open(c), I = await probe(P.media[c.media].path); return { w: R.w, h: R.h, yuv: R.yuv && { matrix: I.matrix, full: I.full, rot: I.rot, deep: I.pix.includes('10') }, hdr: I.hdr, data: await R.get(Math.max(0, i - firstOf(c))) } });
+    sessions.set(wcId, async (id, i) => {
+      const c = byId.get(id), { R, I, fl } = await open(c), off = fl ? fl.t0 : 0;
+      const fi = c.p.freeze ? 0 : R.ramped ? Math.max(0, Math.floor((Math.max(0, srcAt(c, holdLt(c, i / fps, fps)) - off) - R.src0) * R.srcFps + 1e-4)) : Math.max(0, i - firstOf(c));
+      return { w: R.w, h: R.h, yuv: R.yuv && { matrix: I.matrix, full: I.full, rot: I.rot, deep: I.pix.includes('10') }, hdr: I.hdr, data: await R.get(fi) };
+    });
     const ff = opts.still ? { code: null as number | null, err: '', closed: Promise.resolve(0), write: async (_: Uint8Array) => { }, finish() { }, kill() { } } : new Pipe(['-y', '-v', 'error', '-f', 'rawvideo', '-pix_fmt', 'bgra', '-s', `${W}x${H}`, '-r', String(fps), '-i', '-',
       // converte com a matriz BT.709 e etiqueta o arquivo, para as cores não mudarem de um player para outro
       '-vf', `scale=out_color_matrix=bt709:out_range=tv,format=${pix},setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709`, ...venc, ...tags, '-video_track_timescale', String(Math.round(fps * 1000)), partFile(idx)], { bin: pro || chip ? FFMPEG : softFFmpeg()! }); procs.add(ff);
@@ -474,7 +637,7 @@ export async function renderVideo(json: string, out: string, opts: ExportOpts, p
         if (halted() || ff.code !== null) break;
         for (const c of vids) { const w = winOf(c), f = Math.ceil(w[0] * fps - 1e-4); if (f < b && i >= f - 15 && i / fps < w[1]) open(c) }
         await page(wc, `window.__seek(${i / fps}, ${i})`);
-        for (const [id, R] of readers) { const c = byId.get(id); if (i / fps >= winOf(c)[1]) { R.then(r => r.close(), () => { }); readers.delete(id) } }
+        for (const [id, R] of readers) { const c = byId.get(id); if (i / fps >= winOf(c)[1]) { R.then(r => r.R.close(), () => { }); readers.delete(id) } }
         if (i < a) continue;
         // a captura pode chegar com a imagem de um instante antes: só vale quando o marcador mostra este quadro
         let im: NativeImage | undefined, d!: Buffer, ok = false;
@@ -497,11 +660,11 @@ export async function renderVideo(json: string, out: string, opts: ExportOpts, p
         if (++done - sent >= 3) progress(sent = done, total);
       }
       await busy; ff.finish(); if (await ff.closed && !halted()) throw ffError(ff.err, 'EXP-002');
-    } finally { procs.delete(ff); sessions.delete(wcId); for (const R of readers.values()) R.then(r => r.close(), () => { }) }
+    } finally { procs.delete(ff); sessions.delete(wcId); for (const R of readers.values()) R.then(r => r.R.close(), () => { }) }
   };
   /** som: clipes de áudio e vídeos com som, menos os mudos e as pistas mudas */
   const mixSound = async (wc: Electron.WebContents) => {
-    const old = P.atracks === undefined, Q = { ...P, vt: P.vt || [], at: P.at || [] }, quiet = (c: any) => { for (let u = c; u; u = u.up) if (u.p.mute) return true; const [a, b] = span(c); return b <= a || (!old && marked(Q, c, 'mute')) }, aud: any[] = [];
+    const old = P.atracks === undefined, Q = { ...P, vt: P.vt || [], at: P.at || [] }, quiet = (c: any) => { if (c.p?.freeze) return true; for (let u = c; u; u = u.up) if (u.p.mute) return true; const [a, b] = span(c); return b <= a || (!old && marked(Q, c, 'mute')) }, aud: any[] = [];
     for (const c of P.clips) if ((c.type === 'audio' || c.type === 'video') && !quiet(c) && exists(P.media[c.media]) && (await probe(P.media[c.media].path)).audio) aud.push(c);
     if (!aud.length) return null;
     const args: string[] = [], fil: string[] = [];
@@ -509,15 +672,19 @@ export async function renderVideo(json: string, out: string, opts: ExportOpts, p
       // dentro de um aninhado, só entra o trecho que ele mostra
       const [a, b] = span(c), tail = fxTail(c), cut = a > c.start + 1e-6 || b < c.start + c.dur - 1e-6 || tail > 1e-4 ? `atrim=start=${Math.max(0, a - c.start).toFixed(6)}:duration=${(b - a + tail).toFixed(6)},asetpts=PTS-STARTPTS,` : '';
       const ms = Math.round(a * 1000), file = await heard(P.media[c.media].path, c.p.voice); // com a voz separada, o arquivo é o que a prévia toca
-      if (needsFx(c) || upGain(c)) { // equalizador, compressor, reverberação, distorção ou volume animado: o mesmo grafo da prévia
-        const f = path.join(dir, `som-${i}.f32`); fs.writeFileSync(f, ''); sinks.set(wc.id, b => fs.appendFileSync(f, b));
-        await page(wc, `window.__bake(${JSON.stringify(c.id)}, ${JSON.stringify(file)})`);
+      if (needsFx(c) || upGain(c) || hasRamp(c)) { // equalizador, compressor, reverberação, distorção, volume animado ou rampa de velocidade: o mesmo grafo da prévia
+        const f = path.join(dir, `som-${i}.f32`), fd = fs.openSync(f, 'w');
+        sinks.set(wc.id, b => fs.writeSync(fd, b));
+        try { await page(wc, `window.__bake(${JSON.stringify(c.id)}, ${JSON.stringify(file)})`) } finally { fs.closeSync(fd); sinks.delete(wc.id) }
         args.push('-f', 'f32le', '-ar', '48000', '-ac', '2', '-i', f); fil.push(`[${i}:a:0]${cut}adelay=${ms}|${ms}[a${i}]`); continue;
       }
       // vai direto ao ponto do corte, com meio segundo de folga; em MP3 o salto não é exato, então lê do começo
       const info = await probe(file), at = c.srcIn || 0, ss = info.acodec === 'mp3' ? 0 : Math.max(0, at - .5), v = c.p.vol ?? 1, fi = c.p.fi || 0, fo = c.p.fo || 0, sp = rate(c), src = c.dur * sp;
+      const cf = audioCrossfades(P, c);
+      const cfIn = cf.inDur > 1e-5 ? `,afade=t=in:st=0:d=${cf.inDur.toFixed(5)}:curve=${cf.inEq ? 'qsin' : 'tri'}` : '';
+      const cfOut = cf.outDur > 1e-5 ? `,afade=t=out:st=${Math.max(0, c.dur - cf.outDur).toFixed(5)}:d=${cf.outDur.toFixed(5)}:curve=${cf.outEq ? 'qsin' : 'tri'}` : '';
       if (ss) args.push('-ss', ss.toFixed(6)); args.push('-t', (at - ss + src + .5).toFixed(6), '-vn', '-i', file);
-      fil.push(`[${i}:a:0]atrim=start=${(at - ss).toFixed(6)}:duration=${src.toFixed(6)},asetpts=PTS-STARTPTS,${stereo(info)}${tempo(sp, !!c.p.vari)}${sp === 1 ? '' : `,atrim=duration=${c.dur}`},volume=${v}${fi ? `,afade=t=in:st=0:d=${fi}` : ''}${fo ? `,afade=t=out:st=${Math.max(0, c.dur - fo)}:d=${fo}` : ''},${cut}adelay=${ms}|${ms}[a${i}]`);
+      fil.push(`[${i}:a:0]atrim=start=${(at - ss).toFixed(6)}:duration=${src.toFixed(6)},asetpts=PTS-STARTPTS,${stereo(info)}${channelPanFilter(c.p.chMode)}${tempo(sp, !!c.p.vari)}${sp === 1 ? '' : `,atrim=duration=${c.dur}`},volume=${v}${fi ? `,afade=t=in:st=0:d=${fi}` : ''}${fo ? `,afade=t=out:st=${Math.max(0, c.dur - fo)}:d=${fo}` : ''}${cfIn}${cfOut},${cut}adelay=${ms}|${ms}[a${i}]`);
     }
     fil.push(`${aud.map((_, i) => `[a${i}]`).join('')}amix=inputs=${aud.length}:normalize=0:duration=longest${n0 ? `,atrim=start=${n0 / fps},asetpts=PTS-STARTPTS` : ''}[aout]`);
     const f = path.join(dir, 'som.wav'); await ffmpeg([...args, '-filter_complex', fil.join(';'), '-map', '[aout]', '-c:a', 'pcm_f32le', '-t', String(total / fps), f], 'AUD-005').closed; return f;
@@ -526,7 +693,7 @@ export async function renderVideo(json: string, out: string, opts: ExportOpts, p
     if (opts.still) { await renderPart(await openStage(), 0); return { ok: true } }
     const first = await openStage(), sound = mixSound(first.webContents).catch(e => { throw AvantikError.from(e, 'AUD-005') }); sound.catch(() => { }); // o erro aparece no await lá embaixo
     // quem tem som tratado espera a janela: o grafo de áudio usa a mesma página
-    if (P.clips.some((c: any) => (c.type === 'audio' || c.type === 'video') && (needsFx(c) || upGain(c)))) await sound;
+    if (P.clips.some((c: any) => (c.type === 'audio' || c.type === 'video') && (needsFx(c) || upGain(c) || hasRamp(c)))) await sound;
     let next = 0;
     const worker = async (n: number) => { const rw = n ? await openStage() : first; while (next < parts.length && !halted()) await renderPart(rw, next++) };
     const jobs = Array.from({ length: K }, (_, n) => worker(n).catch(e => { stop = true; for (const p of procs) p.kill('SIGKILL'); throw e }));
@@ -550,6 +717,20 @@ async function stillOf(json: string, t: number, side: number): Promise<Buffer> {
   await renderVideo(json, '', { size: Math.max(2, Math.round(Math.min(P.W, P.H) * k)), range: [at, at], jobs: 1, codec: 'h264', hw: true, still: im => { out = im.toJPEG(88) } }, () => { });
   if (!out) throw new AvantikError('EXP-003', 'no still image'); return out;
 }
+/** extrai o quadro atual na resolução do projeto em PNG, sem sobrescrever arquivos existentes */
+async function extractFramePng(json: string, t: number, projFile: string | null): Promise<{ path: string; name: string; w: number; h: number }> {
+  const P = JSON.parse(json), f = P.fps || 30, at = Math.max(0, Math.round(t * f) / f);
+  let png: Buffer | null = null, w = P.W || 1920, h = P.H || 1080;
+  await renderVideo(json, '', { range: [at, at], jobs: 1, codec: 'h264', hw: true, still: im => { const s = im.getSize(); w = s.width || w; h = s.height || h; png = im.toPNG() } }, () => { });
+  if (!png) throw new AvantikError('EXP-003', 'no still image');
+  const near = projFile && fs.existsSync(path.dirname(projFile)) ? path.dirname(projFile) : '';
+  const dir = near || path.join(app.getPath('userData'), 'Frames');
+  fs.mkdirSync(dir, { recursive: true });
+  const tot = Math.floor(at), mm = String(Math.floor(tot / 60)).padStart(2, '0'), ss = String(tot % 60).padStart(2, '0'), ff = String(Math.round((at - tot) * f)).padStart(2, '0');
+  const out = freeName(dir, `Frame ${mm}-${ss}-${ff}`, 'png');
+  fs.writeFileSync(out, png);
+  return { path: out, name: path.basename(out), w, h };
+}
 
 // ---------- linha de comando: electron . --render projeto.json saida.mp4
 //   [--transparent] [--row N] [--size 2160] [--fps 60] [--quality baixa|media|alta|maxima] [--codec h264|hevc|prores|prores4444] [--hw] [--range 10,15] [--jobs 4]
@@ -572,7 +753,7 @@ if (ri >= 0) {
   }).catch(x => { const e = note(x, 'EXP-002', 'error'); console.log(`\n${e.code} ${e.title}${e.about ? ': ' + e.about : ''}\n${e.text} ${e.hint}${e.detail ? '\n' + e.detail : ''}`); app.exit(1) });
   app.on('window-all-closed', () => { });
 } else {
-  app.whenReady().then(() => { startLog(); startRun(); try { cleanCache(); cleanMattes(); cleanVoices() } catch (e) { note(e, 'APP-008') } initLibrary(); buildMenu(); createWindow(); initMcp(() => win, stillOf, projectsDir); initWhisper(() => win) });
+  app.whenReady().then(() => { startLog(); startRun(); try { cleanCache(); cleanMattes(); cleanVoices(); cleanFlows() } catch (e) { note(e, 'APP-008') } initLibrary(); buildMenu(); createWindow(); initMcp(() => win, stillOf, projectsDir); initWhisper(() => win) });
   app.on('window-all-closed', () => app.quit());
   app.on('activate', () => { if (!win) createWindow() });
 }

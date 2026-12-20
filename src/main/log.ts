@@ -38,6 +38,19 @@ function write(line: string) {
 }
 /** guarda duas semanas */
 function tidy() { for (const f of fs.readdirSync(logDir()).filter(f => /^avantik-\d{4}-\d\d-\d\d\.log$/.test(f)).sort().slice(0, -KEEP)) fs.rmSync(path.join(logDir(), f), { force: true }) }
+/** tamanho total dos arquivos de registro do Avantik */
+export async function logsSize(): Promise<number> {
+  const d = logDir(); if (!fs.existsSync(d)) return 0;
+  let n = 0;
+  for (const f of await fs.promises.readdir(d)) if (/^avantik-\d{4}-\d\d-\d\d\.log$/.test(f)) n += (await fs.promises.stat(path.join(d, f)).catch(() => ({ size: 0 }))).size;
+  return n;
+}
+/** apaga os arquivos de registro do Avantik, mantendo a pasta intacta */
+export function clearLogs() {
+  const d = logDir(); if (!fs.existsSync(d)) return;
+  for (const f of fs.readdirSync(d)) if (/^avantik-\d{4}-\d\d-\d\d\.log$/.test(f)) fs.rmSync(path.join(d, f), { force: true });
+  opened = '';
+}
 function log(e: AvantikError, level: Level) {
   const key = e.code + e.detail, now = Date.now(); if (now - (last.get(key) || 0) < 3000) return; if (last.size > 200) last.clear(); last.set(key, now); // o mesmo erro a cada quadro vira uma linha só
   const stack = e.code === 'APP-001' ? String(e.stack || '').split('\n').filter(l => /^\s*at /.test(l)).slice(0, 6).map(l => '\n    ' + clean(l.trim())).join('') : '';
