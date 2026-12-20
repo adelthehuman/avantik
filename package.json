@@ -1,7 +1,7 @@
 {
   "name": "avantik",
   "productName": "Avantik",
-  "version": "0.8.2",
+  "version": "0.8.3",
   "description": "Editor de vídeo e motion graphics para Mac e Windows",
   "main": "dist/main.js",
   "private": true,
