@@ -10,6 +10,11 @@ const api = {
   saveText: (name: string, text: string) => ipcRenderer.invoke('saveText', name, text) as Promise<string | null>,
   readProject: (p: string) => ipcRenderer.invoke('readProject', p),
   relink: (file: string | null, paths: string[]) => ipcRenderer.invoke('relink', file, paths),
+  checkMissing: (paths: string[]) => ipcRenderer.invoke('checkMissing', paths) as Promise<string[]>,
+  pickRelinkFile: (oldPath: string, kind: string) => ipcRenderer.invoke('pickRelinkFile', oldPath, kind) as Promise<string | null>,
+  searchRelinkFolder: (missingNames: string[]) => ipcRenderer.invoke('searchRelinkFolder', missingNames) as Promise<{ folder: string; found: Record<string, string> } | null>,
+  scanRelinkFolder: (folder: string, missingNames: string[]) => ipcRenderer.invoke('scanRelinkFolder', folder, missingNames) as Promise<Record<string, string>>,
+  packageProject: (text: string, suggest?: string) => ipcRenderer.invoke('packageProject', text, suggest) as Promise<{ path: string; files: number; missing: string[] } | null>,
   findProject: (p: string) => ipcRenderer.invoke('findProject', p),
   saveProject: (file: string | null, text: string, suggest?: string) => ipcRenderer.invoke('saveProject', file, text, suggest),
   /** novo caminho, ou { exists: true } / { bad: true } quando o nome não pode */
@@ -26,6 +31,7 @@ const api = {
   prepare: (p: string, o: any = {}) => ipcRenderer.invoke('prepare', p, o),
   track: (p: string) => ipcRenderer.invoke('track', p),
   sound: (p: string) => ipcRenderer.invoke('sound', p),
+  loudness: (p: string, at: number, dur: number) => ipcRenderer.invoke('loudness', p, at, dur),
   readAt: (p: string, off: number, len: number) => ipcRenderer.invoke('readAt', p, off, len),
   hdrLut: (k: string) => ipcRenderer.invoke('hdrLut', k),
   openLUT: () => ipcRenderer.invoke('openLUT'),
@@ -41,6 +47,11 @@ const api = {
   setLang: (lang: string) => ipcRenderer.invoke('setLang', lang),
   /** tamanho da interface: 1 é o normal */
   setZoom: (f: number) => webFrame.setZoomFactor(f),
+  /** captura o retângulo do palco (em pixels CSS, já ajustado pelo zoom) para os escopos de vídeo */
+  captureStage: (r: { x: number; y: number; width: number; height: number }, maxW = 320) => {
+    const z = webFrame.getZoomFactor() || 1;
+    return ipcRenderer.invoke('captureStage', { x: r.x * z, y: r.y * z, width: r.width * z, height: r.height * z }, maxW) as Promise<{ w: number; h: number; bgra: Uint8Array } | null>;
+  },
   onVoiceProgress: (cb: (file: string, n: number) => void) => { ipcRenderer.removeAllListeners('voiceProgress'); ipcRenderer.on('voiceProgress', (_e, f, n) => cb(f, n)) },
   whisperStatus: () => ipcRenderer.invoke('whisperStatus'),
   whisperSetup: () => ipcRenderer.invoke('whisperSetup'),
@@ -56,6 +67,13 @@ const api = {
   matteInfo: (file: string, quality: string) => ipcRenderer.invoke('matteInfo', file, quality),
   matteFrame: (file: string, quality: string, t: number) => ipcRenderer.invoke('matteFrame', file, quality, t),
   onMatte: (cb: (pct: number, file: string) => void) => ipcRenderer.on('matteProgress', (_e, pct, file) => cb(pct, file)),
+  /** fluxo óptico (2× quadros via Apple Vision), só no Mac */
+  flowBuild: (file: string, start: number, end: number) => ipcRenderer.invoke('flowBuild', file, start, end),
+  flowReady: (file: string, start: number, end: number) => ipcRenderer.invoke('flowReady', file, start, end),
+  flowCancel: () => ipcRenderer.invoke('flowCancel'),
+  reverseMedia: (file: string, start: number, dur: number, isAudioOnly: boolean) => ipcRenderer.invoke('reverseMedia', file, start, dur, isAudioOnly),
+  upscaleMedia: (file: string, kind: 'image' | 'video', factor: number) => ipcRenderer.invoke('upscaleMedia', file, kind, factor),
+  onFlow: (cb: (pct: number, file: string) => void) => { ipcRenderer.removeAllListeners('flowProgress'); ipcRenderer.on('flowProgress', (_e, pct, file) => cb(pct, file)) },
   isMac: () => process.platform === 'darwin',
   quit: () => ipcRenderer.invoke('finishQuit'),
   clearCache: () => ipcRenderer.invoke('clearCache'),
@@ -63,6 +81,7 @@ const api = {
   openSVG: () => ipcRenderer.invoke('openSVG'),
   chooseOut: (ext: string, perRow: boolean, name?: string, near?: string) => ipcRenderer.invoke('chooseOut', ext, perRow, name, near),
   exportVideo: (json: string, out: string, opts: any) => ipcRenderer.invoke('exportVideo', json, out, opts),
+  extractFrame: (json: string, at: number, projFile: string | null) => ipcRenderer.invoke('extractFrame', json, at, projFile),
   cancelExport: () => ipcRenderer.invoke('cancelExport'),
   onProgress: (cb: (f: number, n: number) => void) => { ipcRenderer.removeAllListeners('exportProgress'); ipcRenderer.on('exportProgress', (_e, f, n) => cb(f, n)) },
   pcm: async (p: string, at: number, dur: number, speed: number, vari: boolean) => { const b = await ipcRenderer.invoke('pcm', p, at, dur, speed, vari); if (b.fault) return b; return new Float32Array(b.buffer.slice(b.byteOffset, b.byteOffset + (b.byteLength & ~7))) },

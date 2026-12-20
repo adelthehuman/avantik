@@ -60,21 +60,24 @@
  <button class="ib" id="bprev" aria-label="Previous frame"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M16 6v12L8 12z"/></svg></button>
  <button class="ib" id="play" aria-label="Play or pause"></button>
  <button class="ib" id="bnext" aria-label="Next frame"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 6v12l8-6z"/></svg></button>
+ <button id="bframe" title="Extract current frame as PNG to the media pool">Extract frame</button>
  <span id="time">00:00.00</span>
  <div id="vu" role="meter" aria-label="Mix level" aria-valuemin="-48" aria-valuemax="6" aria-valuenow="-48" title="Level of the mix after every clip. 0 dB is full. Above that it clips."><span class="trk"><b class="fill"></b><b class="hold"></b><b class="zero"></b></span><em class="clip">CLIP</em><output>−∞</output></div>
  <label><input type="checkbox" id="loop" checked> Loop</label>
  <span class="sp"></span>
  <button id="bmb" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="16" cy="12" r="5.500" fill="currentColor" stroke="none"/><path d="M2 8h6M4 12h4M2 16h6"/></svg>Motion blur</button>
  <button id="bselect" aria-pressed="true" title="Selection tool (V)">Selection</button>
- <button id="bblade" aria-pressed="false" title="Blade tool (C). Click a clip to split only that clip">Blade</button>
+ <button id="bblade" aria-pressed="false" title="Blade tool (C). Click a clip to split only that clip. ⇧ click splits all tracks there"><svg viewBox="0 0 24 24" fill="currentColor" fill-rule="evenodd" aria-hidden="true"><path d="M9 1H15Q16 1 16 2V3H17.5Q19 3 19 4.5V19.5Q19 21 17.5 21H16V22Q16 23 15 23H9Q8 23 8 22V21H6.5Q5 21 5 19.5V4.5Q5 3 6.5 3H8V2Q8 1 9 1ZM9.6 3.6H14.4V4.7H12.7V5.5L14.1 6.8L12.8 8H15V9.1H12.8V9.8A2.35 2.35 0 0 1 12.8 14.2V14.9H15V16H12.8L14.1 17.2L12.7 18.5V19.3H14.4V20.4H9.6V19.3H11.3V18.5L9.9 17.2L11.2 16H9V14.9H11.2V14.2A2.35 2.35 0 0 1 11.2 9.8V9.1H9V8H11.2L9.9 6.8L11.3 5.5V4.7H9.6Z"/></svg>Blade</button>
  <button id="bsplit" title="Split at the playhead (S). ⇧C splits all tracks">Split</button>
- <button id="bdup" title="Duplicate (⌘D)">Duplicate</button>
+ <button id="bdup" title="Duplicate forward on the same track (⌘D)">Duplicate forward</button>
+ <button id="bdupl" title="Duplicate on another track at the same time (⇧⌘D)">Duplicate to layer</button>
  <button id="bnest" title="Put the selected clips in a timeline of their own (⌥G)">Nest</button>
  <button id="bdel" title="Delete (Delete)">Delete</button>
  <button id="bripple" title="Delete and pull the following clips back (⇧Delete)">Ripple delete</button>
  <button id="blink" aria-pressed="false" title="Other tracks follow the first video track: a clip that starts inside a V1 clip moves with it, and is removed when that media clip is removed">Link</button>
  <button id="bpack" aria-pressed="false" title="Keep the first video track packed while it has media. A clip that would overlap lands on a new track of its type">No gaps</button>
  <button id="bgraph" aria-pressed="false" title="Graph editor (G)">Graph</button>
+ <button id="bscopes" aria-pressed="false" title="Floating Video Scopes (Vectorscope, Waveform, RGB Parade, Histogram)">Scopes</button>
  <label for="zoom">Zoom <input type="range" id="zoom" min="2" max="400" value="90"></label>
 </div>
 
@@ -111,6 +114,21 @@
 <div id="toast" role="status"></div>
 <div id="ctx" role="menu" hidden></div>
 <div id="find" hidden><div class="findbox"><input id="findq" type="search" placeholder="Search media, favorites and presets" aria-label="Search assets"><div id="findk"></div><div id="findl"></div></div></div>
+<div id="scopes" hidden role="region" aria-label="Video scopes">
+ <div id="scphdr" title="Drag to move">
+  <span class="scpt">Scopes</span>
+  <div class="scpm" role="group" aria-label="Scope view">
+   <button type="button" data-scpmode="quad" aria-pressed="true">Quad</button>
+   <button type="button" data-scpmode="vector" aria-pressed="false">Vector</button>
+   <button type="button" data-scpmode="wave" aria-pressed="false">Luma</button>
+   <button type="button" data-scpmode="parade" aria-pressed="false">Parade</button>
+   <button type="button" data-scpmode="hist" aria-pressed="false">Hist</button>
+  </div>
+  <span id="scpwarn" title="Move this panel off the preview for an unobstructed reading" hidden>Over preview</span>
+  <button type="button" id="scpx" class="ib" aria-label="Close scopes" title="Close">×</button>
+ </div>
+ <div class="scpb"><canvas id="scpcv"></canvas><i id="scprs" title="Drag to resize"></i></div>
+</div>
 <script src="editor.js"></script>
 </body>
 </html>

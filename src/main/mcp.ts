@@ -39,7 +39,7 @@ const real = (f: string) => { try { return fs.realpathSync(f).toLowerCase() } ca
 /** confere onde gravar: pasta que existe, extensão certa, e nada é substituído sem a pessoa ter concordado */
 function target(a: any, exts: string[], dir: string, stem: string, keep: string[]): string {
   if (!a.path) { for (let i = 1; i < 10000; i++) { const f = path.join(dir, `${stem}${i > 1 ? ` (${i - 1})` : ''}.${exts[0]}`); if (!fs.existsSync(f)) return f } throw new Refuse('Too many files with that name already exist in the folder.') }
-  let f = full(a.path, dir); const ext = path.extname(f).slice(1).toLowerCase(); if (!exts.includes(ext)) { if (/^(mp4|mov|json|srt|txt|m4v|mkv|webm|avi|gif)$/.test(ext)) throw new Refuse(`This file must end in .${exts.join(' or .')}.`); f += '.' + exts[0] }
+  let f = full(a.path, dir); const ext = path.extname(f).slice(1).toLowerCase(); if (!exts.includes(ext)) { if (/^(mp4|mov|json|avntk|srt|txt|m4v|mkv|webm|avi|gif)$/.test(ext)) throw new Refuse(`This file must end in .${exts.join(' or .')}.`); f += '.' + exts[0] }
   const d = path.dirname(f); if (!fs.existsSync(d) || !fs.statSync(d).isDirectory()) throw new Refuse(`The folder ${d} does not exist.`);
   if (!fs.existsSync(f)) return f; if (fs.statSync(f).isDirectory()) throw new Refuse(`${f} is a folder.`);
   if (keep.some(k => real(k) === real(f))) throw new Refuse(`${path.basename(f)} is used in this project and cannot be replaced. Choose another name.`);
@@ -48,12 +48,22 @@ function target(a: any, exts: string[], dir: string, stem: string, keep: string[
 /** troca os caminhos do pedido pelos conferidos */
 async function paths(tool: string, a: any): Promise<any> {
   if (tool === 'import_media') return { paths: [...new Set(a.paths.map((p: string) => { const f = full(p, null); hide([f]); if (!fs.existsSync(f)) throw new Refuse(`There is no file at ${f}.`); if (!fs.statSync(f).isFile()) throw new Refuse(`${f} is a folder. Pass the files inside it.`); return f }))] };
+  if (tool === 'clip_action') {
+    if (a.action !== 'relink') return a;
+    if (!a.path) throw new Refuse('relink needs path (a replacement file with id, or a folder to search recursively).');
+    const f = full(a.path, null); hide([f]);
+    if (!fs.existsSync(f)) throw new Refuse(`There is no file or folder at ${f}.`);
+    const st = fs.statSync(f);
+    if (a.id && !st.isFile()) throw new Refuse(`${f} is a folder. Omit id to search a folder recursively, or pass a file path with id.`);
+    if (!a.id && !st.isDirectory()) throw new Refuse(`${f} is a file. Pass the media id to relink one file, or pass a folder path to search recursively.`);
+    return { ...a, path: f, isDir: st.isDirectory() };
+  }
   const w = await ask('where', {}), named = typeof w.name === 'string' ? cleanName(w.name) : '';
-  const stem = named || (w.file ? path.basename(w.file).replace(/(\.anim)?\.json$/i, '') : '') || 'Untitled', beside = w.file && fs.existsSync(path.dirname(w.file)) ? path.dirname(w.file) : app.getPath('videos');
+  const stem = named || (w.file ? path.basename(w.file).replace(/((\.anim)?\.json|\.avntk)$/i, '') : '') || 'Untitled', beside = w.file && fs.existsSync(path.dirname(w.file)) ? path.dirname(w.file) : app.getPath('videos');
   if (tool === 'save_project') {
     if (!a.path) { if (!w.file) throw new Refuse('This project was never saved. Pass a path, or a name to use the projects folder.'); return { path: w.file } }
-    if (w.file && real(full(/\.json$/i.test(a.path) ? a.path : a.path + '.json', projects())) === real(w.file)) return { path: w.file }; // o arquivo do próprio projeto
-    const f = target(a, ['json'], projects(), stem, w.keep); if (/\.autosave\.json$/i.test(f)) throw new Refuse('That name is reserved for automatic backups.'); return { path: f };
+    if (w.file && real(full(/\.(json|avntk)$/i.test(a.path) ? a.path : a.path + '.json', projects())) === real(w.file)) return { path: w.file }; // o arquivo do próprio projeto
+    const f = target(a, ['json', 'avntk'], projects(), stem, w.keep); if (/\.autosave\.json$/i.test(f)) throw new Refuse('That name is reserved for automatic backups.'); return { path: f };
   }
   if (tool === 'export_video') {
     if (a.size !== undefined && !(a.size >= 144 && a.size <= 4320)) throw new Refuse('size must be from 144 to 4320.'); if (a.fps !== undefined && !(a.fps >= 1 && a.fps <= 120)) throw new Refuse('fps must be from 1 to 120.');
@@ -68,7 +78,7 @@ async function writeCaptions(a: any): Promise<string> {
   hide([a.path]); try { fs.writeFileSync(a.path, q[a.format as 'srt' | 'txt']) } catch (e) { throw AvantikError.from(e, 'EXP-009') }
   return `Saved ${q.n} texts from ${q.name} in ${a.path}${L.length > 1 ? `\nOther tracks with texts: ${L.filter(x => x !== q).map(x => `${x.name} (${x.n})`).join(', ')}` : ''}`;
 }
-const FILES = new Set(['import_media', 'save_project', 'export_video', 'export_captions']);
+const FILES = new Set(['import_media', 'save_project', 'export_video', 'export_captions', 'clip_action']);
 async function run(tool: string, args: any): Promise<Answer> {
   const T = TOOLS.find(t => t.name === tool);
   try {

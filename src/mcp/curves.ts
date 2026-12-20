@@ -1,6 +1,6 @@
 // Uma escrita só de keyframes, usada por set_keyframes, add_clips, batch_edit e animate.
 // Planeja tudo antes de mudar o clipe, para um pedido inválido não deixar curva pela metade.
-import { Clip, Key, Bez, f3, kv } from '../engine/model';
+import { ANIM, Clip, EASES, Key, Bez, f3, kv } from '../engine/model';
 import { checkProp, rulesFor } from './spec';
 
 export interface InKey { t: number; v: any; ease?: string; bezier?: number[] }
@@ -18,10 +18,13 @@ export function readBez(raw: number[] | undefined, ease: string, no: (s: string)
 /** a curva nova, ou null para apagar. Não escreve no clipe */
 export function planCurve(c: Clip, prop: string, incoming: InKey[], mode: string | undefined, fps: number, no: (s: string) => never): Key[] | null {
   if (!(prop in rulesFor(c.type))) checkProp(c.type, prop, null);
+  if (!ANIM.includes(prop)) no(`"${prop}" cannot be keyframed. Call describe_properties to see animatable (*) properties.`);
   const snap = (v: number) => r6(Math.round(v * fps) / fps), near = (x: number, y: number) => Math.abs(x - y) < .5 / fps;
   const keys: Key[] = incoming.map(k => {
     if (typeof k.t !== 'number' || k.t < -E || k.t > c.dur + E) no(`Keyframe at ${k.t} s is outside clip ${c.id}, which lasts ${f3(c.dur)} s. Times start at the clip, not at the timeline.`);
-    const ease = k.ease || (k.bezier ? 'bezier' : 'smooth'), bz = readBez(k.bezier, ease, no), v = checkProp(c.type, prop, k.v)[1];
+    const ease = k.ease || (k.bezier ? 'bezier' : 'smooth');
+    if (!(ease in EASES)) no(`Unknown easing "${ease}". Use: ${Object.keys(EASES).join(', ')}.`);
+    const bz = readBez(k.bezier, ease, no), v = checkProp(c.type, prop, k.v)[1];
     const o: Key = { t: r6(Math.min(c.dur, Math.max(0, snap(k.t)))), v, e: ease }; if (bz) o.bz = bz; return o;
   });
   keys.forEach((k, i) => { if (keys.some((q, j) => j < i && near(q.t, k.t))) no(`Two keyframes of ${prop} fall on the same frame (${k.t} s).`) });

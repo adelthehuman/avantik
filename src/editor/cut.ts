@@ -1,5 +1,5 @@
 // Corte de um trecho em todas as pistas, com o espaço fechado. Usado pela conexão com o Claude (mcp.ts). Q e W só aparam (trimTo, em app.ts).
-import { Clip, isA, Key, onFrame, Project, rate, uid } from '../engine/model';
+import { Clip, hasRamp, isA, Key, onFrame, Project, sliceRamp, srcAt, uid } from '../engine/model';
 
 const E = 1e-4, r6 = (v: number) => +v.toFixed(6), clone = <T,>(o: T): T => JSON.parse(JSON.stringify(o));
 /** texto ou imagem de capa: até 0,2 s, no primeiro instante do vídeo */
@@ -20,7 +20,7 @@ export function cutRange(P: Project, a: number, b: number, o: Opts): CutReport {
   a = onFrame(a, P.fps); b = onFrame(b, P.fps);
   const d = b - a, at = (v: number) => onFrame(v, P.fps), map = (v: number) => v <= a ? v : v < b ? a : v - d;
   const gone = new Set<string>(), add: Clip[] = [], split: string[] = [], short: string[] = [], covers = P.clips.filter(c => c !== o.main && isCover(c));
-  const cutIn = (c: Clip, n: number) => { c.start = r6(c.start + n); c.dur = r6(c.dur - n); c.srcIn = r6((c.srcIn || 0) + n * rate(c)); for (const K of Object.values(c.kf)) for (const q of K) q.t = r6(q.t - n) };
+  const cutIn = (c: Clip, n: number) => { const d0 = c.dur; c.srcIn = r6(srcAt(c, n)); if (hasRamp(c)) c.ramp = sliceRamp(c.ramp!, n, d0); c.start = r6(c.start + n); c.dur = r6(c.dur - n); for (const K of Object.values(c.kf)) for (const q of K) q.t = r6(q.t - n) };
   for (const c of P.clips) {
     const s = c.start, e = s + c.dur; if (o.locked(c) || e <= a + E || (covers.includes(c) && a < E)) continue;
     if (s >= b - E) { c.start = at(s - d); c.dur = r6(at(e - d) - c.start); continue }
@@ -28,7 +28,7 @@ export function cutRange(P: Project, a: number, b: number, o: Opts): CutReport {
       const L = a - s > E, R = e - b > E; if (!L && !R) { gone.add(c.id); continue }
       const r = R ? (L ? clone(c) : c) : null;
       if (r) { cutIn(r, b - s); r.start = a; r.dur = r6(at(e - d) - a); if (L) { r.id = uid(); r.inA = { k: 'none', d: r.inA.d }; r.p.fi = 0; delete r.trans; add.push(r); split.push(c.id, r.id) } else short.push(c.id) }
-      if (L) { c.dur = r6(a - s); if (R) { c.outA = { k: 'none', d: c.outA.d }; c.p.fo = 0 } else short.push(c.id) } continue;
+      if (L) { const d0 = c.dur; c.dur = r6(a - s); if (hasRamp(c)) c.ramp = sliceRamp(c.ramp!, 0, c.dur); void d0; if (R) { c.outA = { k: 'none', d: c.outA.d }; c.p.fo = 0 } else short.push(c.id) } continue;
     }
     const ns = map(s), ne = map(e); if (ne - ns < E) { gone.add(c.id); continue }
     if (s < a - E) for (const k in c.kf) { const K = new Map<number, Key>(); for (const q of c.kf[k]) { const v = r6(map(s + q.t) - s); K.set(v, { ...q, t: v }) } c.kf[k] = [...K.values()] }

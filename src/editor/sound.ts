@@ -19,18 +19,23 @@ export function makeSound(X: Ctx) {
   const prep = (c: HTMLCanvasElement) => { const w = c.clientWidth, h = c.clientHeight, d = devicePixelRatio || 1; if (c.width !== Math.round(w * d) || c.height !== Math.round(h * d)) { c.width = Math.round(w * d); c.height = Math.round(h * d) } const g = c.getContext('2d')!; g.setTransform(d, 0, 0, d, 0, 0); g.clearRect(0, 0, w, h); g.font = '11px Inter,system-ui'; return { g, w, h } };
   const dots = (c: Clip, w: number, h: number) => BANDS.map(([t, f, g], i) => { const F = c.p[f] || (t === 'highpass' ? FMIN : FMAX); return { i, x: clamp(xOf(F, w), 7, w - 7), y: g ? yOf(clamp(c.p[g], -GMAX, GMAX), h) : h - 10 } });
   let drag = -1, hov = -1;
+  let fftBuf = new Float32Array(0), freqBuf = new Float32Array(0), freqW = 0, eqSig = '', eqRes: Float32Array | null = null;
   function eq(c: Clip) {
     const el = cv('eqg'); if (!el || !el.clientWidth) return; const { g, w, h } = prep(el), on = c.p.eqOn;
     g.strokeStyle = 'rgba(255,255,255,.09)'; g.fillStyle = '#9c9ca3'; g.lineWidth = 1;
     for (const [f, l] of [[100, '100'], [1000, '1k'], [10000, '10k']] as const) { const x = xOf(f, w); g.beginPath(); g.moveTo(x, 0); g.lineTo(x, h); g.stroke(); g.fillText(l, x + 3, h - 4) }
     for (const d of [-12, 0, 12]) { const y = yOf(d, h); g.beginPath(); g.moveTo(0, y); g.lineTo(w, y); g.stroke(); g.fillText((d > 0 ? '+' : '') + d, 3, y - 3) }
     const an = X.playing() ? X.rig.of(X.media(c))?.an : null;
-    if (an) { // espectro do som já equalizado
-      const b = new Float32Array(an.frequencyBinCount); an.getFloatFrequencyData(b); const hz = an.context.sampleRate / an.fftSize;
-      g.beginPath(); g.moveTo(0, h); for (let x = 0; x <= w; x += 2) { const i0 = Math.floor(fOf(x, w) / hz), i1 = Math.max(i0 + 1, Math.floor(fOf(x + 2, w) / hz)); let m = -120; for (let i = i0; i < i1 && i < b.length; i++) m = Math.max(m, b[i]); g.lineTo(x, h - clamp((m + 100) / 80, 0, 1) * h) } g.lineTo(w, h); g.fillStyle = 'rgba(47,143,78,.45)'; g.fill();
+    if (an) { // espectro do som já equalizado (buffer reutilizado sem alocar a cada quadro)
+      if (fftBuf.length !== an.frequencyBinCount) fftBuf = new Float32Array(an.frequencyBinCount);
+      an.getFloatFrequencyData(fftBuf); const hz = an.context.sampleRate / an.fftSize;
+      g.beginPath(); g.moveTo(0, h); for (let x = 0; x <= w; x += 2) { const i0 = Math.floor(fOf(x, w) / hz), i1 = Math.max(i0 + 1, Math.floor(fOf(x + 2, w) / hz)); let m = -120; for (let i = i0; i < i1 && i < fftBuf.length; i++) m = Math.max(m, fftBuf[i]); g.lineTo(x, h - clamp((m + 100) / 80, 0, 1) * h) } g.lineTo(w, h); g.fillStyle = 'rgba(47,143,78,.45)'; g.fill();
     }
-    const n = Math.ceil(w), fr = new Float32Array(n).map((_, i) => fOf(i, w)), cu = eqCurve(c.p, fr);
-    g.beginPath(); cu.forEach((v, i) => g.lineTo(i, yOf(v, h))); g.strokeStyle = on ? '#875bff' : '#6b6b76'; g.lineWidth = 2; g.stroke();
+    const n = Math.ceil(w);
+    if (freqW !== n) { freqW = n; freqBuf = new Float32Array(n); for (let i = 0; i < n; i++) freqBuf[i] = fOf(i, w); eqSig = '' }
+    const sig = `${n}|${c.p.hpF},${c.p.loF},${c.p.loG},${c.p.m1F},${c.p.m1G},${c.p.m1Q},${c.p.m2F},${c.p.m2G},${c.p.m2Q},${c.p.hiF},${c.p.hiG},${c.p.lpF}`;
+    if (sig !== eqSig || !eqRes) { eqSig = sig; eqRes = eqCurve(c.p, freqBuf) }
+    g.beginPath(); eqRes.forEach((v, i) => g.lineTo(i, yOf(v, h))); g.strokeStyle = on ? '#875bff' : '#6b6b76'; g.lineWidth = 2; g.stroke();
     for (const d of dots(c, w, h)) { g.beginPath(); g.arc(d.x, d.y, d.i === drag || d.i === hov ? 7 : 5, 0, 7); g.fillStyle = on ? DOT[d.i] : '#6b6b76'; g.fill(); g.strokeStyle = '#171719'; g.lineWidth = 1.5; g.stroke() }
     const H = document.getElementById('eqh')!, k = drag >= 0 ? drag : hov, s = k < 0 ? 'Drag the points. The mouse wheel changes how wide the mids are.' : `${NAMES[k]}: ${c.p[BANDS[k][1]] ? Math.round(c.p[BANDS[k][1]]) + ' Hz' : 'off'}${BANDS[k][2] ? `, ${n1(c.p[BANDS[k][2]!])} dB` : ''}${BANDS[k][3] ? `, Q ${n1(c.p[BANDS[k][3]!])}` : ''}`;
     const T = tr(s); if (H.textContent !== T) H.textContent = T; // já na língua da tela

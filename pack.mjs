@@ -44,6 +44,14 @@ set_('CFBundleName', productName); set_('CFBundleDisplayName', productName);
 set_('CFBundleIdentifier', 'local.avantik'); set_('CFBundleIconFile', 'editor.icns');
 set_('CFBundleShortVersionString', version); set_('CFBundleVersion', version);
 set_('LSMinimumSystemVersion', '27.2'); // o mesmo do ffmpeg, do Whisper e dos programas em Swift: antes disso o macOS avisa em vez de abrir pela metade
+// associa pacotes .avntk ao Avantik no Finder
+run('plutil', ['-replace', 'CFBundleDocumentTypes', '-json', JSON.stringify([{
+  CFBundleTypeName: 'Avantik Project Package',
+  CFBundleTypeRole: 'Editor',
+  CFBundleTypeExtensions: ['avntk'],
+  CFBundleTypeIconFile: 'editor.icns',
+  LSHandlerRank: 'Owner',
+}]), plist]);
 try { run('plutil', ['-remove', 'CFBundleIconName', plist], { stdio: 'ignore' }) } catch { }
 try { run('plutil', ['-remove', 'ElectronAsarIntegrity', plist], { stdio: 'ignore' }) } catch { }
 

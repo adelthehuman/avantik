@@ -15,11 +15,18 @@ interface Ctx {
   /** a língua mudou: traduz a janela e o menu */ lang(l: string): void;
   /** uma parte foi apagada: a interface esquece o que apontava para lá */ cleared(kind: string): void;
 }
-type Store = 'previews' | 'voice' | 'masks' | 'model' | 'engine';
+type Store = 'previews' | 'voice' | 'masks' | 'flow' | 'reverses' | 'upscales' | 'packages' | 'frames' | 'backups' | 'logs' | 'model' | 'engine';
 const STORES: [Store, string, string][] = [
-  ['previews', 'Preview copies', 'Light copies and extracted sound used to play the timeline. They are made again when you play.'],
+  ['previews', 'Preview copies', 'Light copies, thumbnails, waveforms and extracted sound used to play the timeline. They are made again when you play.'],
   ['voice', 'Voice isolation', 'Separated voice and background sound. Made again when a clip with Voice on needs them.'],
   ['masks', 'Person masks', 'Background removal masks. Clips with Person turned on lose the cutout until you make the mask again.'],
+  ['flow', 'Optical flow', 'Interpolated 2× frames made by Apple Vision for smooth slow motion. Made again when a clip needs them.'],
+  ['reverses', 'Reversed clips', 'Cached reversed video and audio clips.'],
+  ['upscales', 'Upscaled media', 'Cached 2× and 4× upscaled images and videos.'],
+  ['packages', 'Unpacked packages', 'Extracted media from opened .avntk project packages. Re-extracted when you open the package again.'],
+  ['frames', 'Extracted frames', 'PNG frames extracted from unsaved projects. Saved projects keep frames next to the project file.'],
+  ['backups', 'Recovery backups', 'Old discarded recovery snapshots kept in case you changed your mind.'],
+  ['logs', 'Log files', 'Local diagnostic logs used when reporting a bug.'],
 ];
 const MODELS: [Store, string, string][] = [
   ['model', 'Whisper model', 'large-v3-turbo, used for Whisper captions. Downloaded again the next time you generate captions.'],
@@ -56,12 +63,26 @@ export function openSettings(X: Ctx) {
     return box;
   };
   const caches = rows(STORES), models = rows(MODELS);
+  const allBtn = el('button', '', 'Clear all caches') as HTMLButtonElement;
+  allBtn.onclick = async () => {
+    allBtn.disabled = true;
+    try {
+      const res: { busy: boolean } = await api.clearStore('all');
+      if (res.busy) X.toast('Wait for the export to finish');
+      else { for (const k of ['previews', 'voice', 'masks', 'flow']) X.cleared(k); X.toast('Cache cleared') }
+    } catch (e) { showError(e, 'APP-008') }
+    await measure();
+  };
+  const allRow = el('div', 'acts sm'); allRow.append(allBtn);
   const measure = async () => {
     try {
       const s: Record<Store, number> = await api.storage();
+      let cacheTotal = 0;
+      for (const [k] of STORES) cacheTotal += s[k] || 0;
+      allBtn.disabled = !cacheTotal;
       for (const r of [...caches.children, ...models.children] as HTMLElement[]) { const n = s[r.dataset.store as Store] || 0; r.querySelector('.amt')!.textContent = size(n); (r.querySelector('button') as HTMLButtonElement).disabled = !n }
     } catch (e) { showError(e, 'APP-008') }
   };
-  X.dialog('Settings', [lang, sz, el('h3', 'sett', 'Storage'), caches, el('h3', 'sett', 'Downloaded models'), models], [['Close', X.closeDlg, true]]);
+  X.dialog('Settings', [lang, sz, el('h3', 'sett', 'Storage'), caches, allRow, el('h3', 'sett', 'Downloaded models'), models], [['Close', X.closeDlg, true]]);
   void measure();
 }

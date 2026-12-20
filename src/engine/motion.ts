@@ -1,24 +1,26 @@
 // Motion blur e máscaras. As duas coisas dependem do valor exato das animações em instantes que não são
 // o da tela, então cada clipe ganha uma "pose" (anim.ts): os mesmos movimentos em números, em qualquer
 // instante. O motor desenha as duas depois das animações, e tudo sai igual na prévia e na exportação.
-import { Clip, Project, Hom, byId, homAp, homMul, topOf, MASKK } from './model';
-import { clipShake } from './count';
+import { Clip, Project, Hom, byId, homAp, homMul, topOf, MASKK, liveSpan, transHold, transAt } from './model';
+import { clipShake, hasShakeBlur } from './count';
 import { pathD } from './path';
 import type { Entry } from './engine';
 
-export const FXCHAIN = 'blur(calc(var(--blur)*1px)) brightness(var(--bri)) contrast(var(--con)) saturate(var(--sat)) hue-rotate(calc(var(--hue)*1deg)) grayscale(var(--gry)) var(--shadow,)';
+export const FXCHAIN = 'blur(calc(var(--blur)*1px)) brightness(var(--bri)) brightness(var(--flk,1)) contrast(var(--con)) saturate(var(--sat)) hue-rotate(calc(var(--hue)*1deg)) grayscale(var(--gry)) sepia(var(--sep,0)) invert(var(--inv,0)) var(--shadow,)';
 export const POSE = new Set(['x', 'y', 'rotation', 'scale', 'z', 'rotationX', 'rotationY', 'width', 'height', 'fontSize', '--pp', ...MASKK]);
 const able = (c: Clip) => c.type !== 'null' && c.type !== 'fx' && c.type !== 'audio';
 export const usesMask = (c: Clip) => !!c.p.mask && (able(c) || c.type === 'fx');
 export const usesBlur = (c: Clip) => !!c.p.mb && able(c);
-export const needsPose = (P: Project) => P.clips.some(c => usesMask(c) || usesBlur(c));
+export const hasTrans = (P: Project, c: Clip) => { if (!able(c)) return false; const h = transHold(P, c); return h.pre > 1e-4 || h.post > 1e-4 };
+export const needsPose = (P: Project) => P.clips.some(c => usesMask(c) || usesBlur(c) || hasTrans(P, c) || hasShakeBlur(P, c));
 
 type Get = (id: string) => Entry | undefined;
 type Pose = Record<string, number>;
-/** pose no instante amostrado, com o tremor daquele instante (não o do quadro atual) */
+/** pose no instante amostrado, com o tremor e a transição daquele instante (não os do quadro atual) */
 const at = (P: Project, e: Entry, t: number): Pose => {
-  const o = e.pt!.at(t), s = clipShake(P, e.c, t);
+  const o = e.pt!.at(t), s = clipShake(P, e.c, t), tr = transAt(P, e.c, t);
   if (s) { o.x += s.x; o.y += s.y; o.rotation += s.r }
+  if (tr.on) { o.x += tr.dx; o.y += tr.dy; o.rotation += tr.rot; o.scale *= tr.s }
   return o;
 };
 
@@ -33,7 +35,7 @@ function hom(P: Project, get: Get, d3: Set<string>, c: Clip, t: number): { H: Ho
     return { H, p };
   }
   let M = new DOMMatrix();
-  for (const [q, o] of chain) { const s = o.scale || 1e-4; M = M.translate(o.x, o.y, o.z).rotateAxisAngle(0, 0, 1, o.rotation).rotateAxisAngle(0, 1, 0, o.rotationY).rotateAxisAngle(1, 0, 0, o.rotationX).scale(s, s, s).translate(0, 0, q.X ? +q.c.p.th / 2 : 0) }
+  for (const [q, o] of chain) { const s = o.scale || 1e-4; M = M.translate(o.x, o.y, o.z).rotateAxisAngle(0, 0, 1, o.rotation).rotateAxisAngle(0, 1, 0, o.rotationY).rotateAxisAngle(1, 0, 0, o.rotationX).scale(s, s, s).translate(0, 0, q.x3d ? +q.c.p.th / 2 : 0) }
   const top = topOf(P, c), o = chain[0][1], own = top.p.pvo !== 'comp', ox = own ? o.x : P.W / 2, oy = own ? o.y : P.H / 2, q = Math.max(60, o['--pp']);
   const V = new DOMMatrix().translate(ox, oy).multiply(new DOMMatrix([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, -1 / q, 0, 0, 0, 1])).translate(-ox, -oy).multiply(M);
   return { H: [V.m11, V.m21, V.m41, V.m12, V.m22, V.m42, V.m14, V.m24, V.m44], p };
@@ -92,7 +94,8 @@ function affine(H: Hom, pts: [number, number][]): number[] {
 
 /** motion blur: várias cópias do conteúdo, cada uma na posição de um instante do obturador, somadas com peso igual */
 export function blur(P: Project, get: Get, d3: Set<string>, e: Entry, t: number) {
-  const { c, V } = e, w2 = .25 * (c.p.mbA ?? 1) / P.fps; let a = Math.max(c.start, t - w2), b = Math.min(c.start + c.dur, t + w2);
+  const { c, V } = e, [la, lb] = liveSpan(P, c), amp = usesBlur(c) ? (c.p.mbA ?? 1) : 1;
+  const w2 = .25 * amp / P.fps; let a = Math.max(la, t - w2), b = Math.min(lb, t + w2);
   for (const q of cuts(P, c)) { if (q <= t + 1e-4) a = Math.max(a, q + 1e-4); else b = Math.min(b, q - 1e-4) }
   if (b - a < 1e-4) return stopBlur(e);
   const R = hom(P, get, d3, c, t), I = R && invH(R.H); if (!R || !I) return stopBlur(e);
@@ -104,9 +107,9 @@ export function blur(P: Project, get: Get, d3: Set<string>, e: Entry, t: number)
   const S = TT.map(k => { const H = plane(a + (b - a) * k)!; return pts.map(([x, y]) => homAp(H, x, y)) }), L = pts.map(() => 0); let dx = 0, dy = 0;
   for (let i = 1; i < TT.length; i++) for (let j = 0; j < M; j++) { const x = Math.abs(S[i][j][0] - S[i - 1][j][0]), y = Math.abs(S[i][j][1] - S[i - 1][j][1]); L[j] += Math.hypot(x, y); dx += x / M; dy += y / M }
   const D = Math.max(...L), k0 = Math.max(1e-3, Math.hypot(R.H[0], R.H[3]) / R.H[8]); if (!(D > 1.2)) return stopBlur(e); // menos que isso não se vê
-  // volume 3D não pode ser copiado: borrão na direção do movimento
-  if (e.X) {
-    const el = e.pv && !e.kids ? e.pv : null; if (!el) return stopBlur(e);
+  // volume 3D extrudado: borrão na direção do movimento
+  if (e.x3d) {
+    const el = e.pv && !e.kids ? e.pv : e.x3d;
     const u = dirBlur(e, dx * .29, dy * .29);
     if (!e.bf) { e.bf = { el, was: el.style.filter }; el.style.filter = `${el.classList.contains('fx') ? FXCHAIN + ' ' : ''}${u}` } return;
   }

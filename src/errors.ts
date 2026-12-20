@@ -26,6 +26,7 @@ export const CATALOG = {
   'PRJ-008': ['The example could not be opened', 'The example project is missing from the app.', 'Reinstall Avantik.'],
   'PRJ-009': ['The disk is full', 'There was no room to save the project. Your changes are still open.', 'Free up some space and save again, or use File > Save As on another disk.'],
   'PRJ-010': ['The project could not be renamed', 'Avantik could not change the file name. The project is still open under the old name.', 'Close anything that has the file open, or use File > Save As.'],
+  'PRJ-011': ['The package was not replaced', 'Files extracted from this package were cleared, and saving now would remove them from it. Your changes are still open.', 'Use File > Save As to keep your changes in a .json, then open the .avntk again to bring its files back.'],
 
   'MED-001': ['Media not found', 'A file used in this project is no longer in its folder.', 'Put it back, or put a copy in the same folder as the project and open the project again.'],
   'MED-002': ['Format not recognized', 'Avantik does not know how to open this kind of file.', 'Convert it to MP4, MOV, MP3, WAV, PNG or JPG and import it again.'],
@@ -38,6 +39,7 @@ export const CATALOG = {
   'MED-009': ['The file changed while in use', 'The file was replaced, cut short or disconnected while Avantik was reading it.', 'Wait for the copy or download to finish, reconnect the disk and open the project again.'],
   'MED-010': ['The mask could not be made', 'Avantik could not separate the person from the background.', 'Try Balanced, or another file. Making a person mask works on a Mac.'],
   'MED-011': ['The movement could not be tracked', 'Avantik could not follow the face or the object in this video.', 'Try again with the playhead on a frame where it is sharp and fully visible. Tracking works on a Mac.'],
+  'MED-012': ['Optical flow could not be generated', 'Avantik could not synthesize intermediate frames for this video.', 'Try again or turn off Optical flow. Optical flow works on a Mac with Apple Vision.'],
 
   'AUD-001': ['The sound could not be read', 'The picture works, but the sound of this file does not play in the preview.', 'Convert the sound to AAC or WAV and import the file again.'],
   'AUD-002': ['The waveform could not be drawn', 'The clip shows without its waveform on the timeline.', 'Nothing to do. If the clip is also silent, convert the sound to WAV.'],
@@ -45,6 +47,7 @@ export const CATALOG = {
   'AUD-004': ['The sound did not play', 'A clip could not play its sound in the preview.', 'Check the sound output in System Settings > Sound, then pause and play again.'],
   'AUD-005': ['The sound could not be mixed', 'The export stopped while preparing the sound.', 'Mute the audio clips one at a time to find the one that fails, then convert it to WAV.'],
   'AUD-006': ['The voice could not be separated', 'Avantik could not isolate or remove the voice in this clip, so it plays with its original sound.', 'Turn Voice off and on again. Separating the voice works on a Mac with macOS 13 or later.'],
+  'AUD-007': ['The sound level could not be measured', 'Avantik could not measure the loudness of this clip.', 'Check that the clip has audio, or convert it to WAV and import it again.'],
 
   'IMP-001': ['The LUT could not be used', 'The .cube file is incomplete or is not a 3D LUT.', 'Export the LUT again as a 3D .cube file with 33 or 65 points.'],
   'IMP-002': ['LUT not found', 'A LUT used in this project is no longer in its folder.', 'Put the .cube file back, or pick another LUT under Effects > Color and LUT.'],

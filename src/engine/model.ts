@@ -2,6 +2,7 @@
 // Tudo aqui é puro (sem DOM) para rodar no editor e no renderizador.
 
 import { Sub, pathD, parsePath, mapPath, normPath, roundRect } from './path';
+import { normExpr, normProc, type ProcItem } from './proc';
 
 /** alças de uma Bézier cúbica, no estilo CSS: x entre 0 e 1, y pode passar de 0 e 1 */
 export type Bez = [number, number, number, number];
@@ -12,9 +13,12 @@ export interface Clip {
   p: Record<string, any>; kf: Record<string, Key[]>; inA: Anim; outA: Anim;
   srcIn: number; media: string | null; parent?: string | null;
   /** velocidade de vídeo e áudio (1 = normal; ausente é 1): segundos de mídia por segundo de timeline */ speed?: number;
+  /** rampa de velocidade (curva de multiplicadores ao longo do clipe). Quando presente (>= 2 pontos), substitui `speed` */ ramp?: Key[];
   /** transição com o clipe anterior da mesma pista, centrada no corte. O som não cruza */ trans?: { k: string; d: number } | null;
   /** aninhado: qual sequência de P.nests ele mostra */ nest?: string;
   /** legenda do Whisper: cada palavra e quando ela é dita, em segundos desde o início do clipe. Só serve para dividir a legenda na palavra certa */ words?: [string, number, number][];
+  /** animação procedural empilhável (proc.ts) */ proc?: ProcItem[];
+  /** expressões matemáticas por propriedade (proc.ts) */ expr?: Record<string, string>;
   /** só em flat(), nunca no projeto salvo: o aninhado que contém o clipe, o quadro e a pista dele */ up?: Clip; fr?: [number, number]; tm?: TrackMeta;
 }
 /** conteúdo de um aninhado: uma timeline própria. Pode aparecer em mais de um clipe */
@@ -55,16 +59,21 @@ export const isVisual = (c: Clip) => c.type !== 'audio' && c.type !== 'null';
 
 // propriedades animáveis (keyframes)
 export const ANIM = ['x', 'y', 'w', 'h', 'rot', 'scale', 'op', 'fill', 'fill2', 'fill3', 'ang', 'size', 'rad', 'ls',
-  'blur', 'bright', 'contrast', 'sat', 'hue', 'gray', 'vol', 'rx', 'ry', 'z', 'persp', 'gExp', 'gCon', 'gHi', 'gSh', 'gTemp', 'gTint', 'gSat', 'lutMix',
-  'fTemp', 'rgb', 'glow', 'vig', 'grain', 'mX', 'mY', 'mW', 'mH', 'mRot', 'mRad', 'mFe', 'skI', 'skS', 'skX', 'skY', 'skR'];
+  'blur', 'bright', 'contrast', 'sat', 'hue', 'gray', 'sepia', 'invert', 'vol', 'rx', 'ry', 'z', 'persp', 'gExp', 'gCon', 'gHi', 'gSh', 'gTemp', 'gTint', 'gSat', 'lutMix', 'ckSim', 'ckSm', 'ckSp',
+  'wLr', 'wLg', 'wLb', 'wLy', 'wMr', 'wMg', 'wMb', 'wMy', 'wHr', 'wHg', 'wHb', 'wHy',
+  'cpTLx', 'cpTLy', 'cpTRx', 'cpTRy', 'cpBLx', 'cpBLy', 'cpBRx', 'cpBRy',
+  'fTemp', 'rgb', 'glow', 'vig', 'grain', 'sharp', 'post', 'scan', 'bars', 'ht', 'htS', 'htCol', 'flk', 'flkS',
+  'disp', 'dispS', 'dispSp', 'rip', 'ripS', 'ripSp', 'bulge', 'swirl', 'gDisp', 'gDispS',
+  'tPathOff', 'tPathBend', 'repX', 'repY', 'repRot', 'repSc', 'repOp',
+  'mX', 'mY', 'mW', 'mH', 'mRot', 'mRad', 'mFe', 'skI', 'skS', 'skX', 'skY', 'skR'];
 /** máscara: posição e tamanho em % do clipe, cantos e borda suave em pixels */
 export const MASKK = ['mX', 'mY', 'mW', 'mH', 'mRot', 'mRad', 'mFe'];
 export const MASKS: Record<string, string> = { '': 'None', rect: 'Rectangle', ellipse: 'Circle', path: 'Custom' };
 export const MASK_DEF = { mask: '', mX: 0, mY: 0, mW: 80, mH: 80, mRot: 0, mRad: 0, mFe: 0, mInv: false, mPath: null };
 export const COLOR = new Set(['fill', 'fill2', 'fill3']);
 export const XF = new Set(['x', 'y', 'rot', 'scale', 'rx', 'ry', 'z']);
-export const FILTERS = ['blur', 'bright', 'contrast', 'sat', 'hue', 'gray'];
-export const FILTER_DEF: Record<string, number> = { blur: 0, bright: 1, contrast: 1, sat: 1, hue: 0, gray: 0 };
+export const FILTERS = ['blur', 'bright', 'contrast', 'sat', 'hue', 'gray', 'sepia', 'invert'];
+export const FILTER_DEF: Record<string, number> = { blur: 0, bright: 1, contrast: 1, sat: 1, hue: 0, gray: 0, sepia: 0, invert: 0 };
 
 export const EASES: Record<string, string> = { linear: 'Linear', smooth: 'Smooth', in: 'Ease in', out: 'Ease out', bezier: 'Bézier', back: 'Back', bounce: 'Bounce', elastic: 'Elastic', hold: 'Hold' };
 const bounceOut = (x: number) => {
@@ -124,6 +133,9 @@ export const PRESETS: Record<string, string> = {
   slideR: 'Slide from right', slideU: 'Slide up', slideD: 'Slide down', bounce: 'Drop and bounce', spin: 'Spin',
   flipY: '3D flip (side)', flipX: '3D flip (top)', depth: 'Come from the back (3D)',
   wipe: 'Wipe', type: 'Typewriter',
+  charPop: 'Pop letters', charRise: 'Rise letters', charDrop: 'Drop letters', charBlur: 'Blur letters', charWave: 'Wave letters', charSwing: 'Swing letters',
+  wordPop: 'Pop words', wordRise: 'Rise words', wordBlur: 'Blur words',
+  tracking: 'Expand tracking', glitchTxt: 'Glitch text',
 };
 
 export const FONTS_GOOGLE = ['Inter', 'Anton', 'Poppins', 'Playfair Display', 'Bebas Neue', 'Space Grotesk', 'Montserrat', 'Oswald', 'Roboto', 'DM Serif Display', 'Archivo Black', 'Caveat'];
@@ -137,25 +149,56 @@ export const DIST_DEF = { dsDrive: .35, dsTone: .7, dsMix: .5 };
 export const FX_DEF = { eqOn: false, ...EQ_DEF, cOn: false, ...COMP_DEF, rvOn: false, ...REV_DEF, dsOn: false, ...DIST_DEF };
 /** cor (grade.ts): exposição em pontos, o resto de -1 a 1 */
 export const GRADE_DEF = { gExp: 0, gCon: 0, gHi: 0, gSh: 0, gTemp: 0, gTint: 0, gSat: 0, lut: '', lutMix: 1 };
+/** rodas de cor Lift / Gamma / Gain (sombras, meios-tons, realces): RGB zero-soma e luminância, -1 a 1 */
+export const WHEELS_DEF = { wLr: 0, wLg: 0, wLb: 0, wLy: 0, wMr: 0, wMg: 0, wMb: 0, wMy: 0, wHr: 0, wHg: 0, wHb: 0, wHy: 0 };
+export const WHEEL_KEYS = Object.keys(WHEELS_DEF) as (keyof typeof WHEELS_DEF)[];
+/** chroma key (grade.ts): fundo verde/azul/qualquer cor, na placa de vídeo */
+export const CHROMA_DEF = { ckOn: false, ckCol: '#00b140', ckSim: .35, ckSm: .15, ckSp: .5 };
+/** animação de texto: loop contínuo e ritmo por palavra (textanim.ts) */
+export const TEXT_ANIM_DEF = { txLoop: '', txLoopS: 1, txLoopA: 1, wdAnim: '', wdCol: '#ffd23f', wdBg: '#875bff', wdS: 1 };
+/** texto em caminho: arco, círculo, onda ou curva personalizada */
+export const TPATH_MODES: Record<string, string> = { '': 'None', arc: 'Arc', circle: 'Circle', wave: 'Wave', custom: 'Custom path' };
+export const TPATH_DEF = { tPath: '', tPathOff: 0, tPathBend: 50, tPathFlip: false, tPathData: null as Sub[] | null, tPathW: 720, tPathH: 320 };
+/** repetidor de formas: gera cópias com transformações cumulativas (atrás ou na frente da forma original) */
+export const REP_DEF = { repN: 1, repX: 0, repY: 0, repRot: 0, repSc: 1, repOp: 1, repOrder: 'behind' };
+/** corner pin: deslocamento dos 4 cantos em % da largura/altura do clipe (pin.ts) */
+export const PIN_DEF = { cpTLx: 0, cpTLy: 0, cpTRx: 0, cpTRy: 0, cpBLx: 0, cpBLy: 0, cpBRx: 0, cpBRy: 0 };
+export const PIN_KEYS = Object.keys(PIN_DEF) as (keyof typeof PIN_DEF)[];
+/** track matte: usa outra pista de vídeo como máscara de transparência (alpha ou luminância, normal ou invertida) */
+export const TM_MODES: Record<string, string> = { '': 'None', alpha: 'Alpha matte', alphaInv: 'Alpha inverted', luma: 'Luma matte', lumaInv: 'Luma inverted' };
+export const TM_DEF = { tmTrack: -1, tmMode: '' };
 /** camada de efeitos: age sobre tudo o que está nas pistas de baixo, dentro da área dela */
-export const LAYER_DEF = { fTemp: 0, rgb: 0, glow: 0, vig: 0, grain: 0, area: 'rect' };
+export const LAYER_DEF = {
+  fTemp: 0, rgb: 0, glow: 0, vig: 0, grain: 0, sharp: 0, post: 0, scan: 0, bars: 0, ht: 0, htS: 12, htCol: 0, flk: 0, flkS: 12,
+  disp: 0, dispS: 96, dispSp: 1, rip: 0, ripS: 64, ripSp: 2, bulge: 0, swirl: 0, gDisp: 0, gDispS: 12, area: 'rect',
+};
+/** parâmetros derivados do halftone (retícula 45° cujo raio dos pontos acompanha a luminância) */
+export function halftoneParams(ht: number, htS: number, htCol: number) {
+  const mix = clamp(+ht || 0, 0, 1), size = clamp(+htS || 12, 4, 64), col = clamp(+htCol || 0, 0, 1);
+  const tile = Math.max(4, Math.round(size * Math.SQRT2));
+  const blur = +(size * .22).toFixed(2);
+  const slope = Math.min(48, Math.max(12, +(size * 1.8).toFixed(2)));
+  const intercept = +(0.5 - 0.5 * slope).toFixed(3);
+  return { mix, size, col, tile, blur, slope, intercept };
+}
 export const BASE: Record<string, any> = {
   x: 960, y: 540, w: 400, h: 400, rot: 0, scale: 1, op: 1,
   ftype: 'solid', fill: '#ff4d2e', fill2: '#ffd23f', fill3: '#ff7ab8', use3: false, ang: 90, stroke: '#ffffff', sw: 0, rad: 0,
   text: 'Your text', font: 'Inter', size: 96, weight: 800, ls: 0, lh: 1.2, align: 'center',
   /** contador opcional: enquanto num está ligado, o número substitui o texto. nBz só existe com easing bezier */
   num: false, n0: 0, n1: 100, nAt: 0, nDur: 2, nWay: 'up', nDec: 0, nDot: '.', nThou: '', nPre: '', nSuf: '', nPad: 0, nEase: 'smooth',
-  blur: 0, bright: 1, contrast: 1, sat: 1, hue: 0, gray: 0, blend: 'normal',
+  ...TEXT_ANIM_DEF, ...TPATH_DEF, ...REP_DEF,
+  blur: 0, bright: 1, contrast: 1, sat: 1, hue: 0, gray: 0, sepia: 0, invert: 0, blend: 'normal',
   shX: 0, shY: 12, shB: 30, shC: '#000000', shA: 0, shN: 1, css: '', fit: 'cover',
   /** recorte da mídia: fração cortada de cada lado (0 a 0,9). Não é keyframe */ crL: 0, crT: 0, crR: 0, crB: 0,
   /** recorte de pessoa, em vídeo ou foto: ligado, e a qualidade da máscara já gerada. Não é keyframe */ cut: false, cutQ: '',
-  vol: 1, fi: 0, fo: 0, mute: false, /** o tom muda junto com a velocidade */ vari: false,
-  /** voz separada pelo Mac: '' deixa o som como está, 'isolate' fica só a voz, 'remove' tira a voz. Não é keyframe */ voice: '', ...FX_DEF, ...GRADE_DEF, ...LAYER_DEF, ital: false, /** texto em maiúsculas só na tela: o texto guardado não muda */ upper: false, ...MASK_DEF,
+  vol: 1, fi: 0, fo: 0, mute: false, /** modo de canais: '' (estéreo), 'mono' (L+R), 'left' (E em mono), 'right' (D em mono) */ chMode: '', /** quadro congelado: segura o instante freezeT da mídia (sem som, duração livre) */ freeze: false, freezeT: 0, /** o tom muda junto com a velocidade */ vari: false, /** fluxo óptico (Apple Vision, 2× quadros) para câmera lenta fluida */ optFlow: false,
+  /** voz separada pelo Mac: '' deixa o som como está, 'isolate' fica só a voz, 'remove' tira a voz. Não é keyframe */ voice: '', ...FX_DEF, ...GRADE_DEF, ...WHEELS_DEF, ...CHROMA_DEF, ...LAYER_DEF, ...PIN_DEF, ...TM_DEF, ital: false, /** texto em maiúsculas só na tela: o texto guardado não muda */ upper: false, ...MASK_DEF,
   /** motion blur: ligado, e o obturador (1 = 180°) */ mb: false, mbA: 1,
   /** tremor: no clipe, soma na posição e na rotação; na camada de efeito, vai para os elementos das pistas de baixo. skI, skS, skX, skY e skR aceitam keyframe */
-  skOn: false, skI: 0, skS: 8, skX: 1, skY: 1, skR: 0, skSeed: 1, skSm: 0,
-  // 3D: inclinação, giro, profundidade, perspectiva, ponto de fuga (objeto ou tela) e espessura
-  rx: 0, ry: 0, z: 0, persp: 1400, pvo: 'self', th: 0, thC: '#7a2413',
+  skOn: false, skI: 0, skS: 8, skX: 1, skY: 1, skR: 0, skSeed: 1, skSm: 0, skMb: false,
+  // 3D: inclinação, giro, profundidade, perspectiva, ponto de fuga (objeto ou tela), espessura e chanfro
+  rx: 0, ry: 0, z: 0, persp: 1400, pvo: 'self', th: 0, thBev: 0, thC: '#7a2413',
 };
 
 export const uid = () => Math.random().toString(36).slice(2, 9);
@@ -177,15 +220,179 @@ export function mk(type: string, o: any = {}, W = 1920, H = 1080): Clip {
   };
 }
 
-/** nome de arquivo de projeto: sem o que o sistema recusa, sem .json no fim, até 120 letras. Vazio se não sobrou nada */
-export const cleanName = (s: string) => String(s || '').replace(/[\\/:*?"<>|]/g, '').replace(/\s+/g, ' ').trim().replace(/(\.anim)?\.json$/i, '').trim().slice(0, 120);
-/** limites da velocidade. Fora deles o navegador não garante o som da prévia */
+/** nome de arquivo de projeto: sem o que o sistema recusa, sem .json/.avntk no fim, até 120 letras. Vazio se não sobrou nada */
+export const cleanName = (s: string) => String(s || '').replace(/[\\/:*?"<>|]/g, '').replace(/\s+/g, ' ').trim().replace(/((\.anim)?\.json|\.avntk)$/i, '').trim().slice(0, 120);
+/** limites da velocidade constante. Fora deles o navegador não garante o som da prévia */
 export const SPEED = [.25, 4] as const;
+/** limites da rampa de velocidade (lento extremo até aceleração forte) */
+export const RAMP_SPEED = [.1, 10] as const;
+/** presets de rampa de velocidade: [rótulo, pontos [tempo normalizado 0–1, velocidade, curva?]] */
+export const RAMP_PRESETS: Record<string, [string, [number, number, string?][]]> = {
+  montage: ['Montage', [[0, 3, 'smooth'], [.22, .4, 'smooth'], [.78, .4, 'smooth'], [1, 3]]],
+  hero: ['Hero Time', [[0, 1, 'smooth'], [.2, 4, 'smooth'], [.42, .35, 'smooth'], [.72, .35, 'smooth'], [.88, 3.5, 'smooth'], [1, 1]]],
+  bullet: ['Bullet', [[0, 3.5, 'out'], [.3, .3, 'smooth'], [.65, .3, 'in'], [1, 1]]],
+  flashIn: ['Flash In', [[0, 5, 'out'], [.35, 1, 'linear'], [1, 1]]],
+  flashOut: ['Flash Out', [[0, 1, 'linear'], [.65, 1, 'in'], [1, 5]]],
+  speedUp: ['Speed Up', [[0, .5, 'smooth'], [1, 3]]],
+  slowDown: ['Slow Down', [[0, 3, 'smooth'], [1, .5]]],
+  pulse: ['Pulse', [[0, 1, 'smooth'], [.25, 3.5, 'smooth'], [.5, .45, 'smooth'], [.75, 3.5, 'smooth'], [1, 1]]],
+};
 /** qualidades da máscara de pessoa. Cada uma tem o seu arquivo */ export const CUT_Q = ['fast', 'balanced', 'accurate'] as const;
 export type CutQ = typeof CUT_Q[number];
 export const rate = (c: Clip) => c.speed || 1;
+export const hasRamp = (c: Clip) => Array.isArray(c.ramp) && c.ramp.length >= 2;
+const clampRampV = (v: number) => clamp(isFinite(v) ? v : 1, RAMP_SPEED[0], RAMP_SPEED[1]);
+const GL8_X = [.019855071751231884, .10166676129318663, .2372337950418355, .4082826787521751, .5917173212478249, .7627662049581645, .8983332387068134, .9801449282487681];
+const GL8_W = [.05061426814518813, .11119051722668723, .15685332293894364, .181341891689181, .181341891689181, .15685332293894364, .11119051722668723, .05061426814518813];
+/** velocidade instantânea da rampa no tempo local lt */
+export function rampSpeedAt(K: Key[], lt: number): number {
+  if (!K.length) return 1;
+  if (lt <= K[0].t) return clampRampV(+K[0].v);
+  const L = K[K.length - 1]; if (lt >= L.t) return clampRampV(+L.v);
+  let i = 0; while (i + 1 < K.length - 1 && K[i + 1].t < lt) i++;
+  const a = K[i], b = K[i + 1], sp = b.t - a.t;
+  if (sp <= 1e-9) return clampRampV(+b.v);
+  const u = (lt - a.t) / sp;
+  return clampRampV(+a.v + (+b.v - +a.v) * easeFn(a)(u));
+}
+/** integral exata da rampa de 0 até lt: quantos segundos de mídia original passam nesse trecho */
+export function rampIntegral(K: Key[], lt: number): number {
+  if (!K.length) return lt;
+  const vFirst = clampRampV(+K[0].v);
+  if (lt <= 0) return lt * vFirst;
+  let acc = 0;
+  if (K[0].t > 0) acc += Math.min(lt, K[0].t) * vFirst;
+  if (lt <= K[0].t) return acc;
+  for (let i = 0; i < K.length - 1; i++) {
+    const a = K[i], b = K[i + 1];
+    if (lt <= a.t) break;
+    const x0 = Math.max(0, a.t), x1 = Math.min(lt, b.t), dx = x1 - x0;
+    if (dx <= 0) continue;
+    const sp = b.t - a.t, va = clampRampV(+a.v), vb = clampRampV(+b.v);
+    if (sp <= 1e-9 || a.e === 'hold') { acc += va * dx; continue }
+    if (a.e === 'linear') {
+      const u0 = (x0 - a.t) / sp, u1 = (x1 - a.t) / sp;
+      acc += (clampRampV(va + (vb - va) * u0) + clampRampV(va + (vb - va) * u1)) * .5 * dx;
+      continue;
+    }
+    const ez = easeFn(a); let s = 0;
+    for (let j = 0; j < 8; j++) s += GL8_W[j] * clampRampV(va + (vb - va) * ez((x0 + dx * GL8_X[j] - a.t) / sp));
+    acc += s * dx;
+  }
+  const L = K[K.length - 1];
+  if (lt > L.t) acc += (lt - Math.max(0, L.t)) * clampRampV(+L.v);
+  return acc;
+}
+/** velocidade instantânea do clipe no tempo local lt */
+export const speedAt = (c: Clip, lt: number) => hasRamp(c) ? rampSpeedAt(c.ramp!, lt) : rate(c);
 /** instante da mídia que aparece lt segundos depois do começo do clipe */
-export const srcAt = (c: Clip, lt: number) => (c.srcIn || 0) + lt * rate(c);
+export const srcAt = (c: Clip, lt: number) => c.p.freeze ? Math.max(0, +c.p.freezeT || 0) : (c.srcIn || 0) + (hasRamp(c) ? rampIntegral(c.ramp!, lt) : lt * rate(c));
+/** quantos segundos da mídia original o clipe inteiro consome */
+export const srcSpan = (c: Clip) => hasRamp(c) ? rampIntegral(c.ramp!, c.dur) : c.dur * rate(c);
+/** velocidade média da rampa ao longo da duração dur */
+export const rampAvg = (K: Key[], dur: number) => dur > 1e-6 ? rampIntegral(K, dur) / dur : clampRampV(+(K[0]?.v ?? 1));
+/** menor e maior velocidade da rampa */
+export function rampRange(K: Key[]): [number, number] {
+  let lo = Infinity, hi = -Infinity;
+  for (const k of K) { const v = clampRampV(+k.v); if (v < lo) lo = v; if (v > hi) hi = v }
+  return isFinite(lo) ? [lo, hi] : [1, 1];
+}
+/** inverso de rampIntegral: dado o avanço em segundos da mídia original a partir de srcIn, devolve o tempo local lt no clipe */
+export function ltAtSrc(c: Clip, srcDelta: number): number {
+  if (!hasRamp(c)) return srcDelta / rate(c);
+  const K = c.ramp!;
+  if (srcDelta <= 0) return srcDelta / clampRampV(+K[0].v);
+  let hi = Math.max(c.dur, srcDelta / RAMP_SPEED[0]);
+  while (rampIntegral(K, hi) < srcDelta) hi *= 2;
+  let lo = 0;
+  for (let i = 0; i < 36; i++) { const m = (lo + hi) * .5; if (rampIntegral(K, m) < srcDelta) lo = m; else hi = m }
+  return (lo + hi) * .5;
+}
+/** divide uma Bézier cúbica [x1,y1,x2,y2] na fração horizontal u ∈ (0,1) usando de Casteljau */
+function splitBezAtX(bz: Bez, u: number): [Bez | null, Bez | null] {
+  const [x1, y1, x2, y2] = bz;
+  const cx = 3 * x1, bx = 3 * (x2 - x1) - cx, ax = 1 - cx - bx;
+  const sx = (t: number) => ((ax * t + bx) * t + cx) * t;
+  let lo = 0, hi = 1;
+  for (let i = 0; i < 28; i++) { const m = (lo + hi) * .5; if (sx(m) < u) lo = m; else hi = m }
+  const s = (lo + hi) * .5, m = 1 - s;
+  const q0x = s * x1, q0y = s * y1;
+  const q1x = m * x1 + s * x2, q1y = m * y1 + s * y2;
+  const q2x = m * x2 + s, q2y = m * y2 + s;
+  const r0x = m * q0x + s * q1x, r0y = m * q0y + s * q1y;
+  const r1x = m * q1x + s * q2x, r1y = m * q1y + s * q2y;
+  const px = m * r0x + s * r1x, py = m * r0y + s * r1y;
+  const L = px > 1e-4 && Math.abs(py) > 1e-4 ? normBez([q0x / px, q0y / py, r0x / px, r0y / py]) : null;
+  const dx = 1 - px, dy = 1 - py;
+  const R = dx > 1e-4 && Math.abs(dy) > 1e-4 ? normBez([(r1x - px) / dx, (r1y - py) / dy, (q2x - px) / dx, (q2y - py) / dy]) : null;
+  return [L, R];
+}
+/** fatia a rampa ao intervalo [a, b], deslocando os tempos para começar em 0 e preservando a curva exata nos cortes */
+export function sliceRamp(K: Key[], a: number, b: number): Key[] {
+  const dur = Math.max(1e-4, b - a), r6 = (v: number) => +v.toFixed(6), r3 = (v: number) => +v.toFixed(3);
+  const segAt = (t: number) => {
+    for (let i = 0; i < K.length - 1; i++) if (t > K[i].t + 1e-6 && t < K[i + 1].t - 1e-6) return i;
+    return -1;
+  };
+  const bezOf = (k: Key): Bez | null => k.e === 'bezier' && k.bz ? k.bz : k.e && BEZ_PRESET[k.e] ? BEZ_PRESET[k.e] : (!k.e ? BEZ_PRESET.smooth : null);
+  const out: Key[] = [];
+  const ia = segAt(a), ib = segAt(b);
+  const va = r3(rampSpeedAt(K, a)), vb = r3(rampSpeedAt(K, b));
+  if (ia >= 0 && ia === ib) {
+    const k0 = K[ia], k1 = K[ia + 1], sp = k1.t - k0.t, bz = bezOf(k0);
+    let e = k0.e || 'smooth', sub: Bez | null = null;
+    if (bz && e !== 'linear' && e !== 'hold') {
+      const [, right] = splitBezAtX(bz, (a - k0.t) / sp);
+      if (right) { const [mid] = splitBezAtX(right, (b - a) / (k1.t - a)); sub = mid }
+    }
+    const startK: Key = sub ? { t: 0, v: va, e: 'bezier', bz: sub } : { t: 0, v: va, e: e === 'bezier' ? 'smooth' : e };
+    return [startK, { t: r6(dur), v: vb, e: 'smooth' }];
+  }
+  // ponto inicial em t = 0
+  if (ia >= 0) {
+    const k0 = K[ia], k1 = K[ia + 1], sp = k1.t - k0.t, bz = bezOf(k0), e = k0.e || 'smooth';
+    const sub = bz && e !== 'linear' && e !== 'hold' ? splitBezAtX(bz, (a - k0.t) / sp)[1] : null;
+    out.push(sub ? { t: 0, v: va, e: 'bezier', bz: sub } : { t: 0, v: va, e: e === 'bezier' ? 'smooth' : e });
+  } else {
+    const exact = K.find(k => Math.abs(k.t - a) <= 1e-6);
+    out.push(exact ? { ...exact, t: 0, v: r3(clampRampV(+exact.v)) } : { t: 0, v: va, e: 'linear' });
+  }
+  // pontos internos
+  for (const k of K) if (k.t > a + 1e-6 && k.t < b - 1e-6) out.push({ ...k, t: r6(k.t - a), v: r3(clampRampV(+k.v)) });
+  // ajusta a curva do último ponto antes de b quando b cai no meio de um segmento
+  if (ib >= 0 && out.length) {
+    const prev = out[out.length - 1], k0 = K[ib], k1 = K[ib + 1], sp = k1.t - k0.t, bz = bezOf(k0), e = k0.e || 'smooth';
+    const sub = bz && e !== 'linear' && e !== 'hold' ? splitBezAtX(bz, (b - k0.t) / sp)[0] : null;
+    if (sub) { prev.e = 'bezier'; prev.bz = sub } else if (prev.e === 'bezier') { prev.e = 'smooth'; delete prev.bz }
+  }
+  out.push({ t: r6(dur), v: vb, e: 'smooth' });
+  return out;
+}
+/** estica ou encolhe proporcionalmente os tempos da rampa quando a duração muda */
+export function scaleRamp(K: Key[], oldDur: number, newDur: number): Key[] {
+  const s = oldDur > 1e-6 ? newDur / oldDur : 1;
+  return K.map((k, i) => ({ ...k, t: i === 0 ? 0 : i === K.length - 1 ? +newDur.toFixed(6) : +(k.t * s).toFixed(6) }));
+}
+/** cria uma rampa a partir de um preset normalizado para a duração dur */
+export function makeRampPreset(key: string, dur: number): Key[] {
+  const p = RAMP_PRESETS[key]; if (!p) return [{ t: 0, v: 1, e: 'smooth' }, { t: +dur.toFixed(6), v: 1, e: 'smooth' }];
+  return p[1].map(([u, v, e]) => ({ t: +(u * dur).toFixed(6), v, e: e || 'smooth' }));
+}
+/** normaliza a rampa ao carregar um projeto */
+export function normRamp(raw: any): Key[] | undefined {
+  if (!Array.isArray(raw) || raw.length < 2) return undefined;
+  const out: Key[] = [];
+  for (const k of raw) {
+    if (!k || typeof k.t !== 'number' || !isFinite(k.t)) continue;
+    const q: Key = { t: Math.max(0, +k.t.toFixed(6)), v: +clampRampV(+k.v).toFixed(3) };
+    const e = typeof k.e === 'string' ? k.e : 'smooth';
+    if (e === 'bezier') { const bz = normBez(k.bz); if (bz) { q.e = 'bezier'; q.bz = bz } else q.e = 'smooth' }
+    else if (e && EF[e]) q.e = e; else q.e = 'smooth';
+    out.push(q);
+  }
+  out.sort((a, b) => a.t - b.t);
+  return out.length >= 2 ? out : undefined;
+}
 
 /** tempo que já está num quadro inteiro: arredonda para baixo, para o fim de um clipe e o começo do seguinte darem o mesmo número e nenhum quadro ficar vazio */
 export const onFrame = (v: number, fps: number) => { const k = Math.round(v * fps) / fps; return Math.abs(v - k) < 1e-3 ? Math.floor(k * 1e6 + 1e-3) / 1e6 : +v.toFixed(6) };
@@ -238,13 +445,54 @@ function normLook(p: any) {
   p.skI = clamp(Math.max(0, numOr(p.skI, 0)), 0, 4000); p.skS = clamp(Math.max(0, numOr(p.skS, 8)), 0, 80);
   p.skX = clamp(numOr(p.skX, 1), 0, 2); p.skY = clamp(numOr(p.skY, 1), 0, 2); p.skR = clamp(Math.max(0, numOr(p.skR, 0)), 0, 180);
   const seed = Math.round(numOr(p.skSeed, 1)); p.skSeed = seed >= 1 && seed <= 1e9 ? seed : 1;
-  p.skSm = clamp(numOr(p.skSm, 0), 0, 1);
+  p.skSm = clamp(numOr(p.skSm, 0), 0, 1); p.skMb = !!p.skMb;
+  p.flk = clamp(numOr(p.flk, 0), 0, 1); p.flkS = clamp(Math.max(0, numOr(p.flkS, 12)), 0, 60);
+  p.ckOn = !!p.ckOn;
+  if (typeof p.ckCol !== 'string' || !/^#[0-9a-f]{6}$/i.test(p.ckCol)) p.ckCol = '#00b140';
+  p.ckSim = clamp(numOr(p.ckSim, .35), 0, 1); p.ckSm = clamp(numOr(p.ckSm, .15), 0, 1); p.ckSp = clamp(numOr(p.ckSp, .5), 0, 1);
+  p.optFlow = !!p.optFlow;
+  p.freeze = !!p.freeze; p.freezeT = Math.max(0, numOr(p.freezeT, 0));
+  p.chMode = p.chMode === 'mono' || p.chMode === 'left' || p.chMode === 'right' ? p.chMode : '';
+  p.txLoop = typeof p.txLoop === 'string' ? p.txLoop : '';
+  p.txLoopS = clamp(numOr(p.txLoopS, 1), .2, 5); p.txLoopA = clamp(numOr(p.txLoopA, 1), 0, 2);
+  p.wdAnim = typeof p.wdAnim === 'string' ? p.wdAnim : '';
+  if (typeof p.wdCol !== 'string' || !/^#[0-9a-f]{6}$/i.test(p.wdCol)) p.wdCol = '#ffd23f';
+  if (typeof p.wdBg !== 'string' || !/^#[0-9a-f]{6}$/i.test(p.wdBg)) p.wdBg = '#875bff';
+  p.wdS = clamp(numOr(p.wdS, 1), .2, 2);
+  p.thBev = clamp(Math.max(0, numOr(p.thBev, 0)), 0, 30);
+  for (const k of WHEEL_KEYS) p[k] = clamp(numOr(p[k], 0), -1, 1);
+  for (const k of PIN_KEYS) p[k] = clamp(numOr(p[k], 0), -200, 200);
+  p.disp = clamp(numOr(p.disp, 0), 0, 200); p.dispS = clamp(numOr(p.dispS, 96), 16, 400); p.dispSp = clamp(numOr(p.dispSp, 1), 0, 10);
+  p.rip = clamp(numOr(p.rip, 0), 0, 120); p.ripS = clamp(numOr(p.ripS, 64), 16, 256); p.ripSp = clamp(numOr(p.ripSp, 2), 0, 15);
+  p.bulge = clamp(numOr(p.bulge, 0), -1, 1); p.swirl = clamp(numOr(p.swirl, 0), -1, 1);
+  p.gDisp = clamp(numOr(p.gDisp, 0), 0, 200); p.gDispS = clamp(numOr(p.gDispS, 12), 1, 30);
+  const tmTr = p.tmTrack !== undefined && p.tmTrack !== null && p.tmTrack !== '' ? Math.round(+p.tmTrack) : -1;
+  p.tmTrack = Number.isInteger(tmTr) && tmTr >= 0 ? tmTr : -1;
+  p.tmMode = p.tmMode in TM_MODES ? p.tmMode : '';
+  p.tPath = p.tPath in TPATH_MODES ? p.tPath : '';
+  p.tPathOff = clamp(numOr(p.tPathOff, 0), -200, 200);
+  p.tPathBend = clamp(numOr(p.tPathBend, 50), -100, 100);
+  p.tPathFlip = !!p.tPathFlip;
+  p.tPathW = clamp(numOr(p.tPathW, 720), 40, 8000);
+  p.tPathH = clamp(numOr(p.tPathH, 320), 40, 8000);
+  if (!Array.isArray(p.tPathData)) p.tPathData = null;
+  p.repN = clamp(Math.round(numOr(p.repN, 1)), 1, 40);
+  p.repX = clamp(numOr(p.repX, 0), -4000, 4000);
+  p.repY = clamp(numOr(p.repY, 0), -4000, 4000);
+  p.repRot = clamp(numOr(p.repRot, 0), -360, 360);
+  p.repSc = clamp(numOr(p.repSc, 1), 0.1, 3);
+  p.repOp = clamp(numOr(p.repOp, 1), 0, 1);
+  p.repOrder = p.repOrder === 'front' ? 'front' : 'behind';
 }
 const normClips = (L: any[]): Clip[] => (L || []).map((c: any) => {
-  const tr = normTrans(c.trans), o: Clip = {
+  const tr = normTrans(c.trans), rm = normRamp(c.ramp), pr = normProc(c.proc), ex = normExpr(c.expr), o: Clip = {
     ...c, p: { ...BASE, ...c.p }, kf: normKf(c.kf), inA: c.inA || { k: 'none', d: .5 }, outA: c.outA || { k: 'none', d: .4 },
-    srcIn: c.srcIn || 0, media: c.media ?? null, parent: c.parent ?? null, ...(c.speed !== undefined ? { speed: c.speed > 0 ? Math.max(SPEED[0], Math.min(SPEED[1], +c.speed)) : 1 } : {}),
+    srcIn: c.srcIn || 0, media: c.media ?? null, parent: c.parent ?? null, ...(c.speed !== undefined ? { speed: c.speed > 0 ? Math.max(SPEED[0], Math.min(SPEED[1], +c.speed)) : 1 } : {}), ...(rm ? { ramp: rm } : {}),
+    ...(pr ? { proc: pr } : {}), ...(ex ? { expr: ex } : {}),
   };
+  if (!rm) delete o.ramp;
+  if (!pr) delete o.proc;
+  if (!ex) delete o.expr;
   o.p.cut = !!o.p.cut; if (!(CUT_Q as readonly string[]).includes(o.p.cutQ)) o.p.cutQ = '';
   normLook(o.p);
   if (tr) o.trans = tr; else delete o.trans; return o;
@@ -297,7 +545,17 @@ export function normProject(raw: any): Project {
   };
   for (const [id, q] of Object.entries<any>(pr.nests || {})) P.nests[id] = { W: q.W || P.W, H: q.H || P.H, tracks: q.tracks || 1, atracks: q.atracks || 1, vt: q.vt || [], at: q.at || [], clips: normClips(q.clips) };
   if (pr.open?.length) P.open = pr.open;
-  for (const S of [P, ...Object.values(P.nests)]) capsUp(S);
+  for (const S of [P, ...Object.values(P.nests)]) {
+    // retrocompatibilidade: migra tmSrc (id de clipe) para tmTrack (índice da pista de vídeo)
+    for (const c of S.clips) {
+      if (c.p.tmTrack < 0 && typeof c.p.tmSrc === 'string' && c.p.tmSrc) {
+        const src = S.clips.find(o => o.id === c.p.tmSrc && !isA(o));
+        if (src) c.p.tmTrack = src.track;
+        delete c.p.tmSrc;
+      }
+    }
+    capsUp(S);
+  }
   for (const m of Object.values(P.media)) { delete (m as any).img; delete (m as any).play }
   const metas = [...P.vt, ...P.at, ...Object.values(P.nests).flatMap(q => [...q.vt, ...q.at])];
   for (const m of metas) if (m && m.view && m.view !== 'film' && m.view !== 'wave') delete m.view;
@@ -349,7 +607,14 @@ export function levels(N: Record<string, Seq>, L: Clip[], d = 0): number { retur
 export function span(c: Clip): [number, number] { let a = c.start, b = c.start + c.dur; for (let u = c.up; u; u = u.up) { a = Math.max(a, u.start); b = Math.min(b, u.start + u.dur) } return [a, b] }
 
 /** transições de corte. O movimento é do clipe que entra, com o anterior na mesma pista */
-export const TRANS: Record<string, string> = { left: 'Left', right: 'Right', up: 'Up', down: 'Down', zin: 'Zoom in', zout: 'Zoom out' };
+export const TRANS: Record<string, string> = {
+  fade: 'Cross dissolve', left: 'Left', right: 'Right', up: 'Up', down: 'Down',
+  whipL: 'Whip pan left', whipR: 'Whip pan right',
+  zin: 'Zoom in', zout: 'Zoom out',
+  spinL: 'Spin left', spinR: 'Spin right',
+  blur: 'Blur dissolve', dipB: 'Dip to black', dipW: 'Flash white',
+  wipeL: 'Wipe left', wipeR: 'Wipe right', iris: 'Circle reveal', glitch: 'Glitch',
+};
 const halfFrame = (P: Project) => .5 / (P.fps || 30);
 const nestOf = (c: Clip) => c.up?.id || '';
 /** clipe anterior ou seguinte, encostado no corte, na mesma pista e no mesmo aninhado */
@@ -362,47 +627,82 @@ function beside(P: Project, c: Clip, next: boolean): Clip | undefined {
   }
   return best;
 }
-/** quanto a imagem se estende antes e depois do clipe, e qual transição vale de cada lado. O som continua no corte */
-export function transHold(P: Project, c: Clip): { pre: number; post: number; inK: string; outK: string } {
-  let pre = 0, post = 0, inK = '', outK = '';
+/** quanto a imagem se estende antes e depois do clipe, o instante comum do corte e qual transição vale de cada lado. O som continua no corte */
+export function transHold(P: Project, c: Clip): { pre: number; post: number; inK: string; outK: string; inAt: number; outAt: number } {
+  let pre = 0, post = 0, inK = '', outK = '', inAt = c.start, outAt = c.start + c.dur;
   if (!isA(c) && c.trans && TRANS[c.trans.k]) {
-    const prev = beside(P, c, false); if (prev) { pre = Math.min(+c.trans.d || 0, c.dur, prev.dur) / 2; inK = c.trans.k }
+    const prev = beside(P, c, false); if (prev) { pre = Math.min(+c.trans.d || 0, c.dur, prev.dur) / 2; inK = c.trans.k; inAt = c.start }
   }
   const nxt = !isA(c) ? beside(P, c, true) : undefined;
-  if (nxt?.trans && TRANS[nxt.trans.k]) { post = Math.min(+nxt.trans.d || 0, c.dur, nxt.dur) / 2; outK = nxt.trans.k }
-  return { pre, post, inK, outK };
+  if (nxt?.trans && TRANS[nxt.trans.k]) { post = Math.min(+nxt.trans.d || 0, c.dur, nxt.dur) / 2; outK = nxt.trans.k; outAt = nxt.start }
+  return { pre, post, inK, outK, inAt, outAt };
 }
 /**
  * Trecho em que a imagem do clipe é desenhada. A timeline não muda: a transição só segura o quadro nas bordas.
  * Um clipe encostado na borda do aninhado acompanha a transição do aninhado, e não passa da janela dele.
  */
 export function liveSpan(P: Project, c: Clip): [number, number] {
-  const h = transHold(P, c); let a = c.start - h.pre, b = c.start + c.dur + h.post;
+  const h = transHold(P, c); let a = h.pre > 0 ? Math.min(c.start, h.inAt - h.pre) : c.start, b = h.post > 0 ? Math.max(c.start + c.dur, h.outAt + h.post) : c.start + c.dur;
   for (let u = c.up; u; u = u.up) {
     const [ua, ub] = liveSpan(P, u), onIn = c.start <= u.start + 1e-4 && c.start + c.dur > u.start + 1e-4, onOut = c.start < u.start + u.dur - 1e-4 && c.start + c.dur >= u.start + u.dur - 1e-4;
     if (onIn) a = Math.min(a, ua); if (onOut) b = Math.max(b, ub); a = Math.max(a, ua); b = Math.min(b, ub);
   }
   return [a, b];
 }
-/** tempo local seguro para mostrar: antes do trecho real segura o primeiro quadro, depois segura o último */
-export function holdLt(c: Clip, t: number) {
-  const [a, b] = span(c), lo = Math.max(0, a - c.start), hi = Math.max(lo, Math.min(c.dur, b - c.start) - 1e-4);
+/** tempo local seguro para mostrar: antes do trecho real segura o primeiro quadro, depois segura o último quadro de dentro do clipe (sem invadir o quadro seguinte ao corte) */
+export function holdLt(c: Clip, t: number, fps = 30) {
+  const [a, b] = span(c), lo = Math.max(0, a - c.start), hi = Math.max(lo, Math.min(c.dur, b - c.start) - .5 / Math.max(1, fps));
   return clamp(t - c.start, lo, hi);
 }
 const smooth = (p: number) => { const x = clamp(p, 0, 1); return x * x * (3 - 2 * x) };
+const whip = (p: number) => { const x = clamp(p, 0, 1); return x < .5 ? 8 * x ** 4 : 1 - 8 * (1 - x) ** 4 };
+const bell = (p: number) => Math.sin(clamp(p, 0, 1) * Math.PI);
+const ramp = (p: number, a: number, b: number) => smooth((clamp(p, a, b) - a) / Math.max(1e-6, b - a));
+export interface TransPose { dx: number; dy: number; s: number; rot: number; op: number; blur: number; bright: number; sat: number; hue: number; clip: string; mb: boolean }
 /**
- * Deslocamento da transição. p vai de 0 a 1, linear: a curva fica aqui. Entrando, 0 é fora e 1 é o lugar.
- * Saindo, 0 é o lugar e 1 é fora. A escala gira em volta do centro do clipe, não da origem da composição.
+ * Deslocamento e aparência da transição. p vai de 0 a 1, linear: a curva fica aqui. Entrando, 0 é fora e 1 é o lugar.
+ * Saindo, 0 é o lugar e 1 é fora. A escala e a rotação giram em volta do centro do clipe.
  */
-export function transOff(k: string, p: number, incoming: boolean, W: number, H: number) {
-  const u = smooth(p), q = incoming ? 1 - u : u; let dx = 0, dy = 0, s = 1, op = 1;
-  if (k === 'left') dx = (incoming ? W : -W) * q;
-  else if (k === 'right') dx = (incoming ? -W : W) * q;
-  else if (k === 'up') dy = (incoming ? H : -H) * q;
-  else if (k === 'down') dy = (incoming ? -H : H) * q;
-  else if (k === 'zin') { if (incoming) { s = .12 + .88 * u; op = Math.min(1, u * 1.4) } else op = 1 - u }
-  else if (k === 'zout') { if (incoming) { s = 1.75 - .75 * u; op = Math.min(1, u * 1.4) } else op = 1 - u }
-  return { dx, dy, s, op };
+export function transOff(k: string, p: number, incoming: boolean, W: number, H: number): TransPose {
+  const u = smooth(p), q = incoming ? 1 - u : u;
+  let dx = 0, dy = 0, s = 1, rot = 0, op = 1, blur = 0, bright = 1, sat = 1, hue = 0, clip = '', mb = false;
+  if (k === 'left') { dx = (incoming ? W : -W) * q; mb = true }
+  else if (k === 'right') { dx = (incoming ? -W : W) * q; mb = true }
+  else if (k === 'up') { dy = (incoming ? H : -H) * q; mb = true }
+  else if (k === 'down') { dy = (incoming ? -H : H) * q; mb = true }
+  else if (k === 'whipL') { const u2 = whip(p), q2 = incoming ? 1 - u2 : u2; dx = (incoming ? W : -W) * q2; mb = true }
+  else if (k === 'whipR') { const u2 = whip(p), q2 = incoming ? 1 - u2 : u2; dx = (incoming ? -W : W) * q2; mb = true }
+  else if (k === 'zin') { mb = true; if (incoming) { s = .35 + .65 * u; op = ramp(p, .15, .7) } else { s = 1 + 1.2 * u } }
+  else if (k === 'zout') { mb = true; if (incoming) { s = 2.2 - 1.2 * u; op = ramp(p, .15, .65) } else { s = 1 - .12 * u } }
+  else if (k === 'spinL') { mb = true; if (incoming) { rot = -55 * (1 - u); s = 1 + .55 * (1 - u); op = ramp(p, .2, .65) } else { rot = 55 * u; s = 1 + .55 * u } }
+  else if (k === 'spinR') { mb = true; if (incoming) { rot = 55 * (1 - u); s = 1 + .55 * (1 - u); op = ramp(p, .2, .65) } else { rot = -55 * u; s = 1 + .55 * u } }
+  else if (k === 'fade') { if (incoming) op = u }
+  else if (k === 'blur') { blur = 34 * bell(p); if (incoming) op = u }
+  else if (k === 'dipB') { op = incoming ? (p < .5 ? 0 : smooth((p - .5) * 2)) : (p < .5 ? 1 - smooth(p * 2) : 0) }
+  else if (k === 'dipW') { const fl = bell(p); bright = 1 + 3.5 * fl * fl; op = incoming ? (p < .5 ? 0 : 1) : (p < .5 ? 1 : 0) }
+  else if (k === 'wipeL') { if (incoming) clip = `inset(0 0 0 ${((1 - u) * 100).toFixed(3)}%)` }
+  else if (k === 'wipeR') { if (incoming) clip = `inset(0 ${((1 - u) * 100).toFixed(3)}% 0 0)` }
+  else if (k === 'iris') { if (incoming) clip = `circle(${(u * 100).toFixed(3)}% at 50% 50%)` }
+  else if (k === 'glitch') {
+    const fl = bell(p), step = Math.floor(clamp(p, 0, .9999) * 12), h1 = Math.sin(step * 127.1 + (incoming ? 31.7 : 11.3)) * 43758.5453, r = h1 - Math.floor(h1) - .5;
+    dx = r * W * .14 * fl; hue = r * 140 * fl; sat = 1 + 1.2 * fl; op = incoming ? (p < .5 ? 0 : 1) : (p < .5 ? 1 : 0); mb = true;
+  }
+  return { dx, dy, s, rot, op, blur, bright, sat, hue, clip, mb };
+}
+/** efeito combinado da transição de entrada e saída do clipe no instante t (usado pelo motor e pelo motion blur) */
+export function transAt(P: Project, c: Clip, t: number): TransPose & { on: boolean } {
+  const h = transHold(P, c), [W, H] = c.fr || [P.W, P.H];
+  let dx = 0, dy = 0, s = 1, rot = 0, op = 1, blur = 0, bright = 1, sat = 1, hue = 0, clip = '', mb = false, on = false;
+  const eps = 1e-5;
+  if (h.pre > 1e-4 && h.inK && t >= h.inAt - h.pre - eps && t < h.inAt + h.pre) {
+    const o = transOff(h.inK, clamp((t - (h.inAt - h.pre)) / (2 * h.pre), 0, 1), true, W, H);
+    dx += o.dx; dy += o.dy; s *= o.s; rot += o.rot; op *= o.op; blur += o.blur; bright *= o.bright; sat *= o.sat; hue += o.hue; if (o.clip) clip = o.clip; mb ||= o.mb; on = true;
+  }
+  if (h.post > 1e-4 && h.outK && t >= h.outAt - h.post - eps && t < h.outAt + h.post) {
+    const o = transOff(h.outK, clamp((t - (h.outAt - h.post)) / (2 * h.post), 0, 1), false, W, H);
+    dx += o.dx; dy += o.dy; s *= o.s; rot += o.rot; op *= o.op; blur += o.blur; bright *= o.bright; sat *= o.sat; hue += o.hue; if (o.clip) clip = o.clip; mb ||= o.mb; on = true;
+  }
+  return { dx, dy, s, rot, op, blur, bright, sat, hue, clip, mb, on };
 }
 
 /** janela da fonte que sobra depois do recorte: u0, v0, u1, v1. O que resta tem pelo menos 5% */
@@ -432,7 +732,7 @@ export const NEST_MAX = 3;
 export function used(N: Record<string, Seq>, L: Clip[], o = new Set<string>()) { for (const c of L) if (c.nest && N[c.nest] && !o.has(c.nest)) { o.add(c.nest); used(N, N[c.nest].clips, o) } return o }
 export const byId = (P: Project, id: string | null | undefined) => id ? P.clips.find(c => c.id === id) : undefined;
 export function isDesc(P: Project, x: Clip | undefined, c: Clip) { let p = x, d = 0; while (p && d++ < 64) { if (p.id === c.id) return true; p = byId(P, p.parent) } return false }
-export const usesFilter = (c: Clip) => FILTERS.some(f => c.p[f] !== FILTER_DEF[f] || c.kf[f]?.length) || c.p.shA > 0 || c.inA.k === 'blurIn' || c.outA.k === 'blurIn';
+export const usesFilter = (c: Clip) => FILTERS.some(f => c.p[f] !== FILTER_DEF[f] || c.kf[f]?.length) || !!c.expr?.blur || c.p.flk > 0 || !!c.kf.flk?.length || c.p.shA > 0 || c.inA.k === 'blurIn' || c.outA.k === 'blurIn';
 
 /** composição de transformações (filho no espaço do centro do pai) */
 export type Xf = { x: number; y: number; rot: number; scale: number };
@@ -447,7 +747,7 @@ export function inv(P: Xf | null, x: number, y: number): [number, number] {
 
 /** o clipe usa alguma coisa de 3D? */
 const D3P = new Set(['flipX', 'flipY', 'depth']);
-export const uses3D = (c: Clip) => c.type !== 'audio' && c.type !== 'fx' && (!!(c.p.rx || c.p.ry || c.p.z || c.p.th > 0) || ['rx', 'ry', 'z'].some(k => c.kf[k]?.length) || D3P.has(c.inA.k) || D3P.has(c.outA.k));
+export const uses3D = (c: Clip) => c.type !== 'audio' && c.type !== 'fx' && (!!(c.p.rx || c.p.ry || c.p.z || c.p.th > 0) || ['rx', 'ry', 'z'].some(k => c.kf[k]?.length || c.expr?.[k]) || D3P.has(c.inA.k) || D3P.has(c.outA.k));
 export function topOf(P: Project, c: Clip) { let p = c, d = 0; while (d++ < 64) { const n = byId(P, p.parent); if (!n) break; p = n } return p }
 /** ids de todos os clipes em árvores de vínculo com 3D: pais e filhos dividem o mesmo espaço */
 export function set3D(P: Project) { const tops = new Set(P.clips.filter(uses3D).map(c => topOf(P, c).id)); return new Set(P.clips.filter(c => c.type !== 'audio' && tops.has(topOf(P, c).id)).map(c => c.id)) }
@@ -486,6 +786,63 @@ export function shapePath(c: Clip, w = c.p.w, h = c.p.h): Sub[] {
   return [{ c: true, p: pts.map(([x, y]) => [x, y, x, y, x, y]) }];
 }
 export const pathStr = (subs: Sub[]) => pathD(subs);
+
+/** inverte a direção de um conjunto de subcaminhos (para texto no lado de dentro/fora da curva) */
+function reverseSubs(subs: Sub[]): Sub[] {
+  return subs.map(s => {
+    const rev = [...s.p].reverse().map(n => [n[0], n[1], n[4], n[5], n[2], n[3]] as [number, number, number, number, number, number]);
+    return { c: s.c, p: rev };
+  });
+}
+
+/** gera o atributo SVG `d` do caminho seguido por um clipe de texto */
+export function textPathD(mode: string, w: number, h: number, bend: number, flip: boolean, custom?: Sub[] | null): string {
+  const W = Math.max(40, w), H = Math.max(40, h), b = clamp(bend, -100, 100) / 100;
+  if (mode === 'custom' && custom?.length) {
+    const subs = flip ? reverseSubs(custom) : custom;
+    return pathD(mapPath(subs, (u, v) => [u * W, v * H]));
+  }
+  if (mode === 'circle') {
+    const cx = W / 2, cy = H / 2, r = Math.max(20, Math.min(W, H) * 0.42);
+    // começa embaixo para o centro (50%) ficar no topo do círculo
+    return flip
+      ? `M ${cx} ${cy + r} A ${r} ${r} 0 1 0 ${cx} ${cy - r} A ${r} ${r} 0 1 0 ${cx} ${cy + r}`
+      : `M ${cx} ${cy + r} A ${r} ${r} 0 1 1 ${cx} ${cy - r} A ${r} ${r} 0 1 1 ${cx} ${cy + r}`;
+  }
+  if (mode === 'wave') {
+    const y0 = H / 2, amp = H * 0.44 * b;
+    const x0 = W * 0.04, x1 = W * 0.96, dx = (x1 - x0) / 2;
+    return flip
+      ? `M ${x1} ${y0} C ${x1 - dx * 0.35} ${y0 + amp} ${x1 - dx * 0.65} ${y0 + amp} ${x0 + dx} ${y0} C ${x0 + dx * 0.65} ${y0 - amp} ${x0 + dx * 0.35} ${y0 - amp} ${x0} ${y0}`
+      : `M ${x0} ${y0} C ${x0 + dx * 0.35} ${y0 - amp} ${x0 + dx * 0.65} ${y0 - amp} ${x0 + dx} ${y0} C ${x0 + dx * 1.35} ${y0 + amp} ${x0 + dx * 1.65} ${y0 + amp} ${x1} ${y0}`;
+  }
+  // padrão: arco suave
+  const y0 = H * 0.68, cy = y0 - H * 0.95 * b, x0 = W * 0.05, x1 = W * 0.95;
+  return flip ? `M ${x1} ${y0} Q ${W / 2} ${cy} ${x0} ${y0}` : `M ${x0} ${y0} Q ${W / 2} ${cy} ${x1} ${y0}`;
+}
+
+/** calcula a matriz afim 2D [a,b,c,d,tx,ty] e a opacidade de cada cópia 1..n-1 do repetidor de formas */
+export function repeaterSteps(n: number, rx: number, ry: number, rr: number, rs: number, ro: number): { m: [number, number, number, number, number, number]; op: number }[] {
+  const count = clamp(Math.round(n), 1, 40);
+  if (count <= 1) return [];
+  const rad = rr * Math.PI / 180, cs = Math.cos(rad) * Math.max(0.01, rs), sn = Math.sin(rad) * Math.max(0.01, rs);
+  // passo elementar: T(rx, ry) · R(rr) · S(rs)
+  const out: { m: [number, number, number, number, number, number]; op: number }[] = [];
+  let a = 1, b = 0, c = 0, d = 1, tx = 0, ty = 0;
+  for (let i = 1; i < count; i++) {
+    // M_i = M_{i-1} · M_step
+    const na = a * cs + c * sn;
+    const nb = b * cs + d * sn;
+    const nc = -a * sn + c * cs;
+    const nd = -b * sn + d * cs;
+    const ntx = a * rx + c * ry + tx;
+    const nty = b * rx + d * ry + ty;
+    a = na; b = nb; c = nc; d = nd; tx = ntx; ty = nty;
+    const op = clamp(1 + (ro - 1) * (i / (count - 1)), 0, 1);
+    out.push({ m: [a, b, c, d, tx, ty], op });
+  }
+  return out;
+}
 /** clipe de forma a partir de um caminho em pixels da composição */
 export function mkPath(subs: Sub[], o: any, W: number, H: number): Clip {
   const { path, box } = normPath(subs);

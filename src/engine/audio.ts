@@ -1,11 +1,112 @@
 // Tratamento de som: equalizador, compressor, reverberação e distorção. O mesmo grafo Web Audio roda na
 // prévia (ao vivo) e na exportação (OfflineAudioContext), então o que se ouve no editor é o que sai no arquivo.
 // O medidor de pico é só da prévia: fica depois da soma de todos os clipes. A exportação mistura no ffmpeg.
-import type { Clip } from './model';
-import { kv, EQ_DEF, COMP_DEF, REV_DEF, DIST_DEF, rate, srcAt, span, clamp } from './model';
+import type { Clip, Project } from './model';
+import { kv, EQ_DEF, COMP_DEF, REV_DEF, DIST_DEF, hasRamp, rate, srcAt, span, clamp, isA, marked } from './model';
 import { note } from '../errors';
 
 export const RATE = 48000;
+/** duração do micro-crossfade automático (8 ms) quando dois clipes de áudio encostam, para eliminar estalos */
+export const MICRO_FADE = 0.008;
+export const CH_MODES: Record<string, string> = { '': 'Stereo', mono: 'Collapse to mono (L+R)', left: 'Left as mono', right: 'Right as mono' };
+/** filtro pan do FFmpeg equivalente ao chMode do grafo Web Audio */
+export function channelPanFilter(mode?: string): string {
+  if (mode === 'mono') return ',pan=stereo|c0=0.5*c0+0.5*c1|c1=0.5*c0+0.5*c1';
+  if (mode === 'left') return ',pan=stereo|c0=c0|c1=c0';
+  if (mode === 'right') return ',pan=stereo|c0=c1|c1=c1';
+  return '';
+}
+
+export interface AudioFadeInfo { inDur: number; outDur: number; inEq: boolean; outEq: boolean }
+/** calcula micro-crossfades (toque, 8 ms) e crossfades reais de potência constante (sobreposição) na mesma pista */
+export function audioCrossfades(P: Project | null | undefined, c: Clip): AudioFadeInfo {
+  const out: AudioFadeInfo = { inDur: 0, outDur: 0, inEq: false, outEq: false };
+  if (!P || (c.type !== 'audio' && c.type !== 'video') || c.p.mute || marked(P, c, 'mute')) return out;
+  const a = c.start, b = c.start + c.dur, au = isA(c), up = c.up?.id || '', eps = 1.5 / (P.fps || 30);
+  for (const o of P.clips) {
+    if (o.id === c.id || (o.type !== 'audio' && o.type !== 'video') || isA(o) !== au || o.track !== c.track || (o.up?.id || '') !== up) continue;
+    if (o.p.mute || marked(P, o, 'mute')) continue;
+    const oa = o.start, ob = o.start + o.dur;
+    // sobreposição na entrada de c (o começou antes e termina depois de a)
+    if (oa < a - 1e-5 && ob > a + 1e-5) {
+      const d = Math.min(ob - a, c.dur);
+      if (d > out.inDur) { out.inDur = d; out.inEq = true }
+    } else if (!out.inEq && Math.abs(ob - a) <= eps) {
+      out.inDur = Math.max(out.inDur, Math.min(MICRO_FADE, c.dur * 0.25));
+    }
+    // sobreposição na saída de c (o começa dentro de c e termina depois de b)
+    if (oa > a + 1e-5 && oa < b - 1e-5 && ob > b - 1e-5) {
+      const d = Math.min(b - oa, c.dur);
+      if (d > out.outDur) { out.outDur = d; out.outEq = true }
+    } else if (!out.outEq && Math.abs(oa - b) <= eps) {
+      out.outDur = Math.max(out.outDur, Math.min(MICRO_FADE, c.dur * 0.25));
+    }
+  }
+  return out;
+}
+/** ganho (0..1) do micro-fade ou crossfade de potência constante no tempo local lt */
+export function crossfadeGain(cf: AudioFadeInfo, lt: number, dur: number): number {
+  let g = 1;
+  if (cf.inDur > 1e-5 && lt < cf.inDur) {
+    const u = clamp(lt / cf.inDur, 0, 1);
+    g *= cf.inEq ? Math.sin(u * Math.PI * 0.5) : u;
+  }
+  if (cf.outDur > 1e-5 && lt > dur - cf.outDur) {
+    const u = clamp((dur - lt) / cf.outDur, 0, 1);
+    g *= cf.outEq ? Math.sin(u * Math.PI * 0.5) : u;
+  }
+  return g;
+}
+/** limite de ganho da normalização (10 = 1000% = +20 dB) */
+export const NORM_MAX_VOL = 10;
+export type NormMode = 'lufs' | 'peak';
+export interface NormTarget { mode: NormMode; target: number; /** teto de pico verdadeiro em dBFS (padrão −1 dB) */ ceiling?: number }
+export interface Loudness { /** loudness integrado em LUFS, ou null se curto/silencioso */ lufs: number | null; /** pico verdadeiro em dBFS, ou null se silencioso */ peak: number | null }
+export const NORM_PRESETS: Record<string, [string, NormTarget]> = {
+  'lufs:-14': ['−14 LUFS (Web)', { mode: 'lufs', target: -14, ceiling: -1 }],
+  'lufs:-16': ['−16 LUFS (Voice)', { mode: 'lufs', target: -16, ceiling: -1 }],
+  'lufs:-23': ['−23 LUFS (Broadcast)', { mode: 'lufs', target: -23, ceiling: -1 }],
+  'peak:-1': ['−1 dB peak', { mode: 'peak', target: -1 }],
+  'peak:-3': ['−3 dB peak', { mode: 'peak', target: -3 }],
+};
+/** lê o resumo final do filtro ebur128=peak=true do FFmpeg */
+export function parseEbur128(text: string): Loudness {
+  const sum = text.slice(Math.max(0, text.lastIndexOf('Integrated loudness:')));
+  const im = /Integrated loudness:[\s\S]*?\bI:\s*([+-]?[\d.]+)\s*LUFS[\s\S]*?Threshold:\s*([+-]?[\d.]+)\s*LUFS/.exec(sum);
+  const pm = /True peak:[\s\S]*?\bPeak:\s*([+-]?[\d.]+)\s*dBFS/.exec(sum);
+  const rawI = im ? +im[1] : NaN, thr = im ? +im[2] : NaN, rawP = pm ? +pm[1] : NaN;
+  const lufs = isFinite(rawI) && rawI > -69.9 && isFinite(thr) && thr < 0 ? rawI : null;
+  const peak = isFinite(rawP) && rawP > -90 ? rawP : null;
+  return { lufs, peak };
+}
+/** calcula o volume linear para normalizar o clipe sem estourar o teto de pico. null quando é silêncio */
+export function normalizeGain(m: Loudness, o: NormTarget): { vol: number; gainDb: number; limited: boolean; byPeak: boolean } | null {
+  if (m.lufs === null && m.peak === null) return null;
+  const ceil = o.ceiling ?? -1;
+  if (o.mode === 'peak' || m.lufs === null) {
+    if (m.peak === null) return null;
+    const target = o.mode === 'peak' ? o.target : ceil;
+    const vol = Math.round(clamp(Math.pow(10, (target - m.peak) / 20), 0.01, NORM_MAX_VOL) * 1000) / 1000;
+    return { vol, gainDb: 20 * Math.log10(vol), limited: false, byPeak: true };
+  }
+  const wantDb = o.target - m.lufs;
+  const maxPeakDb = m.peak !== null ? ceil - m.peak : Infinity;
+  const limited = wantDb > maxPeakDb;
+  const rawDb = limited ? maxPeakDb : wantDb;
+  const vol = Math.round(clamp(Math.pow(10, rawDb / 20), 0.01, NORM_MAX_VOL) * 1000) / 1000;
+  return { vol, gainDb: 20 * Math.log10(vol), limited, byPeak: false };
+}
+/** aplica o volume normalizado ao clipe; com keyframes de volume, escala a curva preservando o formato */
+export function applyNormalize(c: Clip, vol: number): boolean {
+  const keys = c.kf.vol;
+  if (!keys?.length) { c.p.vol = vol; return true }
+  const mx = Math.max(...keys.map(k => +k.v || 0));
+  if (!(mx > 1e-4)) return false;
+  const scale = vol / mx;
+  for (const k of keys) k.v = Math.round(clamp((+k.v || 0) * scale, 0, NORM_MAX_VOL) * 1000) / 1000;
+  c.p.vol = vol;
+  return true;
+}
 /** bandas do equalizador: [tipo, prop. da frequência, prop. do ganho, prop. da largura] */
 export const BANDS: [BiquadFilterType, string, string | null, string | null][] = [
   ['highpass', 'hpF', null, null], ['lowshelf', 'loF', 'loG', null], ['peaking', 'm1F', 'm1G', 'm1Q'],
@@ -18,6 +119,16 @@ export const FX_PRESETS: Record<string, [string, any]> = {
   grave: ['Bass boost', { eqOn: true, ...EQ_DEF, hpF: 30, loF: 100, loG: 6, m1F: 300, m1G: -2, cOn: false }],
   tel: ['Telephone', { eqOn: true, ...EQ_DEF, hpF: 400, m1F: 1500, m1G: 6, m1Q: .8, lpF: 3200, cOn: true, cT: -30, cR: 8, cA: 2, cL: 80, cK: 4, cM: 8 }],
   pico: ['Catch peaks', { cOn: true, cT: -10, cR: 20, cA: .5, cL: 60, cK: 2, cM: 0 }],
+};
+/** presets só do compressor (não mexem no equalizador, reverberação nem distorção) */
+export const COMP_PRESETS: Record<string, [string, Record<string, number | boolean>]> = {
+  voice: ['Voiceover / Dialogue', { cOn: true, cT: -22, cR: 3.5, cA: 8, cL: 120, cK: 6, cM: 4 }],
+  podcast: ['Podcast / Broadcast', { cOn: true, cT: -26, cR: 5, cA: 5, cL: 150, cK: 8, cM: 7 }],
+  gentle: ['Gentle glue', { cOn: true, cT: -16, cR: 2, cA: 20, cL: 220, cK: 10, cM: 2 }],
+  punch: ['Punchy / Drums', { cOn: true, cT: -18, cR: 4, cA: 25, cL: 90, cK: 4, cM: 4 }],
+  music: ['Background music', { cOn: true, cT: -24, cR: 3.5, cA: 15, cL: 250, cK: 10, cM: 1 }],
+  limiter: ['Peak limiter', { cOn: true, cT: -6, cR: 20, cA: .5, cL: 60, cK: 2, cM: 0 }],
+  heavy: ['Heavy squash', { cOn: true, cT: -32, cR: 8, cA: 3, cL: 100, cK: 4, cM: 10 }],
 };
 /** reverberação ou distorção realmente ligadas. Mistura ou drive em zero não muda o som e não entra no grafo. */
 export function fxOn(p: any) {
@@ -249,10 +360,33 @@ function makeRev(ctx: BaseAudioContext): Wet {
   };
 }
 
-/** entrada -> pré-ganho (fade) -> equalizador -> compressor -> distorção -> reverberação -> volume */
+/** cria roteamento de canais (mono L+R, só L ou só R nos dois ouvidos) */
+function makeChRouter(ctx: BaseAudioContext, mode: string): Wet {
+  const input = ctx.createGain(); input.channelCount = 2; input.channelCountMode = 'explicit';
+  const sp = ctx.createChannelSplitter(2), mg = ctx.createChannelMerger(2);
+  const sum = ctx.createGain(); sum.channelCount = 2; sum.channelCountMode = 'explicit';
+  input.connect(sp);
+  const nodes: AudioNode[] = [input, sp, mg, sum];
+  if (mode === 'mono') {
+    const gL = ctx.createGain(), gR = ctx.createGain();
+    gL.gain.value = 0.5; gR.gain.value = 0.5;
+    sp.connect(gL, 0); sp.connect(gR, 1);
+    gL.connect(mg, 0, 0); gL.connect(mg, 0, 1);
+    gR.connect(mg, 0, 0); gR.connect(mg, 0, 1);
+    nodes.push(gL, gR);
+  } else if (mode === 'left') {
+    sp.connect(mg, 0, 0); sp.connect(mg, 0, 1);
+  } else if (mode === 'right') {
+    sp.connect(mg, 1, 0); sp.connect(mg, 1, 1);
+  }
+  mg.connect(sum);
+  return { input, output: sum, tune() { }, disconnect() { for (const n of nodes) n.disconnect() } };
+}
+
+/** entrada -> pré-ganho (fade) -> canais (mono/L/R) -> equalizador -> compressor -> distorção -> reverberação -> volume */
 export class Chain {
   out: GainNode; pre: GainNode; gr = 0; sig = ''; comp: AudioWorkletNode | null = null; bands: BiquadFilterNode[] = []; an: AnalyserNode | null = null; last = '';
-  ds: Wet | null = null; rv: Wet | null = null; rvFrom: AudioNode | null = null; hold: any = null; livePlay = false;
+  chR: Wet | null = null; ds: Wet | null = null; rv: Wet | null = null; rvFrom: AudioNode | null = null; hold: any = null; livePlay = false;
   constructor(public ctx: BaseAudioContext, public src: AudioNode, dest: AudioNode, public live: boolean) {
     this.pre = ctx.createGain(); this.pre.channelCount = 2; this.pre.channelCountMode = 'explicit'; this.src.connect(this.pre);
     this.out = ctx.createGain(); this.out.channelCount = 2; this.out.channelCountMode = 'explicit'; this.out.connect(dest);
@@ -266,18 +400,21 @@ export class Chain {
     this.rvFrom.connect(this.rv.input); this.rv.output.connect(this.out);
   }
   set(p: any, worklet = true) {
-    const on = fxOn(p);
-    const key = JSON.stringify([p.eqOn, p.cOn, worklet, on.ds, on.rv, ...Object.keys(EQ_DEF).map(k => p[k]), ...Object.keys(COMP_DEF).map(k => p[k]), ...Object.keys(REV_DEF).map(k => p[k]), ...Object.keys(DIST_DEF).map(k => p[k])]);
+    const on = fxOn(p), cm = p.chMode === 'mono' || p.chMode === 'left' || p.chMode === 'right' ? p.chMode : '';
+    const key = JSON.stringify([cm, p.eqOn, p.cOn, worklet, on.ds, on.rv, ...Object.keys(EQ_DEF).map(k => p[k]), ...Object.keys(COMP_DEF).map(k => p[k]), ...Object.keys(REV_DEF).map(k => p[k]), ...Object.keys(DIST_DEF).map(k => p[k])]);
     if (key === this.last) return; this.last = key;
-    const act = activeBands(p), cOn = !!(p.cOn && worklet), rvLive = !!(on.rv && worklet), sig = act.map(d => d[1]).join() + '|' + cOn + '|' + on.ds + '|' + rvLive;
+    const act = activeBands(p), cOn = !!(p.cOn && worklet), rvLive = !!(on.rv && worklet), sig = cm + '|' + act.map(d => d[1]).join() + '|' + cOn + '|' + on.ds + '|' + rvLive;
     if (sig !== this.sig) { // só religa os nós quando muda quem está ligado, para não estalar ao arrastar
-      this.sig = sig; this.pre.disconnect(); for (const b of this.bands) b.disconnect(); this.comp?.disconnect();
+      this.sig = sig; this.pre.disconnect(); this.chR?.disconnect(); this.chR = null; for (const b of this.bands) b.disconnect(); this.comp?.disconnect();
       this.ds?.disconnect(); this.rv?.disconnect(); this.ds = null; this.rv = null; this.rvFrom = null;
       this.bands = act.map(() => this.ctx.createBiquadFilter()); this.gr = 0;
+      if (cm) this.chR = makeChRouter(this.ctx, cm);
       if (cOn && !this.comp) { this.comp = new AudioWorkletNode(this.ctx, 'compressor', { outputChannelCount: [2], processorOptions: compP(p, this.live) }); this.comp.port.onmessage = e => { this.gr = e.data[0] } }
       if (on.ds) this.ds = makeDist(this.ctx);
       if (rvLive) this.rv = makeRev(this.ctx);
-      let n: AudioNode = this.pre; for (const b of this.bands) { n.connect(b); n = b }
+      let n: AudioNode = this.pre;
+      if (this.chR) { n.connect(this.chR.input); n = this.chR.output }
+      for (const b of this.bands) { n.connect(b); n = b }
       if (this.an) n.connect(this.an);
       if (cOn) { n.connect(this.comp!); n = this.comp! }
       if (this.ds) { n.connect(this.ds.input); n = this.ds.output }
@@ -347,19 +484,88 @@ export class Rig {
   drop(m: HTMLMediaElement) { this.chains.get(m)?.out.disconnect() }
 }
 
+/** reamostra áudio estéreo 48 kHz seguindo uma rampa de velocidade `srcAt(c, lt)`.
+ *  Com `vari`: variação de tom contínua (Catmull-Rom 4 pontos). Sem `vari`: mantém o tom via WSOLA com janela de Hann. */
+export function resampleRamp(src: Float32Array, src0: number, len: number, t0: number, c: Clip, vari: boolean): Float32Array {
+  const out = new Float32Array(len * 2), nSrc = src.length >> 1;
+  if (nSrc < 2 || len <= 0) return out;
+  if (vari) {
+    const STR = 64, nTbl = Math.ceil(len / STR) + 1, tbl = new Float64Array(nTbl);
+    for (let k = 0; k < nTbl; k++) tbl[k] = (srcAt(c, t0 + k * STR / RATE) - src0) * RATE;
+    for (let i = 0; i < len; i++) {
+      const q = i >> 6, f = (i & 63) / STR, pos = tbl[q] + (tbl[q + 1] - tbl[q]) * f;
+      if (pos < 0 || pos >= nSrc - 1) continue;
+      const idx = Math.floor(pos), u = pos - idx;
+      const i0 = Math.max(0, idx - 1) * 2, i1 = idx * 2, i2 = Math.min(nSrc - 1, idx + 1) * 2, i3 = Math.min(nSrc - 1, idx + 2) * 2;
+      for (let ch = 0; ch < 2; ch++) {
+        const y0 = src[i0 + ch], y1 = src[i1 + ch], y2 = src[i2 + ch], y3 = src[i3 + ch];
+        const c1 = .5 * (y2 - y0), c2 = y0 - 2.5 * y1 + 2 * y2 - .5 * y3, c3 = .5 * (y3 - y0) + 1.5 * (y1 - y2);
+        out[i * 2 + ch] = ((c3 * u + c2) * u + c1) * u + y1;
+      }
+    }
+    return out;
+  }
+  // WSOLA com janela de Hann (75% de sobreposição) para manter o tom sem efeito metálico
+  const W = 2048, Hs = 512, SRCH = 128, win = new Float32Array(W), wSum = new Float32Array(len);
+  for (let k = 0; k < W; k++) win[k] = .5 * (1 - Math.cos(2 * Math.PI * k / W));
+  let prevIn = -1;
+  for (let outPos = 0; outPos < len; outPos += Hs) {
+    const ideal = Math.round((srcAt(c, t0 + (outPos + W * .5) / RATE) - src0) * RATE - W * .5);
+    let inPos = ideal;
+    if (prevIn >= 0) {
+      const nat = prevIn + Hs;
+      if (Math.abs(ideal - nat) <= 2) {
+        inPos = nat;
+      } else if (nat >= 0 && nat + Hs < nSrc) {
+        let best = 0, bestScore = -1e30;
+        for (let d = -SRCH; d <= SRCH; d += 2) {
+          const cand = ideal + d;
+          if (cand < 0 || cand + Hs >= nSrc) continue;
+          let dot = 0, eA = 0, eB = 0;
+          for (let k = 0; k < Hs; k += 8) {
+            const a = src[(nat + k) * 2] + src[(nat + k) * 2 + 1];
+            const b = src[(cand + k) * 2] + src[(cand + k) * 2 + 1];
+            dot += a * b; eA += a * a; eB += b * b;
+          }
+          const score = dot / (Math.sqrt(eA * eB) + 1e-9);
+          if (score > bestScore) { bestScore = score; best = d }
+        }
+        inPos = ideal + best;
+      }
+    }
+    prevIn = inPos;
+    const k0 = Math.max(0, -inPos), k1 = Math.min(W, len - outPos, nSrc - inPos);
+    for (let k = k0; k < k1; k++) {
+      const w = win[k], oi = (outPos + k) * 2, ii = (inPos + k) * 2;
+      out[oi] += src[ii] * w; out[oi + 1] += src[ii + 1] * w; wSum[outPos + k] += w;
+    }
+  }
+  for (let i = 0; i < len; i++) if (wSum[i] > 1e-6) { const inv = 1 / wSum[i]; out[i * 2] *= inv; out[i * 2 + 1] *= inv }
+  return out;
+}
+
 /**
  * Processa o som de um clipe inteiro. getPcm devolve estéreo intercalado a 48 kHz; put recebe o resultado em ordem.
  * Vai em blocos de 5 minutos; cada bloco começa 3 s antes para os filtros e o compressor já chegarem estabilizados.
  * Com velocidade, o ajuste de tempo não cai igual em dois blocos: 20 ms de passagem entre um e outro evitam o estalo.
  */
-export async function bake(c: Clip, getPcm: (at: number, dur: number, speed: number, vari: boolean) => Promise<Float32Array>, put: (b: Float32Array) => Promise<unknown>) {
-  const [, sb] = span(c), heard = fxTail(c) > 0 ? Math.min(c.dur, Math.max(0, sb - c.start)) : c.dur, extra = fxTail(c);
-  const N = Math.round((heard + extra) * RATE), BLOCK = 300 * RATE, PRE = 3 * RATE, X = rate(c) === 1 ? 0 : RATE / 50, rv = fxOn(c.p).rv;
+export async function bake(c: Clip, getPcm: (at: number, dur: number, speed: number, vari: boolean) => Promise<Float32Array>, put: (b: Float32Array) => Promise<unknown>, P?: Project) {
+  const [, sb] = span(c), heard = fxTail(c) > 0 ? Math.min(c.dur, Math.max(0, sb - c.start)) : c.dur, extra = fxTail(c), ramped = hasRamp(c);
+  const cf = audioCrossfades(P, c);
+  const N = Math.round((heard + extra) * RATE), BLOCK = 300 * RATE, PRE = 3 * RATE, X = !ramped && rate(c) === 1 ? 0 : RATE / 50, rv = fxOn(c.p).rv;
   let over: Float32Array | null = null;
   for (let s = 0; s < N; s += BLOCK) {
     const n = Math.min(BLOCK, N - s), pre = Math.min(s, PRE), more = Math.min(X, N - s - n), len = n + pre + more, t0 = (s - pre) / RATE;
     const ctx = new OfflineAudioContext(2, len, RATE); await loadWorklet(ctx);
-    const pcm = await getPcm(srcAt(c, t0), len / RATE, rate(c), !!c.p.vari), buf = ctx.createBuffer(2, len, RATE);
+    let pcm: Float32Array;
+    if (ramped) {
+      const s0 = Math.max(0, srcAt(c, t0) - .1), s1 = srcAt(c, t0 + len / RATE) + .15;
+      const raw = await getPcm(s0, Math.max(.05, s1 - s0), 1, false);
+      pcm = resampleRamp(raw, s0, len, t0, c, !!c.p.vari);
+    } else {
+      pcm = await getPcm(srcAt(c, t0), len / RATE, rate(c), !!c.p.vari);
+    }
+    const buf = ctx.createBuffer(2, len, RATE);
     const cutAt = Math.round((heard - t0) * RATE);
     for (let ch = 0; ch < 2; ch++) {
       const d = buf.getChannelData(ch), m = Math.min(len, pcm.length >> 1);
@@ -370,9 +576,9 @@ export async function bake(c: Clip, getPcm: (at: number, dur: number, speed: num
     {
       const k = Math.max(2, Math.round(len / RATE * 200) + 1), cv = new Float32Array(k), pv = new Float32Array(k);
       for (let i = 0; i < k; i++) {
-        const lt = t0 + i / (k - 1) * len / RATE, gt = c.start + lt;
-        if (rv) { pv[i] = lt < 0 ? 1 : lt >= heard ? 0 : fadeAt(c, lt); cv[i] = gainHold(c, c.start + Math.min(Math.max(lt, 0), Math.max(0, heard - 1e-4))) }
-        else { pv[i] = 1; cv[i] = gain(c, gt) }
+        const lt = t0 + i / (k - 1) * len / RATE, gt = c.start + lt, cfg = crossfadeGain(cf, lt, c.dur);
+        if (rv) { pv[i] = lt < 0 ? 1 : lt >= heard ? 0 : fadeAt(c, lt) * cfg; cv[i] = gainHold(c, c.start + Math.min(Math.max(lt, 0), Math.max(0, heard - 1e-4))) }
+        else { pv[i] = 1; cv[i] = gain(c, gt) * cfg }
         if (!isFinite(pv[i])) pv[i] = 0; if (!isFinite(cv[i])) cv[i] = 0;
       }
       if (rv) C.pre.gain.setValueCurveAtTime(pv, 0, len / RATE);
