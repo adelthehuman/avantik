@@ -35,7 +35,7 @@ Os passos 3 e 4 são feitos uma vez para cada versão baixada. O FFmpeg e o moto
 
 **Você precisa de:** Windows 10 ou 11 (64 bits) e [FFmpeg](https://ffmpeg.org) instalado no `PATH` (por exemplo `winget install Gyan.FFmpeg` ou `choco install ffmpeg`).
 
-1. Baixe o pacote `-win-x64.zip` da [versão mais recente](https://github.com/adelthehuman/avantik/releases/latest).
+1. Baixe o pacote `-win-x64.zip` da [versão 0.8.3](https://github.com/adelthehuman/avantik/releases/tag/v0.8.3). A 0.9.0 ainda não tem pacote para Windows, então parte dos recursos abaixo não está nela.
 2. Extraia a pasta **Avantik** onde preferir e abra o **Avantik.exe**.
 3. Se o Windows SmartScreen avisar sobre app sem assinatura paga, clique em **Mais informações › Executar assim mesmo**.
 
@@ -45,6 +45,8 @@ A codificação por placa de vídeo (AMD AMF, NVIDIA NVENC, Intel QSV, MediaFoun
 
 **Timeline**
 - Timeline com várias pistas, divisão, ímã e até 200 passos de desfazer
+- Pistas com nome, que dá para reordenar, esconder, silenciar e trancar, em três alturas, com miniaturas, forma de onda ou as duas. As que ficam vazias saem sozinhas
+- Apagar fechando o espaço, e seleção de vários clipes arrastando uma caixa
 - Q apara o começo do clipe e W apara o fim, e o buraco fica. Na primeira pista de vídeo, o Q também apaga os clipes das outras pistas que começam no trecho que saiu
 - Lâmina que divide só o clipe clicado, ⇧ clique com a lâmina para dividir todas as pistas na posição clicada, e ⇧C para dividir todas as pistas na playhead
 - Dois modos de duplicação: à frente na mesma pista (⌘D) ou em outra camada no mesmo instante (⇧⌘D), além de Z para separar ou restaurar o áudio do vídeo sem apagar o áudio extraído
@@ -52,18 +54,22 @@ A codificação por placa de vídeo (AMD AMF, NVIDIA NVENC, Intel QSV, MediaFoun
 - Velocidade do clipe de 0,25x a 4x com **Fluxo óptico (0,5x)** offline (Apple Vision no Mac, RIFE 4.9 ONNX com DirectML no Windows — sintetizando quadros intermediários em 2× para prévia e exportação), **Congelar quadro / Estender quadro**, **Reverter** vídeo e áudio e **Rampas de velocidade** com curvas Bézier (0,1x–10x), presets prontos, ajuste automático de duração e sincronia entre prévia e exportação (com áudio preservando o tom ou variando o tom)
 - Timelines aninhadas, com até 3 níveis, que podem virar presets reutilizáveis
 - Atalhos de teclado familiares para quem vem do CapCut, e copiar e colar de clipes e da aparência deles
-- Projetos na horizontal, na vertical, quadrados, 4:5 e 4K, ajustando a proporção pela primeira mídia colocada numa timeline vazia e trocando automaticamente a prévia entre o topo e a lateral quando a orientação muda
+- Os atalhos de edição podem ser trocados nos Ajustes. J, K e L tocam e andam, ↑ e ↓ pulam entre os cortes, e o som pode tocar enquanto você arrasta o cursor
+- Prévia em tela cheia, e prévia que pode ficar no topo ou na lateral
+- Projetos na horizontal, na vertical, quadrados, 4:5 e 4K, ou em qualquer proporção ou tamanho, ajustando a proporção pela primeira mídia colocada numa timeline vazia e trocando automaticamente a prévia entre o topo e a lateral quando a orientação muda
 
 **Mídias**
 - Janela de mídias com pastas, ordenação, busca, e exibição em miniaturas ou em lista. Clique num arquivo para ver na prévia principal, com som. Solte em cima de um clipe do mesmo tipo para trocar a mídia dele, ou extraia o quadro atual da playhead direto para a janela de mídias em PNG
 - Mídias favoritas e recentes que acompanham você entre projetos, com uma busca para tudo
+- Selecione vários arquivos de uma vez, solte arquivos direto do Finder ou do Explorer e, se quiser, guarde a mídia importada na pasta do projeto
 - Os arquivos originais tocam em tempo real quando o seu computador consegue decodificar; quando não, cópias leves são feitas em segundo plano
 
 **Animação e artes**
-- Keyframes, animações prontas, **Animação procedural** (comportamentos empilháveis como Flutuar, Órbita, Pêndulo, Quicar, Girar, Pulsar, Oscilação orgânica, Piscar e Deslizamento, além de expressões matemáticas seguras por propriedade), vínculos, nulos e 3D com câmera e extrusão 3D real em WebGL2 com chanfro (texto, formas e mídia — com botão para igualar à cor do preenchimento)
+- Keyframes, animações prontas, **Animação procedural** (comportamentos empilháveis como Flutuar, Órbita, Pêndulo, Quicar, Girar, Pulsar, Oscilação orgânica, Piscar e Deslizamento, além de expressões matemáticas seguras por propriedade), vínculos (um clipe pode seguir outro), nulos e 3D com câmera e extrusão 3D real em WebGL2 com chanfro (texto, formas e mídia — com botão para igualar à cor do preenchimento)
 - Editor de curvas dos keyframes, com suavização Bézier personalizada
 - Contador numérico animado no texto, e tremor em qualquer clipe ou como camada de efeito
 - Formas com **Repetidor** configurável (deslocamento, rotação, escala, queda de opacidade e ordem Atrás / Na frente), caneta, importação de SVG, e texto com qualquer fonte instalada no computador, importada de um arquivo ou do Google Fonts — com **Texto em caminho personalizado** (arco, círculo, onda ou curvas Bézier editáveis com deslocamento animável), animações de entrada/saída por letra ou palavra, loops contínuos e animações por palavra (sincronizadas com legendas Whisper ou pela duração do clipe) com presets prontos
+- Preenchimento liso ou em degradê, com duas ou três cores, contornos, sombras, entrelinha e CSS próprio para um clipe ou o projeto inteiro
 - Máscaras, **Track matte** (por pista de vídeo: Alpha, Alpha invertido, Luma, Luma invertido), **Corner pin** com keyframes e alças interativas nos 4 cantos, motion blur, modos de mesclagem e camadas de efeitos (efeitos com mapas de deslocamento gerados: Deslocamento turbulento, Ondas / Onda de calor, Olho de peixe, Redemoinho / Vórtice e Rasgo glitch; meio-tom com pontos guiados pela luminância, cintilação de luminância, nitidez, posterizar, sépia, inverter, linhas de TV, barras de cinema, separação RGB, brilho, grão, vinheta e presets como VHS, Sonho, Filme noir e Cyberpunk), com máscara animada também nas camadas
 - 18 transições no corte com motion blur automático: dissolver, deslizar, chicote, zoom in/out, giro, desfoque, passagem pelo preto, clarão branco, cortina, abertura em círculo e glitch — além de prévia automática do trecho sempre que você escolhe uma animação ou transição (a playhead volta ao ponto anterior ao terminar; Espaço ou clicar fora interrompe)
 - Versões a partir de uma planilha CSV, como os modelos com dados do After Effects
@@ -71,10 +77,14 @@ A codificação por placa de vídeo (AMD AMF, NVIDIA NVENC, Intel QSV, MediaFoun
 **Imagem**
 - Recorte, cantos arredondados e **contorno em volta de clipes de mídia**, **Ampliação nativa 2× / 4×** offline (Lanczos + nitidez adaptativa), chroma key na placa de vídeo (fundo verde, azul ou qualquer cor com redução de vazamento), e recorte de pessoa em vídeo e foto (no próprio computador: Apple Vision no Mac, ONNX local no Windows)
 - Rastreamento de rosto e objeto, sem internet: uma máscara ou um clipe inteiro (texto, imagem, forma) acompanha, e dá para desfocar ou pixelar um rosto em movimento, ou prender uma etiqueta nele
+- **Ajustar com fundo desfocado**: mostra o vídeo ou a foto inteira sobre uma cópia ampliada e desfocada, para preencher o quadro
+- Efeito **Mosaico**, com quadradinhos de tamanho ajustável e com keyframes, para esconder um rosto ou uma placa
 - Aba Cor dedicada com rodas Lift/Gamma/Gain (vídeos, fotos e camadas de ajuste), LUTs `.cube`, vídeo HDR (HLG/PQ) convertido para cor padrão em tempo real e painel flutuante de Escopos de vídeo ao vivo (Vectorscope Rec.709, Luma Waveform, RGB Parade e Histograma)
 
 **Som**
-- Normalização de áudio (alvos em LUFS e pico, com proteção contra distorção), **seletor de canais** (Estéreo, Colapsar para mono E+D, Esquerdo como mono, Direito como mono), micro-crossfade automático sem cliques quando dois clipes de áudio se encostam e crossfade real de potência constante quando se sobrepõem na mesma pista
+- **Sincronizar clipes por áudio**: selecione dois ou mais clipes de vídeo ou áudio, como câmeras e um microfone à parte, e o Avantik os alinha pelo som, mesmo em velocidades diferentes. Roda no seu computador
+- Keyframes de volume, fade de entrada e de saída
+- Normalização de áudio de um clipe ou de uma pista inteira (alvos em LUFS e pico, com proteção contra distorção), **seletor de canais** (Estéreo, Colapsar para mono E+D, Esquerdo como mono, Direito como mono), micro-crossfade automático sem cliques quando dois clipes de áudio se encostam e crossfade real de potência constante quando se sobrepõem na mesma pista
 - Equalizador, compressor (com presets de voz, podcast, música, impacto e limitador), reverberação e distorção, idênticos na prévia e na exportação, com medidor de nível da mix
 - Isolamento de voz local (Apple no Mac, HTDemucs ONNX no Windows): deixa só a voz, ou tira a voz e mantém a música e o ambiente
 - **Painel de Efeitos Sonoros (Sons)**: pesquise, pré-escute e arraste efeitos sonoros gratuitos CC0 direto para pistas de áudio — inclui pacote inicial CC0 embutido (funciona sem internet), busca no Wikimedia Commons e Internet Archive, suporte opcional à chave gratuita do Freesound e salvamento em biblioteca offline permanente
@@ -84,13 +94,16 @@ A codificação por placa de vídeo (AMD AMF, NVIDIA NVENC, Intel QSV, MediaFoun
 - **Edição pelo texto**: leia a fala como texto, apague palavras para cortar o vídeo em todas as pistas, e ache e tire pausas, hesitações e palavras repetidas, tudo no seu computador
 - Lista de legendas que acompanha a timeline: edição ali mesmo, ⌘Enter para a segunda linha, Enter para dividir a legenda na palavra que o Whisper ouviu
 - Pistas de legenda que ficam sempre na frente de todas as outras, um botão que dá a todas as legendas a posição e a escala da que você ajustou, e um botão de TUDO MAIÚSCULO que guarda o texto original
+- Exportação das legendas em `.srt` ou `.txt`
 
 **O app**
-- Conexão com o Claude (MCP), com aviso de estado na barra de cima. Uma chamada muda vários clipes ou grava uma animação inteira. Ela respeita a ligação e o sem espaços, e organiza as pastas de mídia
+- Painel de abertura com os projetos mais recentes e as miniaturas deles: abrir, duplicar, renderizar, empacotar ou apagar
+- Salvar é só digitar um nome. Cada projeto ganha a própria pasta, num lugar que você pode escolher. Um projeto apagado vai para a Lixeira e nunca quebra os outros que usam arquivos dele
+- Conexão com o Claude (MCP), com aviso de estado na barra de cima. Uma chamada muda vários clipes ou grava uma animação inteira. Ela respeita a ligação e o sem espaços, organiza as pastas de mídia, lê a transcrição para sugerir cortes, rastreia rostos e objetos e aplica um kit de marca
 - Exportação rápida, em paralelo e com codificação por hardware
 - **Kits de marca por cliente**: cores, fontes, estilo de legenda, logo e encerramento, aplicados a qualquer projeto num passo
 - **Histórico de versões**: cada salvamento é guardado em poucos KB, com miniatura, e restaurado num passo que dá para desfazer. Favorite uma versão para guardá-la para sempre
-- Nove esquemas de cores, inclusive um claro
+- Nove esquemas de cores, inclusive um claro, e Ajustes organizados em abas
 - Interface em inglês ou português do Brasil, três tamanhos de interface, painéis que mudam de tamanho arrastando a borda e um lugar só para ver e limpar caches e modelos baixados
 - **Empacotamento de projetos em `.avntk`** (junta o JSON e todas as mídias, fontes e LUTs num arquivo portátil; ao abrir, vira uma pasta de projeto comum), **revinculação interativa de mídias ausentes** (localizar uma a uma ou varrer uma pasta recursivamente), salvamento automático com recuperação após queda e erros claros com código e registro local
 
@@ -100,6 +113,7 @@ O Avantik é um editor completo sem internet, sem conta e sem serviço de IA. O 
 
 - **Edição e exportação**: timeline, animação, efeitos, cor, som e renderização
 - **Rastreamento de rosto e objeto**: a máscara segue o alvo, para desfocar um rosto ou destacar um objeto
+- **Sincronia por áudio e edição pelo texto**: alinha clipes pelo som e corta pausas a partir do texto
 - **Limpeza de voz**: separa a voz do ruído, da música e do som do ambiente, ou tira a voz e mantém o resto
 - **Recorte de pessoa**: separa as pessoas do fundo em vídeos e fotos, sem tela verde
 - **Legendas**: o Whisper transcreve a fala no seu computador, depois de um download único
@@ -152,7 +166,7 @@ O app também aceita estes, com limites:
 ## O que vem por aí
 
 - 🤝 Painel da IA coeditora dentro do app, com marcadores de foco e predefinições compartilhadas
-- 🎙️ Mais ferramentas locais, sem gastar tokens: detecção de batidas, volume, limpeza de voz
+- 🎙️ Mais ferramentas locais, sem gastar tokens, como detecção de batidas
 - 🐧 Versões para Linux
 
 ## Seus arquivos são seus

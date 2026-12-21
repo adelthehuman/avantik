@@ -35,7 +35,7 @@ You do steps 3 and 4 once for each version you download. FFmpeg and the Whisper 
 
 **You need:** Windows 10 or 11 (64-bit) and [FFmpeg](https://ffmpeg.org) installed on `PATH` (for example `winget install Gyan.FFmpeg` or `choco install ffmpeg`).
 
-1. Download the `-win-x64.zip` package from the [latest release](https://github.com/adelthehuman/avantik/releases/latest).
+1. Download the `-win-x64.zip` package from the [0.8.3 release](https://github.com/adelthehuman/avantik/releases/tag/v0.8.3). There is no Windows package for 0.9.0 yet, so some features below are not in it.
 2. Extract the **Avantik** folder anywhere you like and open **Avantik.exe**.
 3. If Windows SmartScreen warns about an unsigned app, click **More info › Run anyway**.
 
@@ -45,6 +45,8 @@ Hardware encoding (AMD AMF, NVIDIA NVENC, Intel QSV, MediaFoundation) and Direct
 
 **Timeline**
 - Multi-track timeline with split, snapping and up to 200 steps of undo
+- Tracks you can name, reorder, hide, mute and lock, at three heights, showing thumbnails, waveforms or both. Tracks left empty go away on their own
+- Ripple delete closes the gap, and dragging a box selects many clips
 - Q trims the start of a clip and W trims the end, and the gap stays. On the first video track, Q also deletes clips on other tracks that start in the part you removed
 - A blade tool that splits only the clip you click, ⇧ click with the blade to split every track at the clicked position, and ⇧C to split every track at the playhead
 - Two duplicate modes: forward on the same track (⌘D) or on another layer at the same timestamp (⇧⌘D), plus Z to detach or restore a video's audio without deleting extracted clips
@@ -52,18 +54,22 @@ Hardware encoding (AMD AMF, NVIDIA NVENC, Intel QSV, MediaFoundation) and Direct
 - Clip speed from 0.25x to 4x with optional offline **Optical flow (0.5x)** (Apple Vision on Mac, RIFE 4.9 ONNX with DirectML on Windows — synthesizing 2× smooth intermediate frames for both preview and export), **Freeze frame / Extend frame**, **Reverse** video & audio, plus curved **Speed ramps** (0.1x–10x) with presets, draggable Bézier handles, automatic duration matching, and frame-accurate preview and export (with pitch-preserved or varispeed audio)
 - Nested timelines, up to 3 levels deep, that you can save as reusable presets
 - Keyboard shortcuts that feel familiar if you come from CapCut, plus copy and paste for clips and for their look
-- Horizontal, vertical, square, 4:5 and 4K projects, matching the aspect ratio of the first media dropped onto an empty timeline and switching automatically between top and side preview when orientation changes
+- Editing shortcuts can be changed in Settings. J, K and L play and step, ↑ and ↓ jump between cuts, and sound can play while you scrub
+- Full-screen preview, and a preview you can keep on top or at the side
+- Horizontal, vertical, square, 4:5 and 4K projects, or any custom ratio or size, matching the aspect ratio of the first media dropped onto an empty timeline and switching automatically between top and side preview when orientation changes
 
 **Media**
 - A media window with folders, sorting, search, and a thumbnail or list view. Click a file to watch it in the main preview, with sound. Drop it on a clip of the same kind to replace that clip's media, or extract the current playhead frame straight to the media pool as PNG
 - Favorite and recent media that follow you across projects, with one search for everything
+- Select many files at once, drop files straight from Finder or Explorer, and optionally keep imported media inside the project folder
 - Original files play in real time when your system can decode them, and lighter copies are made in the background when it can't
 
 **Animation and graphics**
-- Keyframes, animation presets, **Procedural animation** (stackable parametric behaviors like Float, Orbit, Pendulum, Bounce, Spin, Pulse, Wiggle, Blink and Scroll, plus safe per-property math expressions), parenting, nulls and 3D with camera and real WebGL2 3D extrusion & bevels (text, shapes, media — with one-click Match fill color)
+- Keyframes, animation presets, **Procedural animation** (stackable parametric behaviors like Float, Orbit, Pendulum, Bounce, Spin, Pulse, Wiggle, Blink and Scroll, plus safe per-property math expressions), parenting (a clip can follow another one), nulls and 3D with camera and real WebGL2 3D extrusion & bevels (text, shapes, media — with one-click Match fill color)
 - A graph editor for keyframe curves, with custom Bézier easing
 - Animated number counters on text, and shake on any clip or as an effect layer
 - Shapes with a configurable **Repeater** (offset, rotation, scale, opacity falloff, Behind / In front order), a pen tool, SVG import, and text in any font installed on your computer, imported from a file or from Google Fonts — with **Text on custom path** (arc, circle, wave, or editable Bézier curves with keyframeable offset), letter/word in & out animations, continuous loops, and per-word timing animations (synced to Whisper captions or clip duration) with presets
+- Solid or gradient fills with two or three colors, outlines, shadows, line height, and custom CSS for a clip or the whole project
 - Masks, **Track mattes** (by video track: Alpha, Alpha Inverted, Luma, Luma Inverted), keyframeable **Corner pin** with interactive 4-corner stage handles, motion blur, blend modes and effect layers (generated displacement-map effects: Turbulent displace, Ripple / Heat haze, Bulge / Fisheye, Swirl / Vortex, Glitch tear; halftone with luma-sized dots, luminance flicker, sharpen, posterize, sepia, invert, scanlines, cinema bars, RGB split, glow, grain, vignette, and presets like VHS, Dreamy, Film noir and Cyberpunk), with animated masks on the layers too
 - 18 transitions across a cut with automatic motion blur: cross dissolve, slides, whip pans, zoom in/out, spins, blur dissolve, dip to black, flash white, wipes, circle reveal and glitch — plus automatic segment playback preview whenever you pick an animation or transition (returns the playhead to its resting spot; press Space or click away to stop)
 - CSV-driven versions, like data-driven After Effects templates
@@ -71,10 +77,14 @@ Hardware encoding (AMD AMF, NVIDIA NVENC, Intel QSV, MediaFoundation) and Direct
 **Picture**
 - Crop, rounded corners and **outline stroke around media clips**, offline **2× / 4× native Upscale** (Lanczos + adaptive detail sharpening), GPU chroma key (green/blue screen or any color with spill suppression), and person cutout on video and photos (on-device: Apple Vision on Mac, local ONNX on Windows)
 - Offline face and object tracking: a mask or a whole clip (text, image, shape) follows, so you can blur or pixelate a face that moves, or pin a label to it
+- **Fit and blur**: show the whole video or photo over an enlarged, blurred copy of itself, to fill the frame
+- **Mosaic** effect with adjustable, keyframeable squares, to hide a face or a license plate
 - Dedicated Color tab with Lift/Gamma/Gain color wheels (videos, photos, and adjustment layers), `.cube` LUTs, HDR footage (HLG/PQ) converted to standard color in real time, and a floating live Video Scopes overlay (Rec.709 Vectorscope, Luma Waveform, RGB Parade, Histogram)
 
 **Sound**
-- Audio normalization (LUFS and peak targets, with peak ceiling protection), **channel routing** (Stereo, Collapse to mono L+R, Left as mono, Right as mono), automatic de-click micro-crossfades when audio clips touch, and equal-power crossfades when overlapping audio clips on the same track
+- **Sync clips by audio**: select two or more video or audio clips, such as cameras and a separate microphone, and Avantik lines them up by their sound, even at different speeds. It runs on your computer
+- Volume keyframes, fade in and fade out
+- Audio normalization for a clip or a whole track (LUFS and peak targets, with peak ceiling protection), **channel routing** (Stereo, Collapse to mono L+R, Left as mono, Right as mono), automatic de-click micro-crossfades when audio clips touch, and equal-power crossfades when overlapping audio clips on the same track
 - EQ, compressor (with voice, podcast, music, punch and limiter presets), reverb and distortion, identical in preview and export, with a mix level meter
 - Voice isolation, on-device (Apple on Mac, HTDemucs ONNX on Windows): keep only the voice, or remove it and keep the music and ambience
 - **Sound Effects (Sounds) panel**: browse, preview and drag free CC0 sound effects straight onto audio tracks — includes a built-in CC0 starter pack (works offline), live search on Wikimedia Commons and Internet Archive, optional Freesound API key support, and one-click saving to a permanent offline SFX library
@@ -84,13 +94,16 @@ Hardware encoding (AMD AMF, NVIDIA NVENC, Intel QSV, MediaFoundation) and Direct
 - **Edit by transcript**: read the speech as text, delete words to cut the video on every track, and find and remove pauses, hesitations and repeated words, all on your computer
 - A captions list that follows the timeline: edit in place, ⌘Enter for a second line, Enter to split a caption at the word Whisper heard
 - Caption tracks that always stay in front of every other track, one button to give every caption the position and scale of the one you placed, and an ALL CAPS toggle that keeps the original text
+- Export captions as `.srt` or `.txt`
 
 **The app**
-- Claude connection (MCP), with a status indicator in the top bar. One call can change many clips or write a whole animation. It follows Link and No gaps, and it can organize media folders
+- An opening panel with your latest projects and their thumbnails: open, duplicate, render, package or delete
+- Save by typing a name. Each project gets its own folder, in a place you can choose. Deleting a project goes to the Trash and never breaks others that use its files
+- Claude connection (MCP), with a status indicator in the top bar. One call can change many clips or write a whole animation. It follows Link and No gaps, and it can organize media folders, read the transcript to suggest cuts, track faces and objects, and apply a brand kit
 - Fast parallel export with hardware encoding
 - **Brand kits by client**: colors, fonts, caption style, logo and outro, applied to any project in one step
 - **Version history**: every save is kept in a few KB, with a thumbnail, and restored in one step that you can undo. Favorite a version to keep it for good
-- Nine color schemes, including a light one
+- Nine color schemes, including a light one, and Settings organized in tabs
 - Interface in English or Brazilian Portuguese, three interface sizes, panels you can resize by dragging their edges, and one place to see and clear caches and downloaded models
 - Self-contained **`.avntk` project packaging** (bundles project JSON + all media, fonts and LUTs into one portable file; opening it creates a regular project folder), **interactive Missing Media Relink** (locate individually or recursively search a folder), autosave with crash recovery, and clear error messages with codes and local logs
 
@@ -100,6 +113,7 @@ Avantik is a complete editor with no internet, no account and no AI service. You
 
 - **Editing and export**: the timeline, animation, effects, color, sound and rendering
 - **Face and object tracking**: a mask follows the target, to blur a face or highlight an object
+- **Audio sync and transcript editing**: line clips up by their sound, and cut pauses from the text
 - **Voice cleaning**: isolate the voice from noise, music and room sound, or remove the voice and keep the rest
 - **Person cutout**: separate people from the background on video and photos, with no green screen
 - **Captions**: Whisper transcribes speech on your computer, after a one-time download
@@ -152,7 +166,7 @@ The app also accepts these, with limits:
 ## Coming next
 
 - 🤝 An AI co-editor panel inside the app, with focus markers and shared presets
-- 🎙️ More local, token-free tools: beat detection, loudness, voice cleanup
+- 🎙️ More local, token-free tools, such as beat detection
 - 🐧 Linux builds
 
 ## Your files are yours
