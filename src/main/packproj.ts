@@ -7,6 +7,7 @@ import crypto from 'node:crypto';
 import { execFile, execFileSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { AvantikError } from '../errors';
+import { cleanName } from '../engine/model';
 
 export const isAvntk = (p: string) => /\.avntk$/i.test(p || '');
 
@@ -134,12 +135,19 @@ export async function packageAvntk(projText: string, destPath: string, packagesD
   }
 }
 
-/** abre um pacote .avntk extraindo os arquivos em packagesDir e resolvendo os caminhos relativos */
-export function readAvntk(avntkPath: string, packagesDir: string): { path: string; text: string; at: number } {
+/** pasta de um pacote extraído: muda quando o arquivo muda */
+function unpackDir(avntkPath: string, packagesDir: string) {
   const st = fs.statSync(avntkPath);
   const key = crypto.createHash('sha1').update(`${avntkPath}|${st.mtimeMs}|${st.size}`).digest('hex').slice(0, 14);
   const stem = safeFile(path.basename(avntkPath, path.extname(avntkPath))).slice(0, 40);
-  const outDir = path.join(packagesDir, `${stem}_${key}`);
+  return { st, outDir: path.join(packagesDir, `${stem}_${key}`) };
+}
+/** o pacote já foi extraído? Extrair de novo pode levar minutos */
+export const avntkReady = (avntkPath: string, packagesDir: string) => fs.existsSync(path.join(unpackDir(avntkPath, packagesDir).outDir, '.ok'));
+
+/** abre um pacote .avntk extraindo os arquivos em packagesDir e resolvendo os caminhos relativos */
+export function readAvntk(avntkPath: string, packagesDir: string): { path: string; text: string; at: number } {
+  const { st, outDir } = unpackDir(avntkPath, packagesDir);
   const marker = path.join(outDir, '.ok');
   if (!fs.existsSync(marker)) {
     fs.rmSync(outDir, { recursive: true, force: true });
@@ -157,6 +165,32 @@ export function readAvntk(avntkPath: string, packagesDir: string): { path: strin
   const raw = JSON.parse(fs.readFileSync(projFile, 'utf8'));
   const resolved = resolvePackaged(raw, outDir);
   return { path: avntkPath, text: JSON.stringify(resolved), at: st.mtimeMs };
+}
+
+const run = (cmd: string, args: string[]) => new Promise<void>((res, rej) => execFile(cmd, args, { maxBuffer: 16 * 1024 * 1024, windowsHide: true }, e => e ? rej(e) : res()));
+/** transforma um .avntk num projeto comum: pasta nova em `root`, com Nome.json e media/, luts/ e fonts/ ao lado. O pacote não é tocado.
+ *  Tudo é montado numa pasta escondida e só no fim ganha o nome; se algo falhar, não sobra nada.
+ *  `auto`: cópia automática de quando os pacotes eram abertos no lugar. `was`: onde cada mídia ficava no cache antigo */
+export async function unpackProject(pkg: string, root: string, packagesDir: string, auto = ''): Promise<{ path: string; text: string; was: [string, string][] }> {
+  const st = fs.statSync(pkg), base = cleanName(path.basename(pkg)).replace(/^\.+/, '') || 'Untitled', old = unpackDir(pkg, packagesDir).outDir, stage = fs.mkdtempSync(path.join(root, '.unpack-'));
+  try {
+    if (process.platform === 'win32') await run('tar.exe', ['-xf', pkg, '-C', stage]); else await run('/usr/bin/unzip', ['-oq', pkg, '-d', stage]);
+    const from = fs.existsSync(path.join(stage, 'project.anim.json')) ? 'project.anim.json' : fs.readdirSync(stage).find(f => /\.json$/i.test(f)); if (!from) throw new Error('no project JSON in the package');
+    const raw = JSON.parse(fs.readFileSync(path.join(stage, from), 'utf8')); if (!Array.isArray((raw?.proj || raw)?.clips)) throw new Error('no clips list'); fs.rmSync(path.join(stage, from));
+    const inPkg = path.join(stage, 'assets'); if (fs.existsSync(inPkg)) { for (const d of fs.readdirSync(inPkg)) fs.renameSync(path.join(inPkg, d), path.join(stage, d)); fs.rmdirSync(inPkg) }
+    let home: { path: string } | null = null; for (let i = 1; i < 1000 && !home; i++) { const h = projectHome(root, base + (i > 1 ? ' ' + i : '')); if ('path' in h) home = h }
+    if (!home) throw new Error('no free name');
+    const dir = path.dirname(home.path), flat = (J: any) => { // assets/media/x passa a media/x
+      const Q = J.proj || J; for (const m of [...Object.values<any>(Q.media || {}), ...Object.values<any>(Q.luts || {}), ...(Q.fonts || [])]) if (typeof m?.path === 'string') { const q = path.isAbsolute(m.path) ? (isInsideDir(m.path, old) ? path.relative(old, m.path) : '') : m.path; if (q) m.path = q.replace(/\\/g, '/').replace(/^assets\//, '') }
+      return JSON.stringify(resolvePackaged(J, dir), null, 1);
+    };
+    const text = flat(raw), name = path.basename(home.path), f = path.join(stage, name); fs.writeFileSync(f, text); fs.utimesSync(f, st.atime, st.mtime);
+    if (auto && fs.existsSync(auto)) { const at = fs.statSync(auto); let t = ''; try { t = flat(JSON.parse(fs.readFileSync(auto, 'utf8'))) } catch { /* cópia automática quebrada: o projeto salvo basta */ } if (t) { const g = path.join(stage, name.replace(/\.json$/i, '.autosave.json')); fs.writeFileSync(g, t); fs.utimesSync(g, at.atime, at.mtime) } }
+    if (fs.existsSync(dir)) { fs.rmSync(path.join(dir, '.DS_Store'), { force: true }); fs.rmdirSync(dir) } // só existe se está vazia
+    fs.renameSync(stage, dir);
+    const was = ['media', 'luts', 'fonts'].flatMap(k => { const d = path.join(dir, k); return fs.existsSync(d) ? fs.readdirSync(d).map((x): [string, string] => [path.join(old, 'assets', k, x), path.join(d, x)]) : [] });
+    return { path: home.path, text, was };
+  } catch (e) { fs.rmSync(stage, { recursive: true, force: true }); throw e }
 }
 
 /** percorre uma pasta recursivamente procurando arquivos pelos nomes ausentes (case-insensitive) */
@@ -184,4 +218,121 @@ export function walkFolderForNames(rootDir: string, missingNames: string[], maxD
   };
   walk(rootDir, 0);
   return found;
+}
+
+export const isInsideDir = (file: string, dir: string) => {
+  const rel = path.relative(path.resolve(dir), path.resolve(file));
+  return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel);
+};
+
+/** verifica se uma pasta contém algum projeto Avantik (.avntk ou .json com clips+media+fps) */
+function dirHasAvantikProject(dir: string): boolean {
+  try {
+    for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (!ent.isFile()) continue;
+      const low = ent.name.toLowerCase();
+      if (low.endsWith('.avntk')) return true;
+      if (low.endsWith('.json') && !low.endsWith('.autosave.json')) {
+        const full = path.join(dir, ent.name);
+        try {
+          const st = fs.statSync(full);
+          if (st.size > 0 && st.size <= 20 * 1024 * 1024) {
+            const head = fs.readFileSync(full, 'utf8').slice(0, 65536);
+            if (head.includes('"clips"') && (head.includes('"media"') || head.includes('"fps"'))) return true;
+          }
+        } catch { /* arquivo ilegível */ }
+      }
+    }
+  } catch { /* pasta ilegível */ }
+  return false;
+}
+
+/** confere se o arquivo já pertence à pasta de outro projeto Avantik ou às pastas internas do app */
+export function isInAnotherProjectFolder(filePath: string, currentProjFile: string, appDataDir: string, recentProjFiles: string[] = []): boolean {
+  const abs = path.resolve(filePath);
+  const curDir = path.dirname(path.resolve(currentProjFile));
+  if (isInsideDir(abs, curDir)) return false;
+  if (appDataDir && isInsideDir(abs, appDataDir)) return true;
+  for (const rp of recentProjFiles) {
+    if (!rp) continue;
+    const rDir = path.dirname(path.resolve(rp));
+    if (rDir !== curDir && isInsideDir(abs, rDir)) return true;
+  }
+  // checa a pasta do arquivo e a pasta pai (ex.: outro-projeto/media/arquivo.mp4)
+  const home = path.resolve(os.homedir());
+  let dir = path.dirname(abs);
+  for (let up = 0; up < 2; up++) {
+    if (!dir || dir === curDir || dir === home || dir === path.dirname(dir)) break;
+    if (dirHasAvantikProject(dir)) return true;
+    dir = path.dirname(dir);
+  }
+  return false;
+}
+
+/** move uma mídia para <pasta-do-projeto>/media/ se ela não estiver na pasta de outro projeto */
+export function moveMediaToProjectFolder(
+  filePath: string,
+  currentProjFile: string | null,
+  appDataDir: string,
+  recentProjFiles: string[] = [],
+): { path: string; moved: boolean; skipped?: 'unsaved' | 'missing' | 'same' | 'other-project' } {
+  if (!currentProjFile || isAvntk(currentProjFile)) return { path: filePath, moved: false, skipped: 'unsaved' };
+  const src = path.resolve(filePath);
+  if (!fs.existsSync(src)) return { path: filePath, moved: false, skipped: 'missing' };
+  const projDir = path.dirname(path.resolve(currentProjFile));
+  if (isInsideDir(src, projDir)) return { path: src, moved: false, skipped: 'same' };
+  if (isInAnotherProjectFolder(src, currentProjFile, appDataDir, recentProjFiles)) {
+    return { path: src, moved: false, skipped: 'other-project' };
+  }
+  const mediaDir = path.join(projDir, 'media');
+  fs.mkdirSync(mediaDir, { recursive: true });
+  const ext = path.extname(src), stem = path.basename(src, ext) || 'media';
+  let dst = path.join(mediaDir, stem + ext);
+  for (let i = 1; fs.existsSync(dst); i++) dst = path.join(mediaDir, `${stem} (${i})${ext}`);
+  try {
+    fs.renameSync(src, dst);
+  } catch (e: any) {
+    if (e?.code !== 'EXDEV') throw e;
+    // discos/partições diferentes: copia atômica e só remove o original depois
+    const tmp = dst + '.tmp';
+    try {
+      fs.copyFileSync(src, tmp);
+      fs.renameSync(tmp, dst);
+      fs.unlinkSync(src);
+    } catch (err) {
+      fs.rmSync(tmp, { force: true });
+      throw err;
+    }
+  }
+  return { path: dst, moved: true };
+}
+
+const stemOf = (f: string) => path.basename(f).replace(/((\.anim)?(\.autosave)?\.json|\.avntk)$/i, '');
+/** Apagar um projeto leva a pasta dele junto, com tudo o que há dentro. `dir` é null quando a pasta não é só dele:
+ *  é um lugar comum (`shared`: Documentos, a pasta de projetos…), contém um desses, ou guarda outro projeto (`others`).
+ *  Uma cópia com o mesmo nome, numa subpasta, é do próprio projeto. */
+export function projectFolder(file: string, shared: string[]): { dir: string | null; files: number; bytes: number; others: string[] } {
+  const real = (p: string) => { try { return fs.realpathSync(p) } catch { return path.resolve(p) } /* não existe neste computador: vale o caminho escrito */ };
+  const dir = path.dirname(path.resolve(file)), at = real(dir), no = { dir: null, files: 1, bytes: fs.statSync(file).size, others: [] as string[] };
+  if (at === path.dirname(at) || fs.lstatSync(dir).isSymbolicLink() || shared.some(s => { const r = real(s); return r === at || isInsideDir(r, at) })) return no;
+  const mine = stemOf(file), others: string[] = []; let files = 0, bytes = 0;
+  const walk = (d: string) => {
+    for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+      const p = path.join(d, e.name); if (e.isDirectory()) { walk(p); continue }
+      files++; if (!e.isFile()) continue; const size = fs.statSync(p).size; bytes += size;
+      if (stemOf(p) === mine) continue; if (isAvntk(p)) { others.push(stemOf(p)); continue }
+      if (!/\.json$/i.test(p) || size > 200e6) continue;
+      try { if (Array.isArray(JSON.parse(fs.readFileSync(p, 'utf8'))?.clips)) others.push(stemOf(p)) } catch { /* JSON de outra coisa, ou quebrado: não é projeto */ }
+    }
+  };
+  walk(dir); return others.length ? { ...no, others: [...new Set(others)] } : { dir, files, bytes, others };
+}
+
+/** onde um projeto novo é gravado: uma pasta com o nome dele, dentro da pasta de projetos. Uma pasta vazia com esse nome serve; qualquer outra coisa conta como nome em uso */
+export function projectHome(root: string, raw: string): { path: string } | { exists: true } | { bad: true } {
+  const name = cleanName(raw); if (!name || name.startsWith('.')) return { bad: true };
+  const dir = path.join(root, name), file = path.join(dir, name + '.json'), loose = path.join(root, name + '.json');
+  if (fs.existsSync(loose)) return { exists: true };
+  if (fs.existsSync(dir) && (!fs.statSync(dir).isDirectory() || fs.readdirSync(dir).some(f => f !== '.DS_Store'))) return { exists: true };
+  return { path: file };
 }

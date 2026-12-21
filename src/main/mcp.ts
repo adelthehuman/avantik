@@ -10,6 +10,7 @@ import { AvantikError, isFault, note } from '../errors';
 import { handle, hide } from './log';
 import { Answer, checkArgs, Refuse, TOOLS } from '../mcp/spec';
 import { cleanName } from '../engine/model';
+import { projectHome } from './packproj';
 
 const conf = () => path.join(app.getPath('userData'), 'mcp.json');
 function sockFile() {
@@ -71,6 +72,13 @@ async function paths(tool: string, a: any): Promise<any> {
   if (tool === 'save_project') {
     if (!a.path) { if (!w.file) throw new Refuse('This project was never saved. Pass a path, or a name to use the projects folder.'); return { path: w.file } }
     if (w.file && real(full(/\.(json|avntk)$/i.test(a.path) ? a.path : a.path + '.json', projects())) === real(w.file)) return { path: w.file }; // o arquivo do próprio projeto
+    // só um nome: o projeto ganha a pasta dele, como no Save do app
+    if (!/[\\/]/.test(a.path) && !/\.avntk$/i.test(a.path) && !/\.autosave\.json$/i.test(a.path)) {
+      const own = cleanName(a.path); if (w.file && own && real(path.join(projects(), own, own + '.json')) === real(w.file)) return { path: w.file };
+      const h = projectHome(projects(), a.path); if ('path' in h) return { path: h.path }; if ('bad' in h) throw new Refuse('Pass a project name.');
+      const n = cleanName(a.path), old = [path.join(projects(), n, n + '.json'), path.join(projects(), n + '.json')].find(q => fs.existsSync(q)); if (old && a.overwrite) return { path: old };
+      throw new Refuse(`A project or folder named ${n} already exists. Choose another name${old ? ', or ask the person before passing overwrite' : ''}.`);
+    }
     const f = target(a, ['json', 'avntk'], projects(), stem, w.keep); if (/\.autosave\.json$/i.test(f)) throw new Refuse('That name is reserved for automatic backups.'); return { path: f };
   }
   if (tool === 'export_video') {

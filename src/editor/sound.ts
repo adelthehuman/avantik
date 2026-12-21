@@ -1,4 +1,5 @@
 // Painéis de equalizador e compressor: gráfico com pontos arrastáveis, espectro ao vivo e medidor de redução.
+import { tint } from './theme';
 import type { Clip } from '../engine/model';
 import { clamp } from '../engine/model';
 import { Rig, BANDS, eqCurve, reduction } from '../engine/audio';
@@ -22,7 +23,7 @@ export function makeSound(X: Ctx) {
   let fftBuf = new Float32Array(0), freqBuf = new Float32Array(0), freqW = 0, eqSig = '', eqRes: Float32Array | null = null;
   function eq(c: Clip) {
     const el = cv('eqg'); if (!el || !el.clientWidth) return; const { g, w, h } = prep(el), on = c.p.eqOn;
-    g.strokeStyle = 'rgba(255,255,255,.09)'; g.fillStyle = '#9c9ca3'; g.lineWidth = 1;
+    g.strokeStyle = tint('--line'); g.fillStyle = tint('--mut'); g.lineWidth = 1;
     for (const [f, l] of [[100, '100'], [1000, '1k'], [10000, '10k']] as const) { const x = xOf(f, w); g.beginPath(); g.moveTo(x, 0); g.lineTo(x, h); g.stroke(); g.fillText(l, x + 3, h - 4) }
     for (const d of [-12, 0, 12]) { const y = yOf(d, h); g.beginPath(); g.moveTo(0, y); g.lineTo(w, y); g.stroke(); g.fillText((d > 0 ? '+' : '') + d, 3, y - 3) }
     const an = X.playing() ? X.rig.of(X.media(c))?.an : null;
@@ -35,16 +36,16 @@ export function makeSound(X: Ctx) {
     if (freqW !== n) { freqW = n; freqBuf = new Float32Array(n); for (let i = 0; i < n; i++) freqBuf[i] = fOf(i, w); eqSig = '' }
     const sig = `${n}|${c.p.hpF},${c.p.loF},${c.p.loG},${c.p.m1F},${c.p.m1G},${c.p.m1Q},${c.p.m2F},${c.p.m2G},${c.p.m2Q},${c.p.hiF},${c.p.hiG},${c.p.lpF}`;
     if (sig !== eqSig || !eqRes) { eqSig = sig; eqRes = eqCurve(c.p, freqBuf) }
-    g.beginPath(); eqRes.forEach((v, i) => g.lineTo(i, yOf(v, h))); g.strokeStyle = on ? '#875bff' : '#6b6b76'; g.lineWidth = 2; g.stroke();
-    for (const d of dots(c, w, h)) { g.beginPath(); g.arc(d.x, d.y, d.i === drag || d.i === hov ? 7 : 5, 0, 7); g.fillStyle = on ? DOT[d.i] : '#6b6b76'; g.fill(); g.strokeStyle = '#171719'; g.lineWidth = 1.5; g.stroke() }
+    g.beginPath(); eqRes.forEach((v, i) => g.lineTo(i, yOf(v, h))); g.strokeStyle = on ? tint('--acc') : '#6b6b76'; g.lineWidth = 2; g.stroke();
+    for (const d of dots(c, w, h)) { g.beginPath(); g.arc(d.x, d.y, d.i === drag || d.i === hov ? 7 : 5, 0, 7); g.fillStyle = on ? DOT[d.i] : '#6b6b76'; g.fill(); g.strokeStyle = tint('--bg'); g.lineWidth = 1.5; g.stroke() }
     const H = document.getElementById('eqh')!, k = drag >= 0 ? drag : hov, s = k < 0 ? 'Drag the points. The mouse wheel changes how wide the mids are.' : `${NAMES[k]}: ${c.p[BANDS[k][1]] ? Math.round(c.p[BANDS[k][1]]) + ' Hz' : 'off'}${BANDS[k][2] ? `, ${n1(c.p[BANDS[k][2]!])} dB` : ''}${BANDS[k][3] ? `, Q ${n1(c.p[BANDS[k][3]!])}` : ''}`;
     const T = tr(s); if (H.textContent !== T) H.textContent = T; // já na língua da tela
   }
   function comp(c: Clip) {
     const el = cv('cpg'); if (!el || !el.clientWidth) return; const { g, w, h } = prep(el), LO = -60, X0 = (d: number) => (d - LO) / -LO * w, Y0 = (d: number) => h - (d - LO) / -LO * h;
-    g.strokeStyle = 'rgba(255,255,255,.09)'; g.fillStyle = '#9c9ca3'; for (const d of [-40, -20]) { g.beginPath(); g.moveTo(X0(d), 0); g.lineTo(X0(d), h); g.moveTo(0, Y0(d)); g.lineTo(w, Y0(d)); g.stroke(); g.fillText(d + ' dB', X0(d) + 3, h - 4) }
-    g.setLineDash([3, 4]); g.beginPath(); g.moveTo(0, h); g.lineTo(w, 0); g.strokeStyle = 'rgba(255,255,255,.25)'; g.stroke(); g.setLineDash([]);
-    g.beginPath(); for (let d = LO; d <= 0; d += .5) g.lineTo(X0(d), Y0(d - reduction(d, c.p.cT, c.p.cR, c.p.cK) + c.p.cM)); g.strokeStyle = c.p.cOn ? '#875bff' : '#6b6b76'; g.lineWidth = 2; g.stroke();
+    g.strokeStyle = tint('--line'); g.fillStyle = tint('--mut'); for (const d of [-40, -20]) { g.beginPath(); g.moveTo(X0(d), 0); g.lineTo(X0(d), h); g.moveTo(0, Y0(d)); g.lineTo(w, Y0(d)); g.stroke(); g.fillText(d + ' dB', X0(d) + 3, h - 4) }
+    g.setLineDash([3, 4]); g.beginPath(); g.moveTo(0, h); g.lineTo(w, 0); g.strokeStyle = tint('--mut'); g.stroke(); g.setLineDash([]);
+    g.beginPath(); for (let d = LO; d <= 0; d += .5) g.lineTo(X0(d), Y0(d - reduction(d, c.p.cT, c.p.cR, c.p.cK) + c.p.cM)); g.strokeStyle = c.p.cOn ? tint('--acc') : '#6b6b76'; g.lineWidth = 2; g.stroke();
     const gr = X.playing() && c.p.cOn ? X.rig.of(X.media(c))?.gr || 0 : 0; document.getElementById('grb')!.style.width = clamp(gr / 24 * 100, 0, 100) + '%';
     document.getElementById('grv')!.textContent = gr > .05 ? '−' + n1(gr) + ' dB' : '0 dB';
   }

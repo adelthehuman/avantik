@@ -70,7 +70,7 @@ Hardware encoding (AMD AMF, NVIDIA NVENC, Intel QSV, MediaFoundation) and Direct
 
 **Picture**
 - Crop, rounded corners and **outline stroke around media clips**, offline **2× / 4× native Upscale** (Lanczos + adaptive detail sharpening), GPU chroma key (green/blue screen or any color with spill suppression), and person cutout on video and photos (on-device: Apple Vision on Mac, local ONNX on Windows)
-- Offline face and object tracking: the mask follows, so you can blur a face that moves
+- Offline face and object tracking: a mask or a whole clip (text, image, shape) follows, so you can blur or pixelate a face that moves, or pin a label to it
 - Dedicated Color tab with Lift/Gamma/Gain color wheels (videos, photos, and adjustment layers), `.cube` LUTs, HDR footage (HLG/PQ) converted to standard color in real time, and a floating live Video Scopes overlay (Rec.709 Vectorscope, Luma Waveform, RGB Parade, Histogram)
 
 **Sound**
@@ -81,14 +81,18 @@ Hardware encoding (AMD AMF, NVIDIA NVENC, Intel QSV, MediaFoundation) and Direct
 
 **Captions**
 - Local Whisper captions: transcribe a single clip or the entire project at once (video and audio clips, skipping muted tracks and deduplicating repeated cuts of the same source file), with phrases timed from word timings locally with GPU acceleration (Metal on Mac, Vulkan/CPU on Windows)
+- **Edit by transcript**: read the speech as text, delete words to cut the video on every track, and find and remove pauses, hesitations and repeated words, all on your computer
 - A captions list that follows the timeline: edit in place, ⌘Enter for a second line, Enter to split a caption at the word Whisper heard
 - Caption tracks that always stay in front of every other track, one button to give every caption the position and scale of the one you placed, and an ALL CAPS toggle that keeps the original text
 
 **The app**
 - Claude connection (MCP), with a status indicator in the top bar. One call can change many clips or write a whole animation. It follows Link and No gaps, and it can organize media folders
 - Fast parallel export with hardware encoding
+- **Brand kits by client**: colors, fonts, caption style, logo and outro, applied to any project in one step
+- **Version history**: every save is kept in a few KB, with a thumbnail, and restored in one step that you can undo. Favorite a version to keep it for good
+- Nine color schemes, including a light one
 - Interface in English or Brazilian Portuguese, three interface sizes, panels you can resize by dragging their edges, and one place to see and clear caches and downloaded models
-- Self-contained **`.avntk` project packaging** (bundles project JSON + all media, fonts and LUTs into one portable file that opens and saves natively), **interactive Missing Media Relink** (locate individually or recursively search a folder), autosave with crash recovery, and clear error messages with codes and local logs
+- Self-contained **`.avntk` project packaging** (bundles project JSON + all media, fonts and LUTs into one portable file; opening it creates a regular project folder), **interactive Missing Media Relink** (locate individually or recursively search a folder), autosave with crash recovery, and clear error messages with codes and local logs
 
 ## Works offline
 
@@ -148,7 +152,7 @@ The app also accepts these, with limits:
 ## Coming next
 
 - 🤝 An AI co-editor panel inside the app, with focus markers and shared presets
-- 🎙️ More local, token-free tools: silence cuts, beat detection, loudness, voice cleanup
+- 🎙️ More local, token-free tools: beat detection, loudness, voice cleanup
 - 🐧 Linux builds
 
 ## Your files are yours

@@ -14,6 +14,8 @@ export interface SfxHost {
   drag(e: PointerEvent, label: string, dur: number, drop: (to: any, at: number[] | null, ev?: PointerEvent) => void, au?: boolean): void;
   /** registra o arquivo de áudio no projeto e o coloca na pista/instante pedido */
   placeAudio(path: string, name: string, to: any): Promise<void>;
+  /** avisa a biblioteca quando um áudio favoritado é removido pelo painel de sons */
+  onFavChange?: () => void;
 }
 
 const SRC_TABS: [string, string][] = [
@@ -30,6 +32,7 @@ const SRC_LABEL: Record<string, string> = {
   commons: 'Commons',
   archive: 'Archive',
   freesound: 'Freesound',
+  favorites: 'Favorites',
 };
 
 const CATS: [SfxCategory, string][] = [
@@ -157,7 +160,7 @@ export function makeSfxPanel(X: SfxHost) {
       return `<div class="sfx-it${isSaved ? ' off' : ''}" data-sfx="${X.esc(it.id)}" title="${X.esc(tip)}">`
         + `<button type="button" class="ib sfx-play${isLoad ? ' busy' : ''}" aria-pressed="${isPlay}" title="${isPlay ? 'Stop' : 'Preview sound'}" aria-label="Preview sound">${isPlay ? ICON_STOP : ICON_PLAY}</button>`
         + `<div class="sfx-m"><span class="sfx-t">${X.esc(it.title)}</span><span class="sfx-sub"><em>${X.esc(fmtDur(it.dur))}</em> · <b>${X.esc(srcTag)}</b> · <u class="${it.cc0 ? 'cc0' : ''}">${X.esc(it.license)}</u></span></div>`
-        + `<button type="button" class="ib sfx-save" aria-pressed="${isSaved}"${busySave.has(it.id) ? ' disabled' : ''} title="${isSaved ? 'Saved offline (click to remove)' : 'Save for offline use'}" aria-label="${isSaved ? 'Remove from offline library' : 'Save for offline use'}">${isSaved ? ICON_SAVED : ICON_SAVE}</button>`
+        + `<button type="button" class="ib sfx-save" aria-pressed="${isSaved}"${busySave.has(it.id) ? ' disabled' : ''} title="${it.source === 'favorites' ? 'Favorite audio (click to remove from Favorites)' : isSaved ? 'Saved offline (click to remove)' : 'Save for offline use'}" aria-label="${it.source === 'favorites' ? 'Remove from Favorites' : isSaved ? 'Remove from offline library' : 'Save for offline use'}">${isSaved ? ICON_SAVED : ICON_SAVE}</button>`
         + `<button type="button" class="ib sfx-add"${busyAdd.has(it.id) ? ' disabled' : ''} title="Add to audio track at playhead" aria-label="Add to audio track">${ICON_ADD}</button>`
         + `</div>`;
     }).join('');
@@ -230,7 +233,8 @@ export function makeSfxPanel(X: SfxHost) {
         it.offline = false;
         delete it.localPath;
         if (source === 'offline') items = items.filter(x => x.id !== it.id);
-        X.toast('Removed from offline sounds');
+        if (it.source === 'favorites') X.onFavChange?.();
+        X.toast(it.source === 'favorites' ? 'Removed from Favorites' : 'Removed from offline sounds');
       } else {
         const saved: { path: string } = await api.sfxSaveOffline(it);
         it.offline = true;
@@ -337,9 +341,8 @@ export function makeSfxPanel(X: SfxHost) {
     const credit = `${it.title} by ${it.author} (${it.license})${it.pageUrl ? ' — ' + it.pageUrl : ''}`;
     const menu: any[] = [
       ['Add to audio track', () => void dropToTrack(it, null)],
-      [it.offline ? 'Remove from offline library' : 'Save for offline use', () => void toggleOffline(it)],
-      '-',
-      ['Copy attribution', () => { api.copy(credit); X.toast('Attribution copied') }],
+      [it.source === 'favorites' ? 'Remove from Favorites' : it.offline ? 'Remove from offline library' : 'Save for offline use', () => void toggleOffline(it)],
+      ...(it.source === 'favorites' ? [] : ['-', ['Copy attribution', () => { api.copy(credit); X.toast('Attribution copied') }]]),
     ];
     if (it.offline && it.localPath) menu.push(['Show in Finder', () => void X.reveal(it.localPath!)]);
     if (it.pageUrl) menu.push(['Open source page', () => { api.sfxOpenUrl(it.pageUrl!).catch(() => {}) }]);

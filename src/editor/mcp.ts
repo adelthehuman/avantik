@@ -13,7 +13,10 @@ import { AvantikError, Code, note } from '../errors';
 import type { McpState } from '../main/mcp';
 import type { ExpOpts, Job, TrackDone, TrackOpts } from './app';
 import { bare } from './nest';
-import { cutRange, hasSource, source } from './cut';
+import { cutPieces } from './cut';
+import { talkTracks } from './transcript';
+import type { Kit, KitItem } from '../library/brand';
+import { fillers, lineUp, paragraphs, PAUSE_KEEP, PAUSE_MIN, pauses, repeats, tidyRanges, type Heard, type Piece } from '../engine/speech';
 import { followersIn, isV1 } from './link';
 import { canSpeed, setSpeed, speedPlan } from './speed';
 import { api, showError } from './faults';
@@ -26,8 +29,11 @@ interface Ctx {
   /** aninhados: o projeto inteiro, os clipes abertos (de fora para dentro), a duração do conteúdo e quantos clipes dividem o mesmo */ whole(): Project; trail(): Clip[]; span(c: Clip): number; shared(c: Clip): number; nest(L: Clip[], name?: string): Clip | string; unnest(c: Clip): { ids: string[]; lost: string }; detach(c: Clip): void; openNest(c: Clip): void; closeNest(n?: number): void;
   /** máscara de pessoa: só no Mac; makeMask devolve o motivo (texto) ou a geração (true pronta, false cancelada) */ mac(): boolean; makeMask(c: Clip, q: CutQ): Promise<boolean> | string; maskRun(): { id: string; pct: number } | null;
   /** segue um rosto ou objeto: texto é o motivo de não dar, null é cancelado */ trackMask(c: Clip, o: TrackOpts): Promise<TrackDone | string | null> | string; trackRun(): { id: string; pct: number } | null;
+  /** o clipe inteiro acompanha um rosto ou objeto do vídeo; mesmas respostas */ trackClip(c: Clip, v: Clip, o: { mode: 'face' | 'object'; at: number; resize: boolean; box?: { x: number; y: number; width: number; height: number } }): Promise<TrackDone | string | null> | string;
   /** Whisper: pronto para transcrever, e as legendas de um clipe (sem pôr no projeto) */ whisperReady(): Promise<boolean>; hear(c: Clip, lang: string): Promise<Clip[] | null>;
   /** muda o tamanho do quadro, levando as posições junto; separa o som de um vídeo num clipe de áudio */ rescale(W: number, H: number): void; splitAudio(c: Clip): Clip; /** pista de legenda livre para estes clipes, criada se preciso */ capTrack(L: Clip[]): number;
+  /** fala: clipes com som de uma pista, o que já se transcreveu do arquivo, e transcrever o que falta */ talkers(track: string): Clip[]; heardNow(c: Clip): Promise<Heard | null>; listen(L: Clip[], lang: string): Promise<void>;
+  /** kits de marca: aplicar é um passo do desfazer */ brandKits(): Promise<Kit[]>; brandRun(k: Kit, on: Set<string>): Promise<string>; brandHas(i: KitItem): boolean;
   speedOpts: Parameters<typeof setSpeed>[3]; measure(f: { path: string; name: string; kind: string }): Promise<any>; lut(path: string): Promise<void>; loadMedia(id: string): void; clearMediaCache(id: string): void; saveTo(path: string): Promise<boolean>; captions(): { name: string; n: number; txt: string; srt: string }[]; job(): Job | null; startExport(o: Partial<ExpOpts>, out: string): Promise<Job>;
   /** modos da janela, não do arquivo: a ligação e o encaixe sem buracos */ linkOn(): boolean; packOn(): boolean;
   /** a V1 aceita encaixe: não está travada e só tem mídia */ v1Open(): boolean; /** põe o clipe na V1 antes de ele entrar na lista */ placeOnV1(c: Clip): void; closeGaps(): void;
@@ -129,7 +135,7 @@ export function makeMcp(X: Ctx) {
   interface Mask { q: CutQ; end: boolean; job: Promise<string> }
   /** máscaras de pessoa pedidas pelo MCP, por clipe, até alguém ver o resultado */ const masks = new Map<string, Mask>();
   /** rastreamentos pedidos pelo MCP, por clipe, com o pedido que os começou */ const tracks = new Map<string, { ask: string; end: boolean; job: Promise<string> }>();
-  /** transcrições pedidas pelo MCP, por clipe */ const hears = new Map<string, { end: boolean; job: Promise<string> }>();
+  /** transcrições pedidas pelo MCP, por clipe */ const hears = new Map<string, { end: boolean; job: Promise<string> }>(); let listening: Promise<string> | null = null;
   /** trabalho longo: responde quando acaba ou quando a espera passa; o trabalho segue sozinho */
   async function follow(job: Promise<string>, wait: number | undefined, pending: () => string, code: Code): Promise<string> {
     const done = await Promise.race([job.then(s => ({ s }), (x: unknown) => ({ x })), sleep(Math.min(45, Math.max(0, wait ?? 40))).then(() => null)]);
@@ -161,9 +167,9 @@ export function makeMcp(X: Ctx) {
     X.flush();
   }
   async function edit(f: () => string[], say: (ids: string[]) => string): Promise<string> {
-    await calm(); const before = X.last(); let ids: string[];
-    try { ids = f(); X.apply(ids) } catch (e) { X.restore(before); throw e }
-    if (X.last() !== before) { mine.push(bare(X.last())); if (mine.length > 200) mine.shift() } const s = say(ids); X.toast(`Claude: ${s} (⌘Z to undo)`); return s[0].toUpperCase() + s.slice(1) + '.';
+    await calm(); const before = X.last(); let ids: string[], cut = '';
+    try { ids = f(); const n = [count(false), count(true)]; X.apply(ids); if (n[0] !== count(false) || n[1] !== count(true)) cut = ` Empty tracks were removed and the rest renumbered: now V1-V${count(false)} and A1-A${count(true)}.` } catch (e) { X.restore(before); throw e }
+    if (X.last() !== before) { mine.push(bare(X.last())); if (mine.length > 200) mine.shift() } const s = say(ids); X.toast(`MCP: ${s} (⌘Z to undo)`); return s[0].toUpperCase() + s.slice(1) + '.' + cut;
   }
   const many = (n: number, w = 'clip') => `${n} ${w}${n === 1 ? '' : 's'}`;
   const modes = () => `Modes: Link ${X.linkOn() ? 'on' : 'off'}, No gaps ${X.packOn() ? 'on' : 'off'}.`;
@@ -247,7 +253,7 @@ export function makeMcp(X: Ctx) {
         ...(missIds.length ? [`Missing media (${missIds.length}): ${missIds.join(', ')}. Use clip_action action="relink" to locate files or scan a folder.`] : []),
         `Tracks, front to back:`, ...T.filter(s => !/: 0 clips(,|$)/.test(s)), ...(empty ? [`(${empty} empty video tracks)`] : []), ...rows(true),
         ...(p.bins?.length ? ['Folders:', ...p.bins.map(b => `${b.id} | ${JSON.stringify(b.name)}${b.parent ? ` | inside ${JSON.stringify((p.bins || []).find(x => x.id === b.parent)?.name || b.parent)}` : ''}`)] : []),
-        M.length ? 'Media:' : 'Media: none. import_media adds files.', ...M.slice(0, 200).map(([id, m]) => `${id} | ${m.kind} | ${JSON.stringify(m.name)}${m.path && missSet.has(m.path) ? ' | MISSING' : ''}${m.dur && m.kind !== 'image' ? ` | ${f3(m.dur)} s` : ''}${m.w && m.kind !== 'audio' ? ` | ${m.w}x${m.h}` : ''}${folder(m.bin)}`), ...(M.length > 200 ? [`and ${M.length - 200} more`] : []),
+        M.length ? 'Media:' : 'Media: none. import_media adds files.', ...M.slice(0, 200).map(([id, m]) => `${id} | ${m.kind} | ${JSON.stringify(m.name)}${m.path && missSet.has(m.path) ? ' | MISSING' : ''}${m.dur && m.kind !== 'image' ? ` | ${f3(m.dur)} s` : ''}${m.w && m.kind !== 'audio' ? ` | ${m.w}x${m.h}` : ''}${folder(m.bin)}${m.lib ? ' | from a preset' : ''}`), ...(M.length > 200 ? [`and ${M.length - 200} more`] : []),
         ...(L.length ? ['LUTs: ' + L.map(([id, l]) => `${id} = ${JSON.stringify(l.name)}`).join(', ')] : []), ...(p.fonts.length ? ['Project fonts: ' + p.fonts.map(f => f.family).join(', ')] : []), ...(p.data ? [`Spreadsheet: ${p.data.rows.length} rows, columns ${p.data.cols.join(', ')}. Use {{column}} in texts.`] : [])].join('\n');
     },
     list_clips(a) {
@@ -497,13 +503,8 @@ export function makeMcp(X: Ctx) {
       for (const id of a.also_cut || []) if (!P().media[id]) no(`There is no media "${id}". get_project lists them.`);
       const stuck = P().clips.find(c => meta(isA(c), c.track).lock && c.start + c.dur > R[0][0] + E); if (stuck) no(`Track ${tname(stuck)} is locked by the person and has "${brief(stuck)}" after the first cut, so it would fall out of sync. Ask them to unlock it.`);
       const s = await edit(() => {
-        for (const [x, y] of [...R].reverse()) { // do fim para o começo: um corte não muda o tempo dos que faltam
-          const L = P().clips.filter(c => c.start < y - E && c.start + c.dur > x + E), V = L.filter(c => c.type === 'video'), N = V.length ? V : L.filter(c => c.type === 'nest'), low = Math.min(...N.map(c => c.track)), base = N.filter(c => c.track === low);
-          const src = new Set<string>([...(a.also_cut || []), ...base.map(source)]);
-          for (const c of L) if (c.type === 'text' && (c.start < x - E || c.start + c.dur > y + E)) words.add(c.id);
-          const r = cutRange(P(), x, y, { main: base[0], locked: () => false, reparent: X.reparent, synced: c => hasSource(c) && src.has(source(c)) });
-          gone.push(...r.gone); r.split.forEach(id => halves.add(id)); r.short.forEach(id => cutShort.add(id)); cut += y - x;
-        }
+        const r = cutPieces(P(), R, { also: a.also_cut, reparent: X.reparent, seen: (L, x, y) => { for (const c of L) if (c.type === 'text' && (c.start < x - E || c.start + c.dur > y + E)) words.add(c.id) } });
+        gone = r.gone; halves = new Set(r.split); cutShort = new Set(r.short); cut = r.cut;
         X.closeGaps(); // No gaps emenda a V1 depois. Quem atravessa o corte só encurta: isso fica dentro do cutRange
         return [];
       }, () => `cut ${f3(cut)} s in ${many(R.length, 'piece')}, on all tracks`);
@@ -563,6 +564,29 @@ export function makeMcp(X: Ctx) {
       const s = await follow(job, a.wait, () => { const r = X.trackRun(); return `Tracking the mask of clip ${c.id}${r?.id === c.id ? `: ${r.pct}%` : ''}. It keeps going and writes the keyframes by itself when it ends. Call track_mask with only the id to follow it.` }, 'MED-011').catch(x => { drop(); throw x });
       if (m.end) drop(); return s;
     },
+    async track_clip(a) {
+      await calm(); if (!X.mac()) no('Tracking is not supported on this platform.');
+      const c = open(clip(a.id)), v = clip(a.follow); if (isA(c)) no('Audio clips cannot follow a video.'); if (v.type !== 'video') no(`Clip ${v.id} is a ${v.type}, not a video. To follow any other clip, set parent with update_clips.`);
+      const key = 'clip ' + c.id, { wait: _w, ...rest } = a, ask = JSON.stringify(rest); let m = tracks.get(key);
+      if (m && !m.end && m.ask !== ask) no(`Clip ${c.id} is still being tracked. Repeat the same call to follow it.`);
+      if (!m || (m.end && m.ask !== ask)) {
+        const run = X.trackRun(); if (run) no(`Avantik is tracking clip ${run.id} (${run.pct}%). Only one runs at a time: wait for it, then try again.`);
+        const mode = a.target || 'face', t = X.t(), lo = Math.max(c.start, v.start), hi = Math.min(c.start + c.dur, v.start + v.dur); if (hi - lo < E) no(`Clips ${c.id} and ${v.id} never show at the same time.`);
+        const at = snap(a.at ?? (t >= lo && t < hi - E ? t : (lo + hi) / 2)); if (at < lo - E || at > hi - E) no(`at must be a moment when both clips show, from ${f3(lo)} to ${f3(hi)} s.`);
+        if (mode === 'object' && !(a.box?.width > 0 && a.box?.height > 0)) no('An object needs box: its center and size in frame pixels at the moment at.');
+        const go = X.trackClip(c, v, { mode, at, resize: a.resize ?? true, box: a.box }); if (typeof go === 'string') no(go + '.');
+        const id = c.id, e = { ask, end: false, job: Promise.resolve('') };
+        e.job = (go as Promise<TrackDone | string | null>).then(async r => {
+          if (r === null) no('The tracking was canceled. Call track_clip again to start over.'); if (typeof r === 'string') no(r + '. Try another moment with at, or another box.'); const D = r as TrackDone;
+          const s = await edit(() => { open(clip(id)); const why = D.write(); if (why) no(why + '. Ask again.'); return [id] }, () => `clip ${id} follows the ${mode}`);
+          return `${s}\n${D.keys} keyframes on x, y${a.resize === false ? '' : ' and scale'}, from ${D.from} to ${D.to} s.${D.lost.length ? ` The ${mode} was not seen at ${D.lost.slice(0, 12).map(q => `${q[0]}-${q[1]}`).join(', ')} s: check those moments with render_frame.` : ''}`;
+        });
+        e.job.then(() => { e.end = true }, () => { e.end = true }); tracks.set(key, m = e);
+      }
+      const job = m.job, drop = () => { if (tracks.get(key)?.job === job) tracks.delete(key) };
+      const s = await follow(job, a.wait, () => { const r = X.trackRun(); return `Tracking clip ${c.id}${r?.id === c.id ? `: ${r.pct}%` : ''}. It keeps going and writes the keyframes by itself when it ends. Repeat the same call to follow it.` }, 'MED-011').catch(x => { drop(); throw x });
+      if (m.end) drop(); return s;
+    },
     async transcribe_captions(a) {
       await calm(); const c = open(clip(a.id)); if (c.type !== 'video' && c.type !== 'audio') no(`Clip ${c.id} is a ${c.type} clip. Captions come from the sound of a video or audio clip.`);
       if (!c.media || !P().media[c.media]?.path) no(`Clip ${c.id} has no media file.`);
@@ -586,6 +610,34 @@ export function makeMcp(X: Ctx) {
       }
       const job = h.job; job.then(() => { if (hears.get(c.id)?.job === job) hears.delete(c.id) }, () => { if (hears.get(c.id)?.job === job) hears.delete(c.id) });
       return follow(job, a.wait, () => `Transcribing clip ${c.id} on this Mac with Whisper. It keeps going and adds the captions by itself when it ends. Call transcribe_captions with the same id to follow it.`, 'WHI-002');
+    },
+    async get_transcript(a) {
+      await calm(); const T = talkTracks(P(), X.talkers); if (!T.length) no('No track has a video or audio clip with sound on.');
+      const lang = a.language ?? 'auto'; if (!/^(auto|[a-z]{2})$/.test(lang)) no('language is a two-letter code like "pt" or "en", or "auto".');
+      const min = a.pause ?? .5, keep = a.keep ?? .2; if (!(min >= PAUSE_MIN[0] && min <= PAUSE_MIN[1])) no(`pause goes from ${PAUSE_MIN[0]} to ${PAUSE_MIN[1]} seconds.`); if (!(keep >= PAUSE_KEEP[0] && keep <= PAUSE_KEEP[1])) no(`keep goes from ${PAUSE_KEEP[0]} to ${PAUSE_KEEP[1]} seconds.`);
+      let k = a.track ? String(a.track).trim().toUpperCase() : ''; if (k && !T.includes(k)) no(`Track ${k} has no clip with sound on. Tracks that do: ${T.join(', ')}.`);
+      const read = async (q: string) => { const m = new Map<string, Heard>(); for (const c of X.talkers(q)) { const h = await X.heardNow(c); if (h) m.set(c.id, h) } return m };
+      if (!k) { for (const q of T) if ((await read(q)).size) { k = q; break } k ||= T[0] }
+      let H = await read(k); const miss = X.talkers(k).filter(c => !H.has(c.id));
+      if (miss.length || listening) {
+        if (!listening) { if ([...hears.values()].some(q => !q.end)) no('Avantik is already transcribing a clip. Ask again when it ends.'); if (!await X.whisperReady()) no('Whisper is not set up yet: ask the person to use Transcribe once in the Transcript panel, then try again.'); listening = X.listen(miss, lang).then(() => 'ok').finally(() => { listening = null }) }
+        const r = await follow(listening, a.wait, () => `Transcribing track ${k} on this computer with Whisper. Call get_transcript again to follow it.`, 'WHI-002'); if (r !== 'ok') return r; H = await read(k);
+      }
+      const L = X.talkers(k), { words, runs } = lineUp(L, c => H.get(c.id)); if (!words.length) return `No speech was found on track ${k}.`;
+      const a0 = a.from ?? 0, b0 = a.to ?? 1e9, inside = (x: number, y: number) => y > a0 && x < b0, get = (c: Clip) => H.get(c.id), f2 = (v: number) => v.toFixed(2);
+      const par = paragraphs(words), text = par.map((i, n) => { const W = words.slice(i, par[n + 1] ?? words.length).filter(w => inside(w.a, w.b)); return !W.length ? '' : a.words ? W.map(w => `${f2(w.a)}-${f2(w.b)} ${w.text}`).join('\n') : `[${f2(W[0].a)}-${f2(W[W.length - 1].b)}] ${W.map(w => w.text).join(' ')}` }).filter(Boolean).join('\n');
+      const M = [...pauses({ words, runs }, L, get, min, keep), ...fillers(words, [...H.values()][0].lang), ...repeats(words)].sort((x, y) => x.a - y.a), near = (g: Piece) => g.kind === 'pause' ? `after "${words[g.after]?.text ?? '(start)'}"` : `"${words.slice(g.from!, g.to! + 1).map(w => w.text).join(' ')}"`;
+      const cuts = M.flatMap(g => { const [r] = tidyRanges([g], P().fps); return r && inside(r[0], r[1]) ? [`${f3(r[0])}-${f3(r[1])} | ${g.kind} ${f2(g.len)} s | ${near(g)}`] : [] });
+      return `Speech on ${k}, timeline seconds:\n${text}\n\n` + (cuts.length ? `Suggested cuts (start-end for cut_ranges). Listen to the sense before cutting repeats, some are on purpose:\n${cuts.slice(0, 200).join('\n')}${cuts.length > 200 ? `\nand ${cuts.length - 200} more: use from and to` : ''}` : 'No pauses, hesitations or repeats to suggest.');
+    },
+    async brand_kits(a) {
+      const L = await X.brandKits(); if (!L.length) return 'There are no brand kits yet. The person creates them in the Brand panel.';
+      if (!a.apply) return L.map(k => `${k.id} | ${JSON.stringify(k.name)} | colors ${k.colors.join(' ') || 'none'} | fonts ${k.fonts.map(f => f.family).join(', ') || 'none'} | caption style ${k.caption ? 'yes' : 'no'} | ${k.items.map(i => `${i.role} ${JSON.stringify(i.name)}`).join(', ') || 'no elements'}`).join('\n');
+      await calm(); const q = String(a.apply).trim().toLowerCase(), k = L.find(x => x.id === q) || L.find(x => x.name.toLowerCase() === q); if (!k) return no(`There is no brand kit "${a.apply}". There are: ${L.map(x => x.name).join(', ')}.`);
+      const parts = new Set<string>(a.parts?.length ? a.parts : ['captions', 'fonts', 'logo', 'outro']), on = new Set<string>(); if (parts.has('captions') && k.caption) on.add('cap'); if (parts.has('fonts')) on.add('fonts');
+      for (const role of ['logo', 'outro'] as const) { const R = k.items.filter(i => i.role === role); if (parts.has(role) && R.length && !R.some(X.brandHas)) on.add(R[0].id) }
+      if (!on.size) no('This kit has nothing new for the project.'); const s = await X.brandRun(k, on); if (s !== 'Brand kit applied') no(s || 'The kit could not be read.');
+      return `Applied "${k.name}": ${[...on].map(o => o === 'cap' ? 'caption style' : o === 'fonts' ? 'fonts' : k.items.find(i => i.id === o)!.name).join(', ')}. One undo step.`;
     },
     async detach_audio(a) {
       return edit(() => [...new Set<string>(a.ids)].map(id => {
@@ -612,7 +664,7 @@ export function makeMcp(X: Ctx) {
       return edit(() => {
         for (const o of a.tracks) {
           const m0 = /^([VA])(\d+)$/i.exec(String(o.track).trim()); if (!m0) no(`"${o.track}" is not a track. Use V1, V2… or A1, A2…`);
-          const au = m0![1].toUpperCase() === 'A', i = track(o.track, au, false), M = au ? P().at : P().vt; while (M.length < count(au)) M.push({}); const m = M[i] || (M[i] = {});
+          const au = m0![1].toUpperCase() === 'A', i = track(o.track, au, false), M = au ? P().at : P().vt; while (M.length < count(au)) M.push({}); const m = M[i] || (M[i] = {}); if (!P().clips.some(c => isA(c) === au && c.track === i)) m.keep = true; // quem prepara a pista antes de pôr clipes não a perde
           if (m.lock) no(`Track ${o.track.toUpperCase()} is locked by the person. Ask them to unlock it.`);
           if (o.name !== undefined) { const n = String(o.name).trim(); if (n.length > 60) no('A track name has at most 60 characters.'); if (n) m.name = n; else delete m.name }
           if (o.hidden !== undefined) { if (au) no('Audio tracks are not hidden: use muted.'); m.off = !!o.hidden }
@@ -796,7 +848,7 @@ export function makeMcp(X: Ctx) {
         const q = JSON.stringify(f.name); if (f.fault_) bad(f.name, AvantikError.of(f.fault_)); if (!f.kind) no(`${q} is not a kind of file Avantik can use.`); if (f.kind === 'project') no(`${q} is a project or another .json file. Ask the person to open it with File > Open.`);
         if (['video', 'image', 'audio'].includes(f.kind)) {
           const id = Object.keys(p0.media).find(k => p0.media[k].path === f.path) || uid(), m = p0.media[id] || await X.measure(f).catch(e => bad(f.name, e));
-          add.push(() => { if (!P().media[id]) { m.added = Date.now(); if (bin) m.bin = bin; P().media[id] = m; fresh.push(id) } return `${id} | ${m.kind} | ${q}${m.dur && m.kind !== 'image' ? ` | ${f3(m.dur)} s` : ''}${m.w && m.kind !== 'audio' ? ` | ${m.w}x${m.h}` : ''}${m.bin ? ` | folder ${JSON.stringify((P().bins || []).find(b => b.id === m.bin)?.name || m.bin)}` : ''}` });
+          add.push(() => { if (P().media[id]?.lib) { delete P().media[id].lib; P().media[id].added = Date.now() } if (!P().media[id]) { m.added = Date.now(); if (bin) m.bin = bin; P().media[id] = m; fresh.push(id) } return `${id} | ${m.kind} | ${q}${m.dur && m.kind !== 'image' ? ` | ${f3(m.dur)} s` : ''}${m.w && m.kind !== 'audio' ? ` | ${m.w}x${m.h}` : ''}${m.bin ? ` | folder ${JSON.stringify((P().bins || []).find(b => b.id === m.bin)?.name || m.bin)}` : ''}` });
         } else if (f.kind === 'lut') { await X.lut(f.path).catch(e => no(`${q}: ${AvantikError.from(e, 'IMP-001').text}`)); add.push(() => { const id = Object.keys(P().luts).find(k => P().luts[k].path === f.path) || uid(); P().luts[id] = { name: f.name.replace(/\.cube$/i, ''), path: f.path }; return `${id} | LUT | ${q}` }) }
         else if (f.kind === 'csv') { if (sheets++) no('A project uses one spreadsheet. Import a single .csv file.'); const R = parseCSV(await api.readText(f.path).catch((e: unknown) => bad(f.name, e))); if (!R.length) no(`${q} has no rows.`); add.push(() => { P().data = { cols: R[0].map(s => s.trim()), rows: R.slice(1), row: 0, name: f.name }; return `spreadsheet | ${q} | ${R.length - 1} rows | columns ${R[0].join(', ')}` }) }
         else add.push(() => { const family = f.name.replace(/\.(ttf|otf|woff2?)$/i, '').replace(/[-_]+/g, ' '); if (!P().fonts.some(x => x.path === f.path)) P().fonts.push({ family, path: f.path, url: api.fileUrl(f.path) }); return `font | ${JSON.stringify(family)}` });
@@ -833,7 +885,7 @@ export function makeMcp(X: Ctx) {
       const lines = made.filter(id => (P().bins || []).some(b => b.id === id)).map(id => { const b = P().bins!.find(x => x.id === id)!; return `${id} | ${JSON.stringify(b.name)}` });
       return s + (lines.length ? '\n' + lines.join('\n') : '');
     },
-    async save_project(a) { await calm(); await X.saveTo(a.path); return `Saved as ${a.path.split(/[\\/]/).pop()}.` },
+    async save_project(a) { await calm(); await X.saveTo(a.path); return `${/\.avntk$/i.test(a.path) ? 'Packaged' : 'Saved'} as ${a.path.split(/[\\/]/).pop()}.` },
     async export_video(a) {
       await calm(); if (!X.whole().clips.length) no('The project has no clips to export.'); if (X.job()?.state === 'running') no('Another export is running. Follow it with export_status.');
       const J = await X.startExport({ codec: a.codec || 'h264', quality: QUALITY[a.quality || 'high'], size: a.size || 0, fps: a.fps || 0 }, a.path);
@@ -869,8 +921,8 @@ export function makeMcp(X: Ctx) {
   function show(s: McpState) {
     S = s; const now = performance.now(); if (s.busy) until = now + 900; const busy = s.busy > 0 || now < until; clearTimeout(T); if (!s.busy && now < until) T = setTimeout(() => show(S), until - now + 10); // um pedido leva milésimos: segura o aviso para dar tempo de ver
     const k = s.error && !s.on ? 'bad' : !s.on ? 'off' : busy ? 'busy' : s.clients.length ? 'live' : 'idle'; chip.hidden = k === 'off'; chip.dataset.k = k;
-    word.textContent = { bad: 'Claude: not working', off: '', busy: 'Claude is working', live: 'Claude connected', idle: 'Claude: waiting' }[k];
-    chip.title = { bad: 'The Claude connection did not start. Click for details.', off: '', busy: 'Claude is reading or changing this project', live: `Connected: ${s.clients.join(', ')}. Click to manage.`, idle: 'The connection is on. No app is connected yet. Click to manage.' }[k]; redraw?.();
+    word.textContent = { bad: 'MCP: not working', off: '', busy: 'MCP is working', live: 'MCP connected', idle: 'MCP: waiting' }[k];
+    chip.title = { bad: 'The MCP connection did not start. Click for details.', off: '', busy: 'An MCP client is reading or changing this project', live: `Connected: ${s.clients.join(', ')}. Click to manage.`, idle: 'MCP is on. No client is connected yet. Click to manage.' }[k]; redraw?.();
   }
   api.onMcpState(show); api.mcpState().then(show).catch((e: unknown) => note(e, 'MCP-001'));
   async function manage() {

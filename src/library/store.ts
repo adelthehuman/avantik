@@ -9,7 +9,7 @@ import type { PresetDoc, PresetIn } from './place';
 export interface PresetInfo { id: string; name: string; description: string; category: string; at: number; thumb: string; clips: number; media: number }
 export interface FavItem { id: string; name: string; file: string; kind: 'image' | 'video' | 'audio'; sha1: string; dur?: number; w?: number; h?: number; original?: string; at: number }
 export interface RecentMedia { path: string; name: string; kind: string; at: number; dur?: number; w?: number; h?: number }
-export interface Workspace { trackH?: string; pps?: number; poolOn?: boolean; graphOn?: boolean; libTab?: string; openSecs?: string[]; tab?: string; lay?: string; pvw?: number; linkOn?: boolean; packOn?: boolean; poolSort?: string; poolList?: boolean; /** tamanho dos painéis, em px. 0 = o original */ panels?: Record<string, number> }
+export interface Workspace { trackH?: string; pps?: number; poolOn?: boolean; graphOn?: boolean; libTab?: string; openSecs?: string[]; tab?: string; lay?: string; pvw?: number; linkOn?: boolean; packOn?: boolean; snapOn?: boolean; poolSort?: string; poolList?: boolean; /** tamanho dos painéis, em px. 0 = o original */ panels?: Record<string, number> }
 
 const extOf = (file: string) => { const e = path.extname(file).toLowerCase(); return /^\.[a-z0-9]{1,8}$/.test(e) ? e : '' };
 const safeName = (name: string) => { const b = path.basename(name).replace(/[^\w.\- ()[\]]+/g, '_').replace(/^\.+/, '').slice(0, 80); return b && b !== '.' && b !== '..' ? b : 'file' };
@@ -54,7 +54,7 @@ interface Manifest { files: Record<string, { sha1: string; bytes: number; refs?:
 function manifest(d: ReturnType<typeof dirs>): Manifest { return readJson(d.manifest, { files: {} }) }
 
 /** apaga mídia de preset que nenhum preset restante cita, e que o projeto aberto também não usa */
-export function rebuildManifest(root: string, keep: string[] = []): string[] {
+export function rebuildManifest(root: string, keep: string[] = [], prune = true): string[] {
   const d = dirs(root), old = manifest(d), files = new Map<string, { sha1: string; bytes: number; refs: Set<string> }>();
   for (const name of fs.readdirSync(d.presets)) {
     if (!name.endsWith('.json')) continue; let doc: any;
@@ -69,6 +69,7 @@ export function rebuildManifest(root: string, keep: string[] = []): string[] {
   for (const name of fs.readdirSync(d.media)) {
     if (name === 'manifest.json' || name.endsWith('.part')) continue;
     const abs = path.join(d.media, name); if (!inside(d.media, abs) || files.has(name) || held.has(path.resolve(abs))) continue;
+    if (!prune) { files.set(name, { sha1: old.files[name]?.sha1 || '', bytes: old.files[name]?.bytes || 0, refs: new Set() }); continue }
     fs.rmSync(abs, { force: true }); removed.push(name);
   }
   const out: Manifest = { files: {} };
@@ -85,7 +86,8 @@ async function ingest(d: ReturnType<typeof dirs>, src: string, man: Manifest, st
   man.files[name] = { sha1: hash, bytes: st.size, refs: man.files[name]?.refs || [] }; return name;
 }
 
-export async function savePreset(root: string, input: PresetIn): Promise<PresetInfo> {
+/** prune = false: a mídia que nenhum preset cita continua na pasta (kits de marca) */
+export async function savePreset(root: string, input: PresetIn, prune = true): Promise<PresetInfo> {
   const d = dirs(root), name = clip(input?.name, 120); if (!name) throw new AvantikError('APP-009', 'preset needs a name');
   const man = manifest(d), staged: string[] = [], media: PresetDoc['media'] = {}, fonts: PresetDoc['fonts'] = [], luts: PresetDoc['luts'] = {};
   try {
@@ -105,7 +107,7 @@ export async function savePreset(root: string, input: PresetIn): Promise<PresetI
       luts: Object.fromEntries(Object.entries(luts).map(([k, l]) => [k, { name: l.name, file: l.path }])),
     };
     for (const m of Object.values<any>(stored.media)) delete m.path;
-    writeJson(path.join(d.presets, id + '.json'), stored); rebuildManifest(root); return infoOf(stored);
+    writeJson(path.join(d.presets, id + '.json'), stored); rebuildManifest(root, [], prune); return infoOf(stored);
   } catch (e) {
     for (const f of staged) if (inside(d.media, f)) fs.rmSync(f, { force: true });
     throw e instanceof AvantikError ? e : AvantikError.from(e, 'APP-009');
@@ -229,6 +231,7 @@ export function writeWorkspace(root: string, w: Workspace): void {
   if (typeof w.pvw === 'number' && isFinite(w.pvw)) o.pvw = w.pvw;
   if (typeof w.linkOn === 'boolean') o.linkOn = w.linkOn;
   if (typeof w.packOn === 'boolean') o.packOn = w.packOn;
+  if (typeof w.snapOn === 'boolean') o.snapOn = w.snapOn;
   if (typeof w.poolList === 'boolean') o.poolList = w.poolList;
   if (w.panels && typeof w.panels === 'object') o.panels = Object.fromEntries(['left', 'insp', 'tl', 'graph'].map(k => [k, +w.panels![k]] as const).filter(([, v]) => v > 0 && v < 1e4).map(([k, v]) => [k, Math.round(v)]));
   if (w.poolSort === 'added' || w.poolSort === 'newest' || w.poolSort === 'name' || w.poolSort === 'namez' || w.poolSort === 'type' || w.poolSort === 'dur') o.poolSort = w.poolSort;

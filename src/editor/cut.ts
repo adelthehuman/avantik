@@ -1,5 +1,6 @@
-// Corte de um trecho em todas as pistas, com o espaço fechado. Usado pela conexão com o Claude (mcp.ts). Q e W só aparam (trimTo, em app.ts).
+// Corte de um trecho em todas as pistas, com o espaço fechado. Usado pela conexão com o Claude (mcp.ts) e pelo painel Transcript. Q e W só aparam (trimTo, em app.ts).
 import { Clip, hasRamp, isA, Key, onFrame, Project, sliceRamp, srcAt, uid } from '../engine/model';
+import { captionClipName } from '../engine/textanim';
 
 const E = 1e-4, r6 = (v: number) => +v.toFixed(6), clone = <T,>(o: T): T => JSON.parse(JSON.stringify(o));
 /** texto ou imagem de capa: até 0,2 s, no primeiro instante do vídeo */
@@ -40,4 +41,30 @@ export function cutRange(P: Project, a: number, b: number, o: Opts): CutReport {
   for (const v of covers) for (const c of P.clips) if (c !== v && !isA(c) && c.track === v.track && c.start < v.dur - E) { c.dur = r6(c.start + c.dur - v.dur); c.start = v.dur } // a capa continua no primeiro quadro
   out.push(...P.clips.filter(c => c.dur <= E)); P.clips = P.clips.filter(c => c.dur > E);
   return { gone: out, split, short };
+}
+
+/** a legenda perde as palavras ditas dentro do corte, e as que ficam mudam de tempo junto com ela. Sem os tempos do Whisper, ou com o texto mudado à mão, fica como está.
+ *  false: não sobrou palavra. Chamar antes de cutRange, que mexe no começo e na duração */
+function capCut(c: Clip, a: number, b: number): boolean {
+  const W = c.words, text = String(c.p.text ?? ''), tok = [...text.matchAll(/\S+/g)]; if (!W?.length || W.length !== tok.length || !W.every((w, i) => w[0] === tok[i][0])) return true;
+  const d = b - a, map = (v: number) => v <= a ? v : v < b ? a : v - d, s0 = map(c.start), out = W.map(w => { const m = c.start + (w[1] + w[2]) / 2; return m >= a && m < b });
+  if (out.every(Boolean)) return false;
+  if (out.some(Boolean)) { // cada palavra sai com o espaço antes dela; uma quebra de linha que sobra no começo ou no fim também
+    let s = '', at = 0; tok.forEach((m, i) => { const end = m.index! + m[0].length; if (!out[i]) s += text.slice(at, end); else if (/\n/.test(text.slice(at, m.index!)) && s) s += '\n'; at = end });
+    c.p.text = s.replace(/[ \t]*\n\s*/g, '\n').trim(); c.name = captionClipName(c.p.text);
+  }
+  c.words = W.filter((_w, i) => !out[i]).map(w => [w[0], r6(Math.max(0, map(c.start + w[1]) - s0)), r6(Math.max(0, map(c.start + w[2]) - s0))]); return true;
+}
+/** corta vários trechos (em ordem, sem sobreposição) de todas as pistas. Em cada um, mandam a pista de vídeo mais baixa que tem mídia ali e `lead` (a fala, que pode estar num áudio gravado à parte); os clipes dos mesmos arquivos cortam junto */
+export function cutPieces(P: Project, R: [number, number][], o: { also?: string[]; lead?(c: Clip): boolean; reparent: Opts['reparent']; seen?(L: Clip[], x: number, y: number): void }): CutReport & { cut: number } {
+  const gone: Clip[] = [], split = new Set<string>(), short = new Set<string>(); let cut = 0;
+  for (const [x, y] of [...R].reverse()) { // do fim para o começo: um corte não muda o tempo dos que faltam
+    const L = P.clips.filter(c => c.start < y - E && c.start + c.dur > x + E), F = o.lead ? L.filter(o.lead) : [], V = L.filter(c => c.type === 'video'), N = V.length ? V : L.filter(c => c.type === 'nest'), low = Math.min(...N.map(c => c.track)), base = [...new Set([...F, ...N.filter(c => c.track === low)])];
+    const src = new Set<string>([...(o.also || []), ...base.map(source)]); o.seen?.(L, x, y);
+    const mute = new Set(P.clips.filter(c => c.type === 'text' && c.start < y - E && c.start + c.dur > x + E && !capCut(c, x, y)).map(c => c.id)); // legenda que ficou sem palavra
+    if (mute.size) { gone.push(...P.clips.filter(c => mute.has(c.id))); for (const ch of P.clips.filter(c => c.parent && mute.has(c.parent))) o.reparent(ch, null); P.clips = P.clips.filter(c => !mute.has(c.id)) }
+    const r = cutRange(P, x, y, { main: base[0], locked: () => false, reparent: o.reparent, synced: c => hasSource(c) && src.has(source(c)) });
+    gone.push(...r.gone); r.split.forEach(id => split.add(id)); r.short.forEach(id => short.add(id)); cut += y - x;
+  }
+  return { gone, split: [...split], short: [...short], cut };
 }

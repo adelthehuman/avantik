@@ -44,8 +44,12 @@ export interface TextCombo {
   p: Partial<{ txLoop: string; txLoopS: number; txLoopA: number; wdAnim: string; wdCol: string; wdBg: string; wdS: number }>;
 }
 
+/** curva do pop rápido de legenda: 0,72 → 1,08 na metade (linear) → 1,0 no fim (linear) */
+export const quickPopEase = (x: number) => x <= .5 ? (18 / 7) * x : (9 / 7) - (4 / 7) * (x - .5);
+
 /** combinações prontas de entrada, saída, loop e animação por palavra */
 export const TEXT_COMBOS: Record<string, TextCombo> = {
+  captionQuickPop: { label: 'Caption quick pop', inA: { k: 'quickPop', d: .133 }, outA: { k: 'none', d: .2 }, p: { txLoop: '', wdAnim: '' } },
   captionPop: { label: 'Caption pop', inA: { k: 'wordPop', d: .35 }, outA: { k: 'fade', d: .2 }, p: { txLoop: '', wdAnim: 'pop', wdCol: '#ffd23f', wdS: 1 } },
   captionPill: { label: 'Caption pill', inA: { k: 'fade', d: .2 }, outA: { k: 'fade', d: .2 }, p: { txLoop: '', wdAnim: 'pill', wdCol: '#ffffff', wdBg: '#875bff', wdS: 1 } },
   karaokeGlow: { label: 'Karaoke glow', inA: { k: 'fade', d: .25 }, outA: { k: 'fade', d: .25 }, p: { txLoop: '', wdAnim: 'glow', wdCol: '#38ef7d', wdS: 1 } },

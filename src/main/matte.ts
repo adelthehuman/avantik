@@ -38,6 +38,11 @@ function pathFor(file: string, q: CutQ): string | null {
   } catch { return null } // o arquivo sumiu: não há máscara, e não é um erro para mostrar
 }
 
+/** o arquivo foi copiado para outro lugar: a máscara, guardada pelo caminho, vale para a cópia também */
+export async function carryMattes(from: string, to: string) {
+  for (const q of QS) { const a = pathFor(from, q), b = pathFor(to, q); if (a && b && a !== b && fs.existsSync(a) && !fs.existsSync(b)) await fs.promises.copyFile(a, b, fs.constants.COPYFILE_FICLONE) }
+}
+
 interface Seg { t0: number; n: number; index: Uint32Array; base: number; end: number }
 interface Open { fd: number; fps: number; w: number; h: number; segs: Seg[]; size: number }
 const opens = new Map<string, Open>();

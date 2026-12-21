@@ -1,5 +1,5 @@
 // Monta e desmonta um preset de aninhado. Sem arquivo: o editor e o MCP usam os dois.
-import { Clip, NEST_MAX, Project, Seq, levels, uid } from '../engine/model';
+import { Clip, isA, moveMattes, NEST_MAX, Project, Seq, levels, uid } from '../engine/model';
 
 export { NEST_MAX };
 const clone = <T,>(o: T): T => JSON.parse(JSON.stringify(o));
@@ -38,17 +38,33 @@ export function packNest(open: Project, whole: Project, clipId: string): PresetI
   const c = open.clips.find(x => x.id === clipId);
   if (!c || c.type !== 'nest' || !c.nest) return 'Choose a nest on the timeline.';
   const N = whole.nests || {}; if (!N[c.nest]) return 'This nest has no timeline.';
+  const seq = clone(N[c.nest]); seq.clips = (seq.clips || []).map(dropRun);
+  const clip = dropRun(clone(c));
+  delete clip.id; delete clip.nest; delete clip.parent; delete clip.track; delete clip.start; delete clip.media;
+  return gather(whole, N, c.nest, seq, clip, c.name || 'Nest');
+}
+/** clipes escolhidos na timeline, como um grupo que começa em 0 e na pista 0. Os pais de quem foi escolhido vêm junto. String é o motivo de não gravar */
+export function packClips(open: Project, whole: Project, ids: string[], name: string): PresetIn | string {
+  const S = new Set(ids); for (const id of S) { const p = open.clips.find(c => c.id === id)?.parent; if (p) S.add(p) } // um Set recebe itens novos enquanto é percorrido
+  const L = clone(open.clips.filter(c => S.has(c.id))).map(dropRun) as Clip[]; if (!L.length) return 'Select clips on the timeline first.';
+  const t0 = Math.min(...L.map(c => c.start)), order = (au: boolean) => [...new Set(L.filter(c => isA(c) === au).map(c => c.track))].sort((a, b) => a - b), V = order(false), A = order(true);
+  moveMattes(L, i => V.indexOf(i)); for (const c of L) { c.track = (isA(c) ? A : V).indexOf(c.track); c.start = +(c.start - t0).toFixed(6) }
+  const seq = { W: open.W, H: open.H, tracks: Math.max(1, V.length), atracks: Math.max(1, A.length), vt: [], at: [], clips: L } as Seq;
+  return gather(whole, whole.nests || {}, uid(), seq, { name, dur: Math.max(...L.map(c => c.start + c.dur)), p: {}, kf: {} }, name, 1);
+}
+/** junta mídia, fontes, LUTs e aninhados que uma sequência usa */
+function gather(whole: Project, N: Record<string, Seq>, root: string, seq: Seq, clip: any, name: string, deep = 2): PresetIn | string {
   const seen = new Set<string>();
-  const walk = (id: string, d: number): string | null => {
-    if (seen.has(id)) return null; const q = N[id]; if (!q) return 'A nest inside this one is missing its timeline.';
-    if (d > NEST_MAX) return `Nests can go ${NEST_MAX} levels deep at most.`;
-    seen.add(id);
-    for (const ch of q.clips || []) if (ch.nest) { const e = walk(ch.nest, d + 1); if (e) return e }
+  const walk = (L: Clip[], d: number): string | null => {
+    for (const ch of L) {
+      if (!ch.nest || seen.has(ch.nest)) continue; const q = N[ch.nest]; if (!q) return 'A nest inside this one is missing its timeline.';
+      if (d > NEST_MAX) return `Nests can go ${NEST_MAX} levels deep at most.`; seen.add(ch.nest); const e = walk(q.clips || [], d + 1); if (e) return e;
+    }
     return null;
   };
-  const bad = walk(c.nest, 1); if (bad) return bad;
+  const bad = walk(seq.clips, deep); if (bad) return bad; if (seen.has(root)) return 'A nest cannot go inside itself.';
   const mediaIds = new Set<string>(), fonts = new Set<string>(), luts = new Set<string>();
-  for (const id of seen) for (const ch of N[id].clips) {
+  for (const ch of [...seq.clips, ...[...seen].flatMap(id => N[id].clips)]) {
     if (ch.media) mediaIds.add(ch.media);
     if (typeof ch.p?.font === 'string' && ch.p.font) fonts.add(ch.p.font);
     if (typeof ch.p?.lut === 'string' && ch.p.lut) luts.add(ch.p.lut);
@@ -64,11 +80,8 @@ export function packNest(open: Project, whole: Project, clipId: string): PresetI
   const lutIn: PresetIn['luts'] = [];
   for (const id of luts) { const l = whole.luts[id]; if (!l?.path) return 'A LUT used in this nest has no file.'; lutIn.push({ id, name: l.name, path: l.path }) }
   const nests: Record<string, any> = {};
-  for (const id of seen) { const q = clone(N[id]); q.clips = (q.clips || []).map(dropRun); if (id === c.nest) continue; nests[id] = q }
-  const seq = clone(N[c.nest]); seq.clips = (seq.clips || []).map(dropRun);
-  const clip = dropRun(clone(c));
-  delete clip.id; delete clip.nest; delete clip.parent; delete clip.track; delete clip.start; delete clip.media;
-  return { name: c.name || 'Nest', thumb: thumbOf(seq), root: c.nest, clip, seq, nests, media, fonts: fontIn, luts: lutIn };
+  for (const id of seen) { const q = clone(N[id]); q.clips = (q.clips || []).map(dropRun); nests[id] = q }
+  return { name, thumb: thumbOf(seq), root, clip, seq, nests, media, fonts: fontIn, luts: lutIn };
 }
 
 /** 1 + o que tem dentro. A timeline aberta soma a profundidade dela */
@@ -87,7 +100,7 @@ export function adoptPreset(P: Project, doc: PresetDoc): { clip: Clip; mediaIds:
   for (const [old, m] of Object.entries(doc.media || {})) {
     const hit = Object.keys(P.media).find(k => P.media[k].path && P.media[k].path === m.path);
     if (hit) { mediaOf.set(old, hit); continue }
-    const id = uid(); P.media[id] = { kind: m.kind, name: m.name, path: m.path, ...(m.dur ? { dur: m.dur } : {}), ...(m.w ? { w: m.w, h: m.h } : {}) }; mediaOf.set(old, id); mediaIds.push(id);
+    const id = uid(); P.media[id] = { kind: m.kind, name: m.name, path: m.path, ...(m.dur ? { dur: m.dur } : {}), ...(m.w ? { w: m.w, h: m.h } : {}), lib: true }; mediaOf.set(old, id); mediaIds.push(id);
   }
   for (const f of doc.fonts || []) if (f.path && !P.fonts.some(x => x.path === f.path)) P.fonts.push({ family: f.family, path: f.path });
   for (const [old, l] of Object.entries(doc.luts || {})) {
@@ -115,4 +128,8 @@ export function adoptPreset(P: Project, doc: PresetDoc): { clip: Clip; mediaIds:
   clip.inA = clip.inA || { k: 'none', d: .5 }; clip.outA = clip.outA || { k: 'none', d: .4 };
   const root = P.nests[clip.nest]; if (root) { clip.p.w = root.W; clip.p.h = root.H }
   return { clip, mediaIds };
+}
+/** o conteúdo de um grupo salvo com packClips, com ids e mídia deste projeto, ainda fora da timeline */
+export function adoptClips(P: Project, doc: PresetDoc): { clips: Clip[]; seq: Seq; mediaIds: string[] } {
+  const r = adoptPreset(P, doc), seq = P.nests[r.clip.nest!]; delete P.nests[r.clip.nest!]; return { clips: seq.clips, seq, mediaIds: r.mediaIds };
 }

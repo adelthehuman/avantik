@@ -319,6 +319,29 @@ export async function pcm(file: string, at: number, dur: number, speed = 1, vari
   const i = await probe(file), ss = i.acodec === 'mp3' ? 0 : Math.max(0, at - .5);
   return run(FFMPEG, ['-v', 'error', ...(ss ? ['-ss', ss.toFixed(6)] : []), '-i', file, '-map', '0:a:0', '-af', `atrim=start=${(at - ss).toFixed(6)}:duration=${(dur * speed).toFixed(6)},asetpts=PTS-STARTPTS,${stereo(i)}${tempo(speed, vari)}${speed === 1 ? '' : `,atrim=duration=${dur.toFixed(6)}`},aformat=sample_fmts=flt`, '-f', 'f32le', '-'], { maxBuffer: 2 ** 31 - 1 });
 }
+/** encadeia atempo em estágios [0.5, 2.0] para qualquer velocidade (0.1x a 10x) na sincronização de áudio */
+function syncTempoFilter(v: number, vari: boolean): string {
+  if (!(v > 0) || Math.abs(v - 1) < 1e-4) return '';
+  if (vari) return `,asetrate=${Math.round(48000 * v)}`;
+  const stages: string[] = [];
+  let rem = v;
+  while (rem > 2) { stages.push('atempo=2'); rem /= 2 }
+  while (rem < 0.5) { stages.push('atempo=0.5'); rem /= 0.5 }
+  if (Math.abs(rem - 1) > 1e-4) stages.push(`atempo=${rem.toFixed(8)}`);
+  return stages.length ? ',' + stages.join(',') : '';
+}
+/** som mono leve (4 kHz float32) no tempo da timeline, respeitando velocidade/varispeed, para sincronizar clipes por áudio */
+export async function syncPcm(file: string, at: number, dur: number, speed = 1, vari = false, sr = 4000): Promise<Buffer | null> {
+  const i = await probe(file);
+  if (!i.audio) return null;
+  const start = Math.max(0, at || 0);
+  const sp = Math.max(0.1, Math.min(10, speed || 1));
+  const outDur = Math.max(0.05, dur || 0.05);
+  const srcDur = Math.max(0.05, outDur * sp);
+  const ss = i.acodec === 'mp3' ? 0 : Math.max(0, start - 0.5);
+  const af = `atrim=start=${(start - ss).toFixed(6)}:duration=${srcDur.toFixed(6)},asetpts=PTS-STARTPTS,aformat=sample_rates=48000:channel_layouts=mono${syncTempoFilter(sp, vari)},aresample=${sr}${Math.abs(sp - 1) < 1e-4 ? '' : `,atrim=duration=${outDur.toFixed(6)}`},aformat=sample_fmts=flt:channel_layouts=mono`;
+  return run(FFMPEG, ['-v', 'error', ...(ss ? ['-ss', ss.toFixed(6)] : []), '-i', file, '-map', '0:a:0', '-af', af, '-f', 'f32le', '-'], { maxBuffer: 256 * 1024 * 1024 });
+}
 /** mede loudness integrado (LUFS) e pico verdadeiro (dBFS) do trecho usado pelo clipe */
 export async function loudness(file: string, at: number, dur: number): Promise<Loudness> {
   const i = await probe(file); if (!i.audio) return { lufs: null, peak: null };
