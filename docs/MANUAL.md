@@ -116,9 +116,25 @@ Cada clipe tem giro (Y), inclinação (X), profundidade, distância da câmera, 
 - O campo **Fonte** lista as fontes instaladas no sistema (`src/editor/fonts.ts`), as importadas e as do Google, com busca. Só aparecem os pesos que a fonte tem.
 - **Contador**, no texto: liga um número que sobe ou desce no lugar do texto. Tem valor inicial e final, começo e duração em segundos a partir do clipe, direção, casas decimais (o arredondamento vem antes dos separadores), marca decimal (ponto ou vírgula), separador de milhar à parte, prefixo, sufixo, zeros à esquerda e suavização. A fonte, o tamanho, a cor e o alinhamento continuam os do texto. Desligado, o texto volta igual. A legenda exportada (`.srt`) usa o texto gravado, não o número da tela.
 
+## Gerar (Generate)
+
+O botão **Generate** põe na timeline, com um clique ou arrastando:
+
+- **Timer**: um cronômetro, que é um texto comum: fonte, tamanho, cor, contorno, animações de entrada e keyframes valem nele. Conta segundos de verdade desde o começo do clipe, e não quadros: em 23,976 ou 29,97 quadros por segundo ele também bate com o relógio. **Direction** conta para a frente ou para trás, **Start at** é o tempo de partida (1:30, 90 ou 1:00:00), **Format** escolhe entre automático, MM:SS, HH:MM:SS ou só segundos, e **Milliseconds** mostra os milésimos. Para trás, sem milésimos, cada número fica um segundo inteiro na tela, e o clipe novo dura um segundo a mais, para o zero aparecer. No painel do clipe há ainda **Wait first** (segundos parado antes de começar), **Stop at zero** (desligado, passa do zero e fica negativo), prefixo e sufixo. Dividir o clipe não reinicia a contagem; aparar o começo, sim.
+- **Color bars and tone**: barras SMPTE HD (RP 219), SMPTE clássica, EBU 75% ou tela cheia 100%, no tamanho do projeto, com um tom de 1 kHz em -20, -18 ou -12 dBFS de pico (ou sem tom). A imagem e o som ficam em clipes separados. O preto abaixo do preto (-2%) da norma não existe em RGB de 8 bits e sai preto.
+- **TV static**: chuvisco em movimento com ruído branco no som. São dois segundos de ruído repetidos, até 120 s.
+
+Os arquivos gerados ficam na pasta de dados do app (`Generated`), entram nas mídias do projeto e vão junto no `.avntk`. O mesmo pedido, no mesmo projeto, usa o arquivo que já existe.
+
 ## Camadas de efeitos
 
 Clipes do tipo `fx` (botão **Efeitos**) mudam tudo o que está nas pistas de baixo, dentro da área da camada. Usam `backdrop-filter` com filtros CSS e SVG, animados pelo mesmo motor, e por isso saem iguais na prévia e no vídeo. Na aba **Cor** (disponível tanto em camadas de efeito quanto em vídeos e fotos), há **Rodas de cor (Lift / Gamma / Gain)** com controle de cor e luminância para sombras, meios-tons e realces (com suporte a keyframes). O botão **Escopos** (ou `Visualizar › Escopos de vídeo`) abre um painel flutuante, arrastável e redimensionável com **Vectorscope Rec.709** (alvos 75% e linha de tom de pele), **Luma Waveform**, **RGB Parade** e **Histograma** ao vivo. Não aceitam LUT 3D, 3D nem pai.
+
+No menu, cada miniatura é o efeito de verdade, desenhado pelo motor do app. Com o mouse em cima, as que se mexem tocam (Shake, VHS, Heat haze…) e as outras mostram a imagem sem o efeito, para comparar.
+
+**Halation**, no menu de efeitos, imita a halação do filme: a luz forte atravessa a película, volta e expõe de novo a camada vermelha em volta dela. O halo só nasce das altas luzes, é laranja junto da luz e vermelho por fora, e o miolo continua branco. Em Layer effects: **Halation %** é a força, **Halation size** o raio, **Halation from %** a partir de que brilho ele aparece e **Halation warmth %** vai do vermelho ao laranja. Todos aceitam keyframes.
+
+**8 mm film**, **16 mm film** e **35 mm film**, no menu de efeitos, juntam o grão do formato com um pouco de halação, desfoque, cor, tremulação e balanço do quadro. Os ajustes ficam na seção **Film** da camada: **Film format** (quanto menor o filme, mais ele é ampliado: o grão do 16 mm tem o dobro do de 35 mm, e o do 8 mm, cerca de quatro vezes), **Film grain %**, **Grain size %**, **Grain color %** (0 deixa o grão cinza), **Frame wobble** (pixels, num projeto de 1080), **Light flicker %** (0 deixa a luz parada) e **Flicker speed** (piscadas por segundo). O filme anda sempre na taxa de quadros do projeto: o grão é sorteado de novo a cada quadro, é mais forte nos meios-tons, quase some no branco e acompanha o tamanho do projeto. O **Film grain** antigo continua igual. Grão fino pede qualidade alta na exportação: a compressão das redes sociais apaga primeiro o do 35 mm.
 
 **Mosaic**, no menu de efeitos, cobre a área com quadradinhos. **Mosaic size**, em Layer effects, é o lado de cada um em pixels do projeto, com keyframes. Para esconder um rosto, use a camada com a máscara e o rastreamento abaixo.
 

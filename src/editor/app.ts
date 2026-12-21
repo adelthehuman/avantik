@@ -20,6 +20,10 @@ import { makeTranscript, onTrack } from './transcript';
 import { makeBrand } from './brand';
 import { openVersions } from './versions';
 import { applyLook } from './theme';
+import { Gauge, GAUGES, gaugeOf } from '../engine/film';
+import { makeGenerate } from './generate';
+import { CLOCK_FMT, clockOn, clockText, isClock, parseClock } from '../engine/clock';
+import { LAYERS, MOVING, THUMB_FRAMES } from './layers';
 import type { Heard } from '../engine/speech';
 import { makeSfxPanel } from './sfx';
 import { parseCube, Cube } from '../engine/grade';
@@ -892,7 +896,7 @@ const clone = (o: any) => JSON.parse(JSON.stringify(o));
 const shiftKf = (kf: Record<string, Key[]>, d: number) => { for (const a of Object.values(kf)) for (const q of a) q.t = f3(q.t + d); return kf };
 /** divide um clipe no instante `at` da timeline: ele fica com o começo e o clipe novo, já no projeto, com o resto */
 function cutOne(c: Clip, at: number) {
-  const lt = at - c.start, oldDur = c.dur, b: Clip = clone(c); b.id = uid(); b.start = c.start + lt; b.dur = c.dur - lt; b.srcIn = srcAt(c, lt); shiftKf(b.kf, -lt); b.inA = { k: 'none', d: b.inA.d }; b.p.fi = 0; delete b.trans;
+  const lt = at - c.start, oldDur = c.dur, b: Clip = clone(c); b.id = uid(); b.start = c.start + lt; b.dur = c.dur - lt; b.srcIn = srcAt(c, lt); shiftKf(b.kf, -lt); clockOn(b, lt); b.inA = { k: 'none', d: b.inA.d }; b.p.fi = 0; delete b.trans;
   if (hasRamp(c)) { const orig = c.ramp!; c.ramp = sliceRamp(orig, 0, lt); b.ramp = sliceRamp(orig, lt, oldDur) }
   if (c.words) { const mid = (w: [string, number, number]) => (w[1] + w[2]) / 2; c.words = c.words.filter(w => mid(w) < lt); b.words = b.words!.filter(w => mid(w) >= lt).map(([s, a, e]) => [s, a - lt, e - lt]) }
   c.dur = lt; c.outA = { k: 'none', d: c.outA.d }; c.p.fo = 0; P.clips.push(b); return b;
@@ -1462,7 +1466,7 @@ function dragNew(e: PointerEvent, label: string, dur: number, drop: (to: At | nu
   if (e.button) return; let moved = false, to: At | null = null; const g = $('#ghost');
   dragLoop(e, ev => {
     if (!moved && Math.hypot(ev.clientX - e.clientX, ev.clientY - e.clientY) < 6) return;
-    if (!moved) { moved = true; lift?.(); pop.hidden = popfx.hidden = true; g.textContent = label; g.hidden = false; document.body.classList.add('grab') }
+    if (!moved) { moved = true; lift?.(); pop.hidden = popfx.hidden = $('#popgen').hidden = true; g.textContent = label; g.hidden = false; document.body.classList.add('grab') }
     g.style.left = ev.clientX + 12 + 'px'; g.style.top = ev.clientY + 10 + 'px'; to = null; if (overTL(ev)) to = aim(ev.clientX, ev.clientY, au, dur, ev.altKey); else mark(null);
   }, ev => {
     mark(null); g.hidden = true; document.body.classList.remove('grab'); if (!moved) return;
@@ -1526,7 +1530,7 @@ const RANGE: Record<string, (c: Clip) => [number, number]> = {
   n0: () => [-1000, 1000], n1: () => [-1000, 1000], nAt: c => [0, Math.max(.1, +c.dur || 1)], nDur: c => [0, Math.max(.1, +c.dur || 1)], nDec: () => [0, 6], nPad: () => [0, 8],
   skI: () => [0, 80], skS: () => [0, 24], skX: () => [0, 200], skY: () => [0, 200], skR: () => [0, 45], skSeed: () => [1, 999], skSm: () => [0, 100],
   crL: () => [0, 90], crT: () => [0, 90], crR: () => [0, 90], crB: () => [0, 90],
-  fTemp: () => [-100, 100], rgb: () => [0, 60], glow: () => [0, 100], vig: () => [0, 100], grain: () => [0, 100], sharp: () => [0, 200], post: () => [0, 100], scan: () => [0, 100], bars: () => [0, 100], ht: () => [0, 100], htS: () => [4, 64], htCol: () => [0, 100], flk: () => [0, 100], flkS: () => [0, 60],
+  fTemp: () => [-100, 100], rgb: () => [0, 60], glow: () => [0, 100], hal: () => [0, 100], halS: () => [2, 100], halT: () => [0, 98], halH: () => [0, 100], fg: () => [0, 100], fgS: () => [25, 300], fgC: () => [0, 100], fgW: () => [0, 12], vig: () => [0, 100], grain: () => [0, 100], sharp: () => [0, 200], post: () => [0, 100], scan: () => [0, 100], bars: () => [0, 100], ht: () => [0, 100], htS: () => [4, 64], htCol: () => [0, 100], flk: () => [0, 100], flkS: () => [0, 60],
   disp: () => [0, 120], dispS: () => [24, 300], dispSp: () => [0, 6], rip: () => [0, 80], ripS: () => [24, 200], ripSp: () => [0, 10], bulge: () => [-100, 100], swirl: () => [-100, 100], gDisp: () => [0, 140], gDispS: () => [1, 30], mos: () => [0, 200],
   cpTLx: () => [-100, 100], cpTLy: () => [-100, 100], cpTRx: () => [-100, 100], cpTRy: () => [-100, 100], cpBLx: () => [-100, 100], cpBLy: () => [-100, 100], cpBRx: () => [-100, 100], cpBRy: () => [-100, 100],
   tPathOff: () => [-100, 100], tPathBend: () => [-100, 100], tPathW: () => [80, 2400], tPathH: () => [80, 1600],
@@ -1539,7 +1543,7 @@ const chk = (p: string, l: string) => `<label class="f w"><span>${l}</span><inpu
 const sel_ = (p: string, l: string, o: Record<string, string>, v: any) => `<div class="f w"><label for="i_${p}">${l}</label><select id="i_${p}" data-p="${p}">${opt(o, v)}</select></div>`;
 const sec = (title: string, body: string, open = true) => body ? `<details class="sec" data-sec="${esc(title)}"${open ? ' open' : ''}><summary>${title}</summary>${body}</details>` : '';
 const BLENDS: Record<string, string> = { normal: 'Normal', multiply: 'Multiply', screen: 'Screen', overlay: 'Overlay', darken: 'Darken', lighten: 'Lighten', 'color-dodge': 'Color dodge', 'color-burn': 'Color burn', 'soft-light': 'Soft light', 'hard-light': 'Hard light', difference: 'Difference', exclusion: 'Exclusion', hue: 'Hue', saturation: 'Saturation', color: 'Color', luminosity: 'Luminosity' };
-const openSecs = new Set(['Transform', 'Fill', 'Shadow', 'Text', 'Text animation', 'In and out animation', 'Audio', 'Media', 'Person', 'Color wheels', 'Color and LUT', 'Chroma key', '3D', 'Equalizer', 'Compressor', 'Reverb', 'Distortion', 'Layer effects', 'Area', 'Mask', 'Motion blur', 'Transition', 'Data (CSV)']);
+const openSecs = new Set(['Transform', 'Timer', 'Film', 'Fill', 'Shadow', 'Text', 'Text animation', 'In and out animation', 'Audio', 'Media', 'Person', 'Color wheels', 'Color and LUT', 'Chroma key', '3D', 'Equalizer', 'Compressor', 'Reverb', 'Distortion', 'Layer effects', 'Area', 'Mask', 'Motion blur', 'Transition', 'Data (CSV)']);
 /** abas do painel: a escolhida vale para os próximos clipes que também a tenham */
 let tab = 'ctl';
 const TABS: [string, string][] = [['ctl', 'Controls'], ['col', 'Color'], ['fx', 'Effects'], ['au', 'Audio']];
@@ -1574,7 +1578,11 @@ const txtIn = (p: string, l: string) => `<div class="f w"><label for="i_${p}">${
 function counterBody(c: Clip) {
   const hint = '<p class="hint">The number replaces the text while this is on. Font, size, color and alignment stay. Times are seconds from the start of this clip.</p>';
   if (!c.p.num) return chk('num', 'On') + hint;
-  return chk('num', 'On') + num('n0', 'Start', .01, 1, false) + num('n1', 'End', .01, 1, false)
+  const mode = chk('num', 'On') + sel_('nMode', 'Counts', { number: 'A number', timer: 'Time (timer)' }, c.p.nMode);
+  if (isClock(c)) return mode + sel_('nBack', 'Direction', { '': 'Forwards', 1: 'Backwards' }, c.p.nBack ? '1' : '') + `<div class="f w"><label for="i_nBase">Start at</label><input id="i_nBase" data-p="nBase" maxlength="14" spellcheck="false" autocomplete="off" title="Minutes and seconds, like 1:30. Hours work too: 1:00:00"></div>`
+    + num('nAt', 'Wait first (s)', .01, 1, false) + (c.p.nBack ? chk('nStop', 'Stop at zero') : '') + sel_('nFmt', 'Format', CLOCK_FMT, c.p.nFmt) + chk('nMs', 'Milliseconds') + (c.p.nMs ? sel_('nDot', 'Decimal mark', { '.': 'Dot (0:01.250)', ',': 'Comma (0:01,250)' }, c.p.nDot) : '')
+    + txtIn('nPre', 'Prefix') + txtIn('nSuf', 'Suffix') + '<p class="hint" id="cntnow"></p><p class="hint">Counts real seconds from the start of this clip, at any frame rate. Font, size, color and alignment are in Text.</p>';
+  return mode + num('n0', 'Start', .01, 1, false) + num('n1', 'End', .01, 1, false)
     + sel_('nWay', 'Direction', { up: 'Ascending', down: 'Descending' }, c.p.nWay)
     + num('nAt', 'Start time (s)', .01, 1, false) + num('nDur', 'Duration (s)', .01, 1, false)
     + num('nDec', 'Decimals', 1, 1, false)
@@ -1666,7 +1674,8 @@ function renderInsp() {
   if (au) T.au = h; else T.ctl = h; h = '';
   const fb = fitBlurPair(c);
   if (fb) h += sec('Fit and blur', fitBlurHTML(c, fb), openSecs.has('Fit and blur'));
-  if (tx) h += sec('Text', `<textarea id="i_text" data-p="text" aria-label="Text"></textarea><p class="hint">Use {{column}} to pull values from the CSV spreadsheet.</p>
+  if (tx && c.p.num) h += sec(isClock(c) ? 'Timer' : 'Counter', counterBody(c), openSecs.has(isClock(c) ? 'Timer' : 'Counter')); // ligado, ele é o conteúdo do texto: vem primeiro
+  if (tx) h += sec('Text', `${c.p.num ? '' : '<textarea id="i_text" data-p="text" aria-label="Text"></textarea><p class="hint">Use {{column}} to pull values from the CSV spreadsheet.</p>'}
     <div class="f w"><label for="i_font">Font</label><button id="i_font" class="fontb" aria-haspopup="listbox"><span>${esc(c.p.font)}</span></button></div>
     <div class="f w"><label for="i_weight">Weight</label><select id="i_weight" data-p="weight">${Object.entries(fonts.weights(c.p.font, c.p.weight)).map(([k, l]) => `<option value="${+k}"${+k === c.p.weight ? ' selected' : ''}>${l}</option>`).join('')}</select></div>
     ${chk('ital', 'Italic')}${chk('upper', 'Uppercase')}
@@ -1681,7 +1690,7 @@ function renderInsp() {
     + `<div class="acts sm"><button type="button" id="tpdraw">Draw custom path</button>${c.p.tPath === 'custom' && c.p.tPathData ? '<button type="button" id="tpedit">Edit path points</button>' : ''}${c.p.tPath ? '<button type="button" id="tpzero">Reset</button>' : ''}</div>`
     + '<p class="hint">Flows the text along an arc, circle, wave, or a custom Bézier curve. Animate Offset % to slide text along the curve.</p>', openSecs.has('Text path'));
   if (tx) h += sec('Text animation', textAnimBody(c, pres), openSecs.has('Text animation'));
-  if (tx) h += sec('Counter', counterBody(c), openSecs.has('Counter'));
+  if (tx && !c.p.num) h += sec('Counter', counterBody(c), openSecs.has('Counter'));
   if (lay) h += sec('Area', `<p class="hint">The effects change everything on the tracks below, inside this area.</p>` + sel_('area', 'Shape', { rect: 'Rectangle', ellipse: 'Ellipse' }, c.p.area) + num('x', 'X') + num('y', 'Y') + num('w', 'Width') + num('h', 'Height') + num('rot', 'Rotation') + (c.p.area === 'ellipse' ? '' : num('rad', 'Corners')) + '<div class="acts sm"><button id="lfull">Cover the whole frame</button></div>', openSecs.has('Area'));
   else if (!au) h += sec('Transform', num('x', 'X') + num('y', 'Y') + (tx ? num('size', 'Size') : ne ? '' : num('w', 'Width') + num('h', 'Height')) + num('rot', 'Rotation') + num('scale', 'Scale', .05) + (nu ? '' : num('op', 'Opacity %', 1, 100)), openSecs.has('Transform'));
   if (shp || tx) h += sec('Fill', `${sel_('ftype', 'Type', { solid: 'Solid color', linear: 'Linear gradient', radial: 'Radial gradient', conic: 'Conic gradient' }, c.p.ftype)}
@@ -1779,13 +1788,14 @@ function renderInsp() {
   T.au += h; h = '';
   if (lay) {
     h = `<div class="f w"><label for="lpre">Preset</label><select id="lpre" data-lpre>${opt({ '': 'Choose…', ...Object.fromEntries(Object.entries(LAYERS).map(([k, v]) => [k, v[0]])) }, '')}</select></div>`
-      + sec('Layer effects', num('op', 'Intensity %', 1, 100) + num('blur', 'Blur') + num('mos', 'Mosaic size') + num('sharp', 'Sharpen %', 1, 100) + num('glow', 'Glow %', 1, 100) + num('rgb', 'RGB split') + num('ht', 'Halftone %', 1, 100) + num('htS', 'Dot size', 1, 1) + num('htCol', 'Halftone color %', 1, 100) + num('flk', 'Flicker %', 1, 100) + num('flkS', 'Flicker speed', .5)
+      + sec('Layer effects', num('op', 'Intensity %', 1, 100) + num('blur', 'Blur') + num('mos', 'Mosaic size') + num('sharp', 'Sharpen %', 1, 100) + num('glow', 'Glow %', 1, 100) + num('hal', 'Halation %', 1, 100) + num('halS', 'Halation size') + num('halT', 'Halation from %', 1, 100) + num('halH', 'Halation warmth %', 1, 100) + num('rgb', 'RGB split') + num('ht', 'Halftone %', 1, 100) + num('htS', 'Dot size', 1, 1) + num('htCol', 'Halftone color %', 1, 100)
         + num('disp', 'Turbulent displace') + num('dispS', 'Displace size') + num('dispSp', 'Displace speed', .1)
         + num('rip', 'Ripple') + num('ripS', 'Ripple size') + num('ripSp', 'Ripple speed', .2)
         + num('bulge', 'Bulge / Fisheye %', 1, 100) + num('swirl', 'Swirl / Vortex %', 1, 100)
         + num('gDisp', 'Glitch displace') + num('gDispS', 'Glitch speed', 1)
         + num('post', 'Posterize %', 1, 100) + num('vig', 'Vignette %', 1, 100) + num('grain', 'Grain %', 1, 100) + num('scan', 'Scanlines %', 1, 100) + num('bars', 'Cinema bars %', 1, 100)
         + num('bright', 'Brightness %', 1, 100) + num('contrast', 'Contrast %', 1, 100) + num('sat', 'Saturation %', 1, 100) + num('fTemp', 'Temperature', 1, 100) + num('hue', 'Hue (°)') + num('gray', 'Grayscale %', 1, 100) + num('sepia', 'Sepia %', 1, 100) + num('invert', 'Invert %', 1, 100) + '<div class="acts sm"><button id="lzero">Reset effects</button></div>', openSecs.has('Layer effects'))
+      + sec('Film', sel_('fgK', 'Film format', Object.fromEntries(['8', '16', '35'].map(k => [k, GAUGES[k as Gauge].name])), c.p.fgK) + num('fg', 'Film grain %', 1, 100) + num('fgS', 'Grain size %', 1, 100) + num('fgC', 'Grain color %', 1, 100) + num('fgW', 'Frame wobble', .1) + num('flk', 'Light flicker %', 1, 100) + num('flkS', 'Flicker speed', .5) + '<p class="hint">The smaller the film, the bigger its grain. It changes on every frame of the project and is stronger in the midtones.</p>', openSecs.has('Film'))
       + sec('Shake', shakeBody(c), openSecs.has('Shake'));
   } else if (!au && !nu) {
     h += sec('Effects and filters', num('blur', 'Blur') + num('bright', 'Brightness %', 1, 100) + num('contrast', 'Contrast %', 1, 100) + num('sat', 'Saturation %', 1, 100) + num('hue', 'Hue (°)') + num('gray', 'Grayscale %', 1, 100) + num('sepia', 'Sepia %', 1, 100) + num('invert', 'Invert %', 1, 100) + num('flk', 'Flicker %', 1, 100) + num('flkS', 'Flicker speed', .5)
@@ -1974,33 +1984,6 @@ function fillMattes() {
 const sound = makeSound({ cur, rig, media: c => { const e = eng.els.get(c.id); return e?.snd || e?.media }, playing: () => playing, commit, change: () => { eng.syncMedia(t, playing); syncInsp() } });
 const ramp = makeRamp({ cur, t: () => t, fps: () => P?.fps || 30, locked, toast, setTime, apply: rampTo });
 const FXK = Object.keys(FX_DEF);
-/** predefinições das camadas de efeitos: nome e valores */
-const LAYERS: Record<string, [string, Record<string, any>, string]> = {
-  vazia: ['Blank adjustment', {}, 'none'], desfoque: ['Blur', { blur: 18 }, 'blur(3px)'], pb: ['Black and white', { gray: 1, contrast: 1.15 }, 'grayscale(1) contrast(1.15)'],
-  quente: ['Warm', { fTemp: .6, sat: 1.1, contrast: 1.05 }, 'sepia(.45) saturate(1.5)'], frio: ['Cool', { fTemp: -.6, sat: .95, contrast: 1.05 }, 'hue-rotate(28deg) saturate(.75)'],
-  antigo: ['Old film', { fTemp: .45, sat: .55, contrast: .92, bright: 1.05, vig: .55, grain: .4 }, 'sepia(.7) contrast(.9)'], cinema: ['Cinematic', { contrast: 1.2, sat: .85, fTemp: .12, vig: .4, grain: .15 }, 'contrast(1.3) saturate(.8)'],
-  vinheta: ['Vignette', { vig: .7 }, 'brightness(.75)'], grao: ['Film grain', { grain: .5 }, 'contrast(1.2)'], brilho: ['Glow', { glow: .6 }, 'brightness(1.3) blur(1px)'],
-  rgb: ['RGB split', { rgb: 14 }, 'saturate(2.5)'], neon: ['Neon', { sat: 1.7, contrast: 1.2, glow: .7, rgb: 5 }, 'saturate(2.6) contrast(1.2)'],
-  tremor: ['Shake', { skOn: true, skI: 18 }, 'contrast(1.4)'],
-  cintilar: ['Flicker', { flk: .65, flkS: 14 }, 'brightness(1.3) contrast(1.2)'],
-  vhs: ['VHS / Retro', { rgb: 6, grain: .45, scan: .55, sat: .85, contrast: 1.1, vig: .45 }, 'contrast(1.15) saturate(.8) sepia(.2)'],
-  sonho: ['Dreamy', { glow: .65, blur: 2, bright: 1.08, sat: 1.15, fTemp: .2 }, 'brightness(1.25) saturate(1.2) blur(1.5px)'],
-  noir: ['Film noir', { gray: 1, contrast: 1.55, bright: .92, vig: .75, grain: .35 }, 'grayscale(1) contrast(1.7) brightness(.85)'],
-  sepia: ['Sepia', { sepia: .85, contrast: 1.05, vig: .4 }, 'sepia(.9) contrast(1.05)'],
-  nitidez: ['Sharpen', { sharp: .8, contrast: 1.06 }, 'contrast(1.25)'],
-  cyber: ['Cyberpunk', { sat: 1.6, contrast: 1.25, hue: -22, glow: .55, rgb: 8, scan: .3 }, 'hue-rotate(-25deg) saturate(2.2) contrast(1.25)'],
-  poster: ['Posterize', { post: .65, sat: 1.35, contrast: 1.2 }, 'contrast(1.8) saturate(1.6)'],
-  mosaico: ['Mosaic', { mos: 40 }, 'blur(2px) contrast(1.35)'],
-  halftone: ['Halftone', { ht: 1, htS: 12, htCol: 0 }, 'grayscale(1) contrast(2.2)'],
-  halftoneC: ['Color halftone', { ht: 1, htS: 12, htCol: 1 }, 'contrast(1.8) saturate(1.8)'],
-  negativo: ['Negative', { invert: 1 }, 'invert(1)'],
-  barras: ['Cinema bars', { bars: .72, contrast: 1.12, sat: .92 }, 'contrast(1.2) brightness(.85)'],
-  calor: ['Heat haze', { rip: 18, ripS: 56, ripSp: 3.5, fTemp: .25 }, 'saturate(1.3) contrast(1.1)'],
-  agua: ['Underwater', { disp: 28, dispS: 140, dispSp: 1.4, fTemp: -.35, sat: 1.15 }, 'hue-rotate(18deg) saturate(1.25)'],
-  olhoPeixe: ['Fisheye lens', { bulge: .65, vig: .35 }, 'contrast(1.15)'],
-  vortice: ['Vortex swirl', { swirl: .55, sat: 1.15 }, 'saturate(1.4) contrast(1.1)'],
-  rasgo: ['Glitch tear', { gDisp: 48, gDispS: 14, rgb: 8, scan: .25 }, 'contrast(1.35) saturate(1.7)'],
-};
 const LAYK = ['blur', 'bright', 'contrast', 'sat', 'hue', 'gray', 'sepia', 'invert', ...Object.keys(LAYER_DEF).filter(k => k !== 'area')];
 function setLayer(c: Clip, k: string) {
   for (const q of LAYK) { delete c.kf[q]; c.p[q] = BASE[q] }
@@ -2056,6 +2039,7 @@ function syncInsp() {
       const k = p === 'n0' || p === 'n1' ? 1e6 : p === 'nAt' || p === 'nDur' || p === 'skS' ? 1e3 : p === 'scale' || p === 'gExp' ? 100 : 10;
       v = Math.round(v * k) / k;
     }
+    if (p === 'nBase') v = clockText(v * 1000, { ms: v % 1 !== 0 }); else if (p === 'nBack') v = v ? '1' : '';
     if (inp.value != String(v)) inp.value = v;
   }
   const fb = fitBlurPair(c);
@@ -2135,6 +2119,9 @@ $('#insp').addEventListener('input', e => {
   if (el.dataset.p) {
     const p = el.dataset.p; const isN = el.type === 'number' || el.type === 'range'; let v: any = isN ? parseFloat(el.value) / (+el.dataset.mul! || 1) : el.type === 'checkbox' ? el.checked : el.value;
     if (isN && !isFinite(v)) return; if (p === 'weight') v = +v;
+    if (p === 'fgK') { v = gaugeOf(v); if (!(+c.p.fg > 0) && !c.kf.fg?.length) c.p.fg = .5 }
+    if (p === 'nBack') { v = !!v; if (v && !(+c.p.nBase > 0)) c.p.nBase = Math.max(1, Math.floor(c.dur)) }
+    if (p === 'nBase') { v = parseClock(v); if (v === null) return }
     if (p === 'nDec') v = clamp(Math.round(v), 0, 6);
     else if (p === 'nPad') v = clamp(Math.round(v), 0, 8);
     else if (p === 'skSeed') v = clamp(Math.round(v), 1, 1e9);
@@ -2275,6 +2262,7 @@ $('#insp').addEventListener('change', e => {
   if (el.hasAttribute('data-tr')) { if (!el.value || !TRANS[el.value]) delete c.trans; else { const d = parseFloat(($('#insp [data-trd]') as HTMLInputElement).value); c.trans = { k: el.value, d: f3(clamp(isFinite(d) ? d : .45, .05, 4)) } } eng.build(P); commit(); renderTL(); draw(); syncInsp(); graph.sync(); if (c.trans) previewTrans(c); return }
   if (el.hasAttribute('data-trd')) { const v = parseFloat(el.value); if (isFinite(v) && c.trans) c.trans.d = f3(clamp(v, .05, 4)); eng.build(P); commit(); renderTL(); draw(); syncInsp(); graph.sync(); if (c.trans) previewTrans(c); return }
   if (el.hasAttribute('data-ease')) { const lt = t - c.start; for (const p of Object.keys(c.kf)) { const i = keyIdx(c, p, lt); if (i >= 0) setEase(c.kf[p][i], el.value) } }
+  if (['nMode', 'nBack', 'nMs'].includes(el.dataset.p!)) renderInsp();
   if (el.dataset.p === 'num') { if (c.p.num) { openSecs.add('Counter'); if (!(+c.p.nDur > 0)) c.p.nDur = Math.max(+c.dur, 1 / 30) } renderInsp() }
   if (el.dataset.p === 'skOn') { if (c.p.skOn && canShake(c.type)) { openSecs.add('Shake'); if (!(+c.p.skI > 0) && !c.kf.skI?.length) c.p.skI = 18 } renderInsp() }
   if (el.dataset.p === 'ckOn') { if (c.p.ckOn) openSecs.add('Chroma key'); renderInsp() }
@@ -3877,8 +3865,9 @@ function expOpts(soft: boolean): ExpOpts {
 
 /* ---------- ligações gerais ---------- */
 function renderAll() { crumbs(); renderTL(); renderInsp(); caps.render(); script.render(); if (lib.isProject()) renderPool(); else lib.refresh(); graph.sync(); draw(); $('#pinfo').textContent = `${P.W}×${P.H} · ${P.fps} fps` }
+makeGenerate<At>({ P: () => P, api, toast, fail: e => showError(e, 'MED-013'), register, place: (L, to) => { if (L[0].type === 'text') { tab = 'ctl'; openSecs.add('Timer') } addClips(L, to); renderInsp() }, drag: (e, l, d, f) => dragNew(e, l, d, to => f(to)), button: $('#bgen'), box: $('#popgen') });
 const popfx = $('#popfx');
-popfx.innerHTML = `<h4>Effect layer</h4><p class="hint">Changes everything on the tracks below it. Click to add on top, or drag onto the timeline.</p><div class="fxs">${Object.entries(LAYERS).map(([k, [n, , f]]) => `<button data-lay="${k}"><i style="filter:${f}"></i>${esc(n)}</button>`).join('')}</div>`;
+popfx.innerHTML = `<h4>Effect layer</h4><p class="hint">Changes everything on the tracks below it. Click to add on top, or drag onto the timeline.</p><div class="fxs" style="--n:${THUMB_FRAMES}">${Object.entries(LAYERS).map(([k, [n]]) => `<button data-lay="${k}"${MOVING.has(k) ? ' class="mv"' : ''}><i style="--th:url(fx/${k}.jpg)${k === 'tremor' ? ';--th0:url(fx/tremor-0.jpg)' : ''}"></i>${esc(n)}</button>`).join('')}</div>`;
 $('#bfx').onclick = () => { popfx.hidden = !popfx.hidden; popfx.style.top = Math.min($('#bfx').getBoundingClientRect().top, innerHeight - popfx.offsetHeight - 12) + 'px' };
 popfx.onclick = e => { const b = (e.target as HTMLElement).closest('[data-lay]') as HTMLElement | null; if (!b) return; popfx.hidden = true; addLayer(b.dataset.lay!) };
 const addLayer = (k: string, to: At | null = null) => { const c = mk('fx', { name: LAYERS[k][0], dur: 4 }, P.W, P.H); setLayer(c, k); tab = 'fx'; addClip(c, to) };
@@ -4336,7 +4325,7 @@ function applyWorkspace(w: any) {
   if (typeof w.pvw === 'number' && isFinite(w.pvw)) pvw = w.pvw;
   if (Array.isArray(w.openSecs)) {
     const ptToEn = new Map<string, string>(); for (const [en, pt] of Object.entries(PT)) if (!ptToEn.has(pt)) ptToEn.set(pt, en);
-    openSecs.clear();
+    openSecs.clear(); openSecs.add('Timer'); openSecs.add('Film'); // os ajustes do cronômetro abrem à vista, mesmo com preferências guardadas antes dele existir
     for (const s of w.openSecs) if (typeof s === 'string' && s.length < 80) openSecs.add(ptToEn.get(s) || s);
   }
   if (w.tab === 'ctl' || w.tab === 'col' || w.tab === 'fx' || w.tab === 'au') tab = w.tab;

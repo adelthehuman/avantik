@@ -2,6 +2,7 @@
 // O valor depende só do instante, nunca de Math.random nem do caminho até o quadro.
 import { Bez, Clip, Project, SHAPES, Xf, byId, clamp, compose, easeFn, inv, kv, liveSpan, marked, normBez, topOf } from './model';
 import { bez, segs, Sub } from './path';
+import { clockOf, isClock } from './clock';
 
 const LIM = 1e12;
 const BZ: Bez = [0.42, 0, 0.58, 1];
@@ -47,6 +48,7 @@ export function countValue(c: Clip, lt: number): number {
 }
 
 export function countText(c: Clip, lt: number): string {
+  if (isClock(c)) return clockOf(c, lt);
   const p = c.p;
   return formatCount(countValue(c, lt), { dec: p.nDec, dot: p.nDot, thou: p.nThou, pre: p.nPre, suf: p.nSuf, pad: p.nPad });
 }
@@ -72,7 +74,7 @@ export function counterProof(c: Clip): string {
 }
 
 /* ---------- tremor ---------- */
-function hash32(n: number): number {
+export function hash32(n: number): number {
   let x = n | 0;
   x = Math.imul(x ^ (x >>> 16), 0x7feb352d);
   x = Math.imul(x ^ (x >>> 15), 0x846ca68b);
@@ -132,7 +134,7 @@ export function flickerBright(c: Clip, lt: number): number {
   return +((1 - 0.85 * amp) + 1.2 * amp * mix).toFixed(4);
 }
 
-function sample(phase: number, salt: number, sm: number): number {
+export function sample(phase: number, salt: number, sm: number): number {
   if (!isFinite(phase) || phase < 0) phase = 0;
   const i = Math.floor(phase), f = phase - i, a = noiseAt(i, salt);
   if (!(sm > 0) || f === 0) return a;

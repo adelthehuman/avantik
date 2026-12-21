@@ -65,7 +65,7 @@ export const ANIM = ['x', 'y', 'w', 'h', 'rot', 'scale', 'op', 'fill', 'fill2', 
   'blur', 'bright', 'contrast', 'sat', 'hue', 'gray', 'sepia', 'invert', 'vol', 'rx', 'ry', 'z', 'persp', 'gExp', 'gCon', 'gHi', 'gSh', 'gTemp', 'gTint', 'gSat', 'lutMix', 'ckSim', 'ckSm', 'ckSp',
   'wLr', 'wLg', 'wLb', 'wLy', 'wMr', 'wMg', 'wMb', 'wMy', 'wHr', 'wHg', 'wHb', 'wHy',
   'cpTLx', 'cpTLy', 'cpTRx', 'cpTRy', 'cpBLx', 'cpBLy', 'cpBRx', 'cpBRy',
-  'fTemp', 'rgb', 'glow', 'vig', 'grain', 'sharp', 'post', 'scan', 'bars', 'ht', 'htS', 'htCol', 'flk', 'flkS',
+  'fTemp', 'rgb', 'glow', 'vig', 'grain', 'sharp', 'post', 'scan', 'bars', 'ht', 'htS', 'htCol', 'flk', 'flkS', 'hal', 'halS', 'halT', 'halH', 'fg', 'fgS', 'fgC', 'fgW',
   'disp', 'dispS', 'dispSp', 'rip', 'ripS', 'ripSp', 'bulge', 'swirl', 'gDisp', 'gDispS', 'mos',
   'tPathOff', 'tPathBend', 'repX', 'repY', 'repRot', 'repSc', 'repOp',
   'mX', 'mY', 'mW', 'mH', 'mRot', 'mRad', 'mFe', 'skI', 'skS', 'skX', 'skY', 'skR'];
@@ -172,7 +172,8 @@ export const TM_MODES: Record<string, string> = { '': 'None', alpha: 'Alpha matt
 export const TM_DEF = { tmTrack: -1, tmMode: '' };
 /** camada de efeitos: age sobre tudo o que está nas pistas de baixo, dentro da área dela */
 export const LAYER_DEF = {
-  fTemp: 0, rgb: 0, glow: 0, vig: 0, grain: 0, sharp: 0, post: 0, scan: 0, bars: 0, ht: 0, htS: 12, htCol: 0, flk: 0, flkS: 12,
+  fTemp: 0, rgb: 0, glow: 0, vig: 0, grain: 0, sharp: 0, post: 0, scan: 0, bars: 0, ht: 0, htS: 12, htCol: 0, flk: 0, flkS: 12, /** halação: força, raio, a partir de que luz e cor */ hal: 0, halS: 24, halT: .7, halH: .35,
+  /** grão de filme (film.ts): força, formato (35, 16 ou 8), tamanho, cor e balanço do quadro em pixels */ fg: 0, fgK: '35', fgS: 1, fgC: .3, fgW: 0,
   disp: 0, dispS: 96, dispSp: 1, rip: 0, ripS: 64, ripSp: 2, bulge: 0, swirl: 0, gDisp: 0, gDispS: 12, /** mosaico: lado de cada quadradinho, em pixels do projeto (0 = desligado) */ mos: 0, area: 'rect',
 };
 /** parâmetros derivados do halftone (retícula 45° cujo raio dos pontos acompanha a luminância) */
@@ -190,6 +191,7 @@ export const BASE: Record<string, any> = {
   text: 'Your text', font: 'Inter', size: 96, weight: 800, ls: 0, lh: 1.2, align: 'center',
   /** contador opcional: enquanto num está ligado, o número substitui o texto. nBz só existe com easing bezier */
   num: false, n0: 0, n1: 100, nAt: 0, nDur: 2, nWay: 'up', nDec: 0, nDot: '.', nThou: '', nPre: '', nSuf: '', nPad: 0, nEase: 'smooth',
+  /** cronômetro (clock.ts), no lugar do número: de onde parte, em segundos, para trás, milésimos, formato e parar no zero */ nMode: 'number', nBase: 0, nBack: false, nMs: false, nFmt: 'auto', nStop: true,
   ...TEXT_ANIM_DEF, ...TPATH_DEF, ...REP_DEF,
   blur: 0, bright: 1, contrast: 1, sat: 1, hue: 0, gray: 0, sepia: 0, invert: 0, blend: 'normal',
   shX: 0, shY: 12, shB: 30, shC: '#000000', shA: 0, shN: 1, css: '', fit: 'cover',
@@ -441,6 +443,7 @@ function normLook(p: any) {
   p.nThou = thou === p.nDot ? '' : thou;
   p.nWay = p.n1 < p.n0 ? 'down' : p.n1 > p.n0 ? 'up' : p.nWay === 'down' ? 'down' : 'up';
   p.nPre = String(p.nPre ?? '').slice(0, 32); p.nSuf = String(p.nSuf ?? '').slice(0, 32);
+  p.nMode = p.nMode === 'timer' ? 'timer' : 'number'; p.nBase = clamp(numOr(p.nBase, 0), -359999, 359999); p.nBack = !!p.nBack; p.nMs = !!p.nMs; p.nStop = p.nStop !== false; p.nFmt = ['ms', 'hms', 's'].includes(p.nFmt) ? p.nFmt : 'auto';
   const ease = typeof p.nEase === 'string' ? p.nEase : 'smooth';
   if (ease === 'bezier') { p.nEase = 'bezier'; p.nBz = normBez(p.nBz) || [0.42, 0, 0.58, 1] }
   else { p.nEase = ease && EF[ease] ? ease : 'smooth'; delete p.nBz }

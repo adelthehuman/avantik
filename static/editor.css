@@ -192,10 +192,17 @@ canvas.wave.film{opacity:1!important}
 .tc.fx{background:#38324a;box-shadow:inset 0 0 0 1px #8b74cc}
 .tc.nest{background:repeating-linear-gradient(90deg,#7f5ae8 0 14px,#7551da 14px 28px)}.tc.nest .nm::before{content:'▤';margin-right:6px;opacity:.85}
 #crumbs{flex:1 0 100%;display:flex;align-items:center;gap:6px;font-size:12.5px;min-width:0}#crumbs[hidden]{display:none}#crumbs button{padding:4px 10px;max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#crumbs i{font-style:normal;color:var(--mut)}#crumbs b{max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#crumbs span{margin-left:8px;color:var(--mut);font-size:12px}
-#popfx h4{margin:0;font-size:14px}
-.fxs{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+#popfx h4,#popgen h4{margin:0;font-size:14px}
+#popgen input[type=range]{padding:0;margin:0;width:100%}#popgen section+section{border-top:1px solid var(--line);margin-top:12px;padding-top:12px}#popgen .pri{width:100%;margin-top:6px}
+#popfx{width:min(640px,calc(100vw - 110px));max-height:calc(100vh - 24px);overflow-y:auto}
+.fxs{display:grid;grid-template-columns:repeat(auto-fill,minmax(108px,1fr));gap:8px}
 .fxs button{height:auto;min-height:0;padding:0 0 6px;display:grid;gap:5px;font-size:12.5px;white-space:normal;overflow:hidden;align-content:start;line-height:1.2}
-.fxs i{display:block;height:46px;background:radial-gradient(circle at 72% 34%,#f4f4f5 0 9px,transparent 10px),linear-gradient(#875bff 62%,#83e6a1 62%)}
+/* static/fx: cada miniatura é o efeito desenhado pelo motor (tools/fx-thumbs.mjs). .mv tem --n quadros lado a lado e toca com o mouse; as outras mostram o original */
+.fxs i{display:block;aspect-ratio:3/2;background:var(--th0,var(--th)) 0 0/100% 100%}.fxs .mv i{background-size:calc(var(--n)*100%) 100%}.fxs .mv i[style*="--th0"]{background-size:100% 100%}
+.fxs .mv:is(:hover,:focus-visible) i{background-image:var(--th);background-size:calc(var(--n)*100%) 100%;animation:fxplay 1s steps(12,jump-none) infinite}
+@keyframes fxplay{to{background-position:100% 0}}
+@media (prefers-reduced-motion:reduce){.fxs .mv i{animation:none!important}}
+.fxs button:not(.mv,[data-lay=nitidez],[data-lay=halacao]):is(:hover,:focus-visible) i{background-image:url(fx/vazia.jpg)}
 /* prévia na lateral: altura toda da janela, painel e timeline à esquerda */
 #grip{display:none}
 #blay[aria-pressed=true]{color:var(--acc2);border-color:var(--acc)}

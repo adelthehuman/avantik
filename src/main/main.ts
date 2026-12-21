@@ -26,6 +26,8 @@ import { addItem, dropItem, kitDir, listKits, readItem, saveKit, type KitIn, typ
 import type { PresetIn } from '../library/place';
 import { dropVersion, favVersion, keepVersion, listVersions, moveVersions, readVersion, versionsDir, versionThumb } from './versions';
 import { avntkReady, isAvntk, moveMediaToProjectFolder, packageAvntk, projectFolder, projectHome, readAvntk, unpackProject, walkFolderForNames } from './packproj';
+import { makeBars } from './bars';
+import { makeStatic } from './static';
 import { clearSfxCache, ensureSfxFile, isAllowedSfxUrl, listOfflineSfx, readSfxConfig, removeOfflineSfx, searchSfx, sfxCacheDir, SfxItem, SfxSearchOpts, writeSfxConfig } from './sfx';
 
 // O decodificador do macOS clareia os meios-tons dos vídeos (gama 1.96 da Apple) e o arquivo exportado
@@ -633,6 +635,8 @@ handle('softEncode', 'APP-003', () => !!softFFmpeg());
 handle('track', 'MED-006', (_e, file: string) => track(file));
 handle('sound', 'AUD-001', (_e, file: string) => sound(file));
 handle('loudness', 'AUD-007', (_e, file: string, at: number, dur: number) => loudness(file, at, dur));
+handle('makeBars', 'MED-013', (_e, o: Parameters<typeof makeBars>[1]) => makeBars(app.getPath('userData'), o || {}));
+handle('makeStatic', 'MED-013', (_e, o: Parameters<typeof makeStatic>[1]) => makeStatic(app.getPath('userData'), o || {} as any));
 handle('sfxSearch', 'AUD-008', (_e, opts: SfxSearchOpts) => searchSfx(app.getPath('userData'), opts || {}));
 handle('sfxPrepare', 'AUD-008', (_e, item: SfxItem) => ensureSfxFile(app.getPath('userData'), item, false));
 handle('sfxSaveOffline', 'APP-009', (_e, item: SfxItem) => ensureSfxFile(app.getPath('userData'), item, true));
