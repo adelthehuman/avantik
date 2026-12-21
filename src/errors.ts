@@ -47,6 +47,7 @@ export const CATALOG = {
   'MED-010': ['The mask could not be made', 'Avantik could not separate the person from the background.', 'Try Balanced, or another file. Person cutout runs locally on macOS and Windows.'],
   'MED-011': ['The movement could not be tracked', 'Avantik could not follow the face or the object in this video.', 'Try again with the playhead on a frame where it is sharp and fully visible. Tracking runs locally on macOS and Windows.'],
   'MED-012': ['Optical flow could not be generated', 'Avantik could not synthesize intermediate frames for this video.', 'Try again or turn off Optical flow. Optical flow runs locally on macOS (Apple Vision) and Windows (RIFE AI).'],
+  'MED-013': ['The clip could not be generated', 'Avantik could not write the color bars, the tone or the TV static.', 'Check that your disk is not full, then try again.'],
 
   'AUD-001': ['The sound could not be read', 'The picture works, but the sound of this file does not play in the preview.', 'Convert the sound to AAC or WAV and import the file again.'],
   'AUD-002': ['The waveform could not be drawn', 'The clip shows without its waveform on the timeline.', 'Nothing to do. If the clip is also silent, convert the sound to WAV.'],

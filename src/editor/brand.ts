@@ -15,7 +15,7 @@ export interface BrandHost {
 }
 const clone = <T,>(o: T): T => JSON.parse(JSON.stringify(o)), HEX = /^#[0-9a-f]{6}$/i;
 /** da legenda, tudo menos o texto, o contador e o tamanho da caixa */
-const NOT_STYLE = new Set(['text', 'w', 'h', 'num', 'n0', 'n1', 'nAt', 'nDur', 'nWay', 'nDec', 'nDot', 'nThou', 'nPre', 'nSuf', 'nPad', 'nEase', 'lut']), PX = ['size', 'ls', 'sw'];
+const NOT_STYLE = new Set(['text', 'w', 'h', 'num', 'n0', 'n1', 'nAt', 'nDur', 'nWay', 'nDec', 'nDot', 'nThou', 'nPre', 'nSuf', 'nPad', 'nEase', 'nMode', 'nBase', 'nBack', 'nMs', 'nFmt', 'nStop', 'lut']), PX = ['size', 'ls', 'sw'];
 export function styleOf(c: Clip, P: Project): CapStyle {
   const p: Record<string, any> = {}; for (const k in rulesFor('text')) if (!NOT_STYLE.has(k)) { const v = c.kf[k]?.length ? kv(c, k, c.dur / 2) : c.p[k]; if (v !== undefined) p[k] = v } return clone({ p, inA: c.inA, outA: c.outA, W: P.W, H: P.H });
 }

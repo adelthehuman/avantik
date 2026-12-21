@@ -3,6 +3,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { easeFn, kv, mk, normProject, type Clip, type Project, type TrackMeta } from '../src/engine/model';
 import { aimCounter, canShake, clipShake, countText, countValue, formatCount, hasLayerShake, layerShake, shakeOffset, shakePhase, thouMark, type CountFmt } from '../src/engine/count';
+import { clockOn, parseClock } from '../src/engine/clock';
+import { barsPixels, tone } from '../src/main/bars';
+import { filmParams, grainTile } from '../src/engine/film';
+import { halationParams } from '../src/engine/halation';
 import { INSTRUCTIONS, Refuse, TOOLS, checkArgs, checkProp } from '../src/mcp/spec';
 
 let failed = 0;
@@ -373,6 +377,37 @@ ok(prop('text', 'nPre', 'R$ '), 'a short prefix is accepted');
 ok(!prop('text', 'nPre', 'x'.repeat(33)), 'a prefix longer than 32 is refused');
 eq(thouMark('comma'), ',', 'the comma name is the mark');
 eq(thouMark('none'), '', 'none clears the thousands mark');
+
+// ---------- cronômetro, barras e tom ----------
+{
+  const T = (p: Record<string, unknown>) => text({ nMode: 'timer', nDur: 0, ...p }), at = (c: Clip, t: number) => countText(c, t), F = T({}), B = T({ nBase: 10, nBack: true });
+  for (const [t, s] of [[0, '0:00'], [.99, '0:00'], [.9999999, '0:01'], [59.9, '0:59'], [60, '1:00'], [3600, '1:00:00']] as [number, string][]) eq(at(F, t), s, `forwards at ${t}`);
+  for (const [t, s] of [[0, '0:10'], [.5, '0:10'], [1, '0:09'], [9.97, '0:01'], [10, '0:00'], [12, '0:00']] as [number, string][]) eq(at(B, t), s, `backwards at ${t}`);
+  eq(at(T({ nBase: 90, nMs: true }), 1.25), '1:31.250', 'from a set time, with milliseconds'); eq(at(T({ nBase: 2, nBack: true, nMs: true, nDot: ',' }), .75), '0:01,250', 'backwards with a comma');
+  eq(at(T({ nBase: 1, nBack: true, nStop: false }), 3), '-0:02', 'past zero'); eq(at(T({ nFmt: 'hms' }), 75), '00:01:15', 'HH:MM:SS'); eq(at(T({ nFmt: 'ms' }), 3675), '61:15', 'MM:SS past an hour'); eq(at(T({ nFmt: 's', nPre: 'T+' }), 75), 'T+75', 'seconds only'); eq(at(T({ nAt: 2 }), 3), '0:01', 'waits first');
+  for (const fps of [23.976, 24, 25, 29.97, 30, 59.94, 60]) for (let i = 0; i < 40 * fps; i++) { const t = +(i / fps).toFixed(6), want = Math.floor(i / fps + 1e-5); if (at(T({ nFmt: 's' }), t) !== String(want)) { ok(false, `real seconds at ${fps} fps, frame ${i}`); break } }
+  for (const p of [{ nBase: 5, nMs: true }, { nBase: 30, nBack: true, nMs: true }, { nBase: 30, nBack: true, nAt: 3 }]) { const a = T(p), b = T(p); clockOn(b, 4.2); for (const t of [0, .4, 7]) eq(at(b, t), at(a, t + 4.2), `split keeps counting ${JSON.stringify(p)}`) }
+  for (const [s, v] of [['1:30', 90], ['90', 90], ['1:02:03.5', 3723.5], ['0:10,250', 10.25], ['', null], ['a', null], ['1:-2', null], ['1:2:3:4', null]] as [string, number | null][]) eq(parseClock(s), v, `reads "${s}"`);
+  const w = 1920, h = 1080, px = barsPixels('hd', w, h), dot = (x: number, y: number) => [...px.subarray((y * w + x) * 3, (y * w + x) * 3 + 3)].join();
+  eq(dot(10, 10), '102,102,102', 'bars: 40% gray'); eq(dot(300, 10), '191,191,191', 'bars: 75% white'); eq(dot(1600, 10), '0,0,191', 'bars: 75% blue'); eq(dot(5, 660), '0,255,255', 'bars: cyan'); eq(dot(1915, 750), '255,0,0', 'bars: red'); eq(dot(700, 1000), '255,255,255', 'bars: white window');
+  for (const k of ['hd', 'sd', 'ebu', 'full'] as const) for (const [a, b] of [[1920, 1080], [1080, 1920], [719, 577]]) { const q = barsPixels(k, a, b); ok(q.length === a * b * 3 && [...q.subarray(-3)].join() === (k === 'hd' ? '38,38,38' : '0,0,0'), `bars ${k} fill ${a}x${b}`) }
+  const v = tone(-20, 1); let peak = 0, up = 0, was = 0; for (let i = 0; i < 48000; i++) { const s = v.readInt16LE(44 + i * 4); peak = Math.max(peak, Math.abs(s)); if (was < 0 && s >= 0) up++; was = s } eq(up, 999, '1 kHz'); near(20 * Math.log10(peak / 32767), -20, 'tone level', .01);
+}
+
+{
+  const q = halationParams(1, 24, .7, .35), T = q.table.split(' ').map(Number), [r, g, b] = [0, 5, 10].map(i => +q.wideC.split(' ')[i]);
+  ok(T.length === 33 && T[0] === 0 && T[16] === 0 && T[32] === 1 && T.every((v, i) => !i || v >= T[i - 1]), 'halation only starts in the highlights'); ok(r > g && g > b, 'the halo is red'); ok(halationParams(0, 24, .7, .35).wideC.startsWith('0 0 0 0 0 0'), 'no halation at 0'); ok(!/NaN/.test(JSON.stringify(halationParams(NaN, NaN, NaN, NaN))), 'bad values fall back');
+}
+
+{ // grão de filme
+  const o = (gauge: string, x = {}) => ({ gauge, amount: .5, size: 1, color: .3, fps: 24, weave: 0, ...x }), Z = (g: string, side = 1080, x = {}) => filmParams(o(g, x), .5, side / 1080, side), rad = (q: ReturnType<typeof Z>) => q.tile * q.at[0].w / q.at[0].n;
+  near(rad(Z('16')) / rad(Z('35')), 2, '16 mm grain is twice the 35 mm one', .15); near(rad(Z('8')) / rad(Z('35')), 4.3, '8 mm grain', .35); near(rad(Z('8', 2160)) / rad(Z('8')), 2, 'the grain follows the project size', .05);
+  for (const g of ['35', '16', '8']) for (const side of [120, 400, 1080, 2160]) for (const size of [.25, 1, 3]) for (let i = 0; i < 60; i++) { const q = filmParams(o(g, { size }), i / 24, 1, side); if (q.at[0].n > 24 && q.at.some(a => a.x + a.w > side + 1 || a.y + a.w > side + 1)) { ok(false, `the ${g} mm texture fits a ${side} px layer`); break } }
+  eq(JSON.stringify(filmParams(o('8', { fps: 18 }), .06, 1, 1080)), JSON.stringify(filmParams(o('8', { fps: 18 }), .1, 1, 1080)), 'the grain holds for a whole frame'); ok(JSON.stringify(filmParams(o('8'), 0, 1, 1080).at) !== JSON.stringify(filmParams(o('8'), .05, 1, 1080).at), 'and changes on the next');
+  for (const fps of [24, 25, 29.97, 30, 59.94, 60, 120]) { const F = Array.from({ length: 300 }, (_, i) => filmParams(o('8', { fps }), Math.round(i / fps * 1e4) / 1e4, 1, 1080).f); ok(F.every((f, i) => f === i), `new grain on every frame at ${fps} fps`) }
+  { const A = (size: number) => filmParams(o('16', { size, top: 3 }), 0, 1, 1080); ok(A(.5).tile === A(3).tile && A(.5).at[0].n === A(3).at[0].n, 'an animated size keeps one texture'); near(A(3).at[0].w / A(1).at[0].w, 3, 'and scales it', .02) }
+  const T = grainTile(96, .8, 7), ch = [0, 1, 2].map(k => { let s = 0, q = 0; for (let i = k; i < T.length; i += 4) { s += T[i]; q += T[i] * T[i] } const m = s / 9216; return [m, Math.sqrt(q / 9216 - m * m)] }); ok(ch.every(([m, d]) => Math.abs(m - 127.5) < 1.5 && Math.abs(d - 40) < 1.5), 'the texture is centered and even'); eq(Buffer.compare(Buffer.from(T), Buffer.from(grainTile(96, .8, 7))), 0, 'the same grain every time');
+}
 
 if (failed) { console.error(failed + ' failed'); process.exit(1) }
 console.log('count checks passed');

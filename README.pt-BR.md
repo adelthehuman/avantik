@@ -35,7 +35,7 @@ Os passos 3 e 4 são feitos uma vez para cada versão baixada. O FFmpeg e o moto
 
 **Você precisa de:** Windows 10 ou 11 (64 bits) e [FFmpeg](https://ffmpeg.org) instalado no `PATH` (por exemplo `winget install Gyan.FFmpeg` ou `choco install ffmpeg`).
 
-1. Baixe o pacote `-win-x64.zip` da [versão 0.8.3](https://github.com/adelthehuman/avantik/releases/tag/v0.8.3). A 0.9.0 ainda não tem pacote para Windows, então parte dos recursos abaixo não está nela.
+1. Baixe o pacote `-win-x64.zip` da [versão 0.8.3](https://github.com/adelthehuman/avantik/releases/tag/v0.8.3). A 0.10.0 ainda não tem pacote para Windows, então parte dos recursos abaixo não está nela.
 2. Extraia a pasta **Avantik** onde preferir e abra o **Avantik.exe**.
 3. Se o Windows SmartScreen avisar sobre app sem assinatura paga, clique em **Mais informações › Executar assim mesmo**.
 
@@ -68,6 +68,8 @@ A codificação por placa de vídeo (AMD AMF, NVIDIA NVENC, Intel QSV, MediaFoun
 - Keyframes, animações prontas, **Animação procedural** (comportamentos empilháveis como Flutuar, Órbita, Pêndulo, Quicar, Girar, Pulsar, Oscilação orgânica, Piscar e Deslizamento, além de expressões matemáticas seguras por propriedade), vínculos (um clipe pode seguir outro), nulos e 3D com câmera e extrusão 3D real em WebGL2 com chanfro (texto, formas e mídia — com botão para igualar à cor do preenchimento)
 - Editor de curvas dos keyframes, com suavização Bézier personalizada
 - Contador numérico animado no texto, e tremor em qualquer clipe ou como camada de efeito
+- **Cronômetro**: um relógio com o visual de qualquer texto. Conta segundos de verdade, para a frente ou para trás, do zero ou de um tempo escolhido, com ou sem milésimos
+- **Barras de cor e tom de 1 kHz** (SMPTE HD, SMPTE, EBU 75%, tela cheia) e **chuvisco de TV** com ruído branco, num clique
 - Formas com **Repetidor** configurável (deslocamento, rotação, escala, queda de opacidade e ordem Atrás / Na frente), caneta, importação de SVG, e texto com qualquer fonte instalada no computador, importada de um arquivo ou do Google Fonts — com **Texto em caminho personalizado** (arco, círculo, onda ou curvas Bézier editáveis com deslocamento animável), animações de entrada/saída por letra ou palavra, loops contínuos e animações por palavra (sincronizadas com legendas Whisper ou pela duração do clipe) com presets prontos
 - Preenchimento liso ou em degradê, com duas ou três cores, contornos, sombras, entrelinha e CSS próprio para um clipe ou o projeto inteiro
 - Máscaras, **Track matte** (por pista de vídeo: Alpha, Alpha invertido, Luma, Luma invertido), **Corner pin** com keyframes e alças interativas nos 4 cantos, motion blur, modos de mesclagem e camadas de efeitos (efeitos com mapas de deslocamento gerados: Deslocamento turbulento, Ondas / Onda de calor, Olho de peixe, Redemoinho / Vórtice e Rasgo glitch; meio-tom com pontos guiados pela luminância, cintilação de luminância, nitidez, posterizar, sépia, inverter, linhas de TV, barras de cinema, separação RGB, brilho, grão, vinheta e presets como VHS, Sonho, Filme noir e Cyberpunk), com máscara animada também nas camadas
@@ -79,6 +81,8 @@ A codificação por placa de vídeo (AMD AMF, NVIDIA NVENC, Intel QSV, MediaFoun
 - Rastreamento de rosto e objeto, sem internet: uma máscara ou um clipe inteiro (texto, imagem, forma) acompanha, e dá para desfocar ou pixelar um rosto em movimento, ou prender uma etiqueta nele
 - **Ajustar com fundo desfocado**: mostra o vídeo ou a foto inteira sobre uma cópia ampliada e desfocada, para preencher o quadro
 - Efeito **Mosaico**, com quadradinhos de tamanho ajustável e com keyframes, para esconder um rosto ou uma placa
+- Visuais de **filme 8 mm, 16 mm e 35 mm**: grão no tamanho de cada formato, que reage à imagem e muda a cada quadro, com balanço do quadro e cintilação da luz ajustáveis
+- Efeito **Halação**: o brilho vermelho-alaranjado que o filme deixa em volta das luzes fortes, com força, tamanho, limiar e calor
 - Aba Cor dedicada com rodas Lift/Gamma/Gain (vídeos, fotos e camadas de ajuste), LUTs `.cube`, vídeo HDR (HLG/PQ) convertido para cor padrão em tempo real e painel flutuante de Escopos de vídeo ao vivo (Vectorscope Rec.709, Luma Waveform, RGB Parade e Histograma)
 
 **Som**

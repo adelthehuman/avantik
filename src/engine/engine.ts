@@ -15,6 +15,8 @@ import { evalExpr, evalProc } from './proc';
 import { audioCrossfades, crossfadeGain, fadeAt, fxOn, gain, gainHold, Rig } from './audio';
 import { hasWheels, isGraded, wheelsFrom, wheelTable } from './grade';
 import { POSE, usesMask, usesBlur, hasTrans, needsPose, blur, makeMask, drawMask, resetMotion, copyGhosts, stopBlur, FXCHAIN } from './motion';
+import { FILM_BODY, filmParams, grainUrl } from './film';
+import { HL_BODY, halationParams } from './halation';
 import { canShake, clipShake, countText, flickerBright, hasLayerShake, hasShakeBlur, shakeBlurAt } from './count';
 import {
   charLoopAt, hasTextAnim, quickPopEase, TEXT_CHAR_IO, TEXT_CHAR_LOOPS, TEXT_ONLY_PRESETS, TEXT_WHOLE_IO, TEXT_WORD_IO,
@@ -476,10 +478,11 @@ export class Engine {
       }
     } else if (c.type === 'fx') {
       const on = (k: string) => p[k] !== (BASE as any)[k] || !!c.kf[k]?.length, S = Object.keys(SVGF).filter(on), htOn = on('ht'), whOn = hasWheels(c);
-      const dpOn = on('disp'), rpOn = on('rip'), bgOn = on('bulge'), swOn = on('swirl'), gdOn = on('gDisp'), mzOn = on('mos');
-      const anySvg = S.length > 0 || htOn || whOn || dpOn || rpOn || bgOn || swOn || gdOn || mzOn;
+      const dpOn = on('disp'), rpOn = on('rip'), bgOn = on('bulge'), swOn = on('swirl'), gdOn = on('gDisp'), mzOn = on('mos'), hlOn = on('hal'), fgOn = on('fg') || on('fgW');
+      const anySvg = S.length > 0 || htOn || whOn || dpOn || rpOn || bgOn || swOn || gdOn || mzOn || hlOn || fgOn;
       let n = 0, prev = 'SourceGraphic', body = ''; for (const k of S) { const out = 'o' + n++; body += SVGF[k].body.replace(/class="q/g, `data-f="${k}" class="q`).replace(/"IN"/g, `"${prev}"`).replace(/"OUT"/g, `"${out}"`); prev = out }
       if (whOn) { const out = 'o' + n++; body += WH_BODY.replace(/"IN"/g, `"${prev}"`).replace(/"OUT"/g, `"${out}"`); prev = out }
+      if (hlOn) { const out = 'o' + n++; body += HL_BODY.replace(/"IN"/g, `"${prev}"`).replace(/"OUT"/g, `"${out}"`); prev = out }
       if (dpOn) { const out = 'o' + n++; body += DP_BODY.replace(/"IN"/g, `"${prev}"`).replace(/"OUT"/g, `"${out}"`); prev = out }
       if (rpOn) { const out = 'o' + n++; body += RP_BODY.replace(/"IN"/g, `"${prev}"`).replace(/"OUT"/g, `"${out}"`); prev = out }
       if (bgOn) { const out = 'o' + n++; body += BG_BODY.replace(/"IN"/g, `"${prev}"`).replace(/"OUT"/g, `"${out}"`); prev = out }
@@ -487,6 +490,7 @@ export class Engine {
       if (gdOn) { const out = 'o' + n++; body += GD_BODY.replace(/"IN"/g, `"${prev}"`).replace(/"OUT"/g, `"${out}"`); prev = out }
       if (mzOn) { const out = 'o' + n++; body += MZ_BODY.replace(/"IN"/g, `"${prev}"`).replace(/"OUT"/g, `"${out}"`); prev = out }
       if (htOn) { const out = 'o' + n++; body += HT_BODY.replace(/"IN"/g, `"${prev}"`).replace(/"OUT"/g, `"${out}"`); prev = out }
+      if (fgOn) { const out = 'o' + n++; body += FILM_BODY.replace(/"IN"/g, `"${prev}"`).replace(/"OUT"/g, `"${out}"`); prev = out }
       V.innerHTML = (anySvg ? `<svg width="0" height="0" style="position:absolute"><filter id="fx_${c.id}" x="0" y="0" width="1" height="1" color-interpolation-filters="sRGB">${body}</filter></svg>` : '') + (on('vig') ? '<i class="lay vig"></i>' : '') + (on('grain') ? '<i class="lay grn"></i>' : '') + (on('scan') ? '<i class="lay scn"></i>' : '') + (on('bars') ? '<i class="lay bar"></i>' : '');
       const gr = V.querySelector<HTMLElement>('.grn'); if (gr) gr.style.backgroundImage = `url(${noise()})`;
       V.style.backdropFilter = [...Object.keys(CSSF).filter(k => on(k) || k === 'blur' && (c.inA.k === 'blurIn' || c.outA.k === 'blurIn')).map(k => CSSF[k]), ...(anySvg ? [`url(#fx_${c.id})`] : [])].join(' ') || 'none';
@@ -589,6 +593,29 @@ export class Engine {
             lastSig = sig; applyWh(wp);
           });
         }
+      }
+      const hlT = V.querySelector('.hlT');
+      if (hlT) {
+        const [hlB, hlS, hlW, hlN] = ['.hlB', '.hlS', '.hlW', '.hlN'].map(q => V.querySelector(q)!); let was = '';
+        const applyHl = (t: number) => {
+          const lt = clamp(t - c.start, 0, c.dur), v = ['hal', 'halS', 'halT', 'halH'].map(k => +kv(c, k, lt)), sig = v.join(); if (sig === was) return; was = sig;
+          const q = halationParams(v[0], v[1], v[2], v[3]); hlT.setAttribute('tableValues', q.table);
+          hlB.setAttribute('stdDeviation', String(q.wide)); hlS.setAttribute('stdDeviation', String(q.tight)); hlW.setAttribute('values', q.wideC); hlN.setAttribute('values', q.tightC);
+        };
+        applyHl(c.start); if (['hal', 'halS', 'halT', 'halH'].some(k => c.kf[k]?.length)) R.step(aL - 1e-4, bL + 1e-4, applyHl);
+      }
+      const fgA = V.querySelector('.fgA');
+      if (fgA) {
+        const I = [fgA, V.querySelector('.fgB')!], [fgO, fgC, fgX] = ['.fgO', '.fgC', '.fgX'].map(q => V.querySelector(q)!), live = ['fg', 'fgS', 'fgC', 'fgW'].some(k => c.kf[k]?.length); let was = '', tile = '';
+        const least = (k: string) => Math.min(+p[k], ...(c.kf[k] || []).map(q => +q.v)), side = Math.max(1, Math.min(least('w'), least('h'))), top = Math.max(+p.fgS, ...(c.kf.fgS || []).map(q => +q.v));
+        const applyFilm = (t: number) => {
+          const lt = clamp(t - c.start, 0, c.dur), v = (k: string) => live ? +kv(c, k, lt) : +p[k], q = filmParams({ gauge: p.fgK, amount: v('fg'), size: v('fgS'), color: v('fgC'), fps: this.P.fps, weave: v('fgW'), top }, lt, Math.min(FW, FH) / 1080, side);
+          const sig = live ? JSON.stringify(q) : String(q.f); if (sig === was) return; was = sig;
+          const k = q.tile + '|' + q.at[0].n; if (k !== tile) { tile = k; I.forEach((el, i) => setHref(el, grainUrl(i, q.at[i].n, q.tile))) }
+          q.at.forEach((a, i) => { const el = I[i]; el.setAttribute('x', String(a.x)); el.setAttribute('y', String(a.y)); el.setAttribute('width', String(a.w)); el.setAttribute('height', String(a.w)) });
+          fgO.setAttribute('dx', String(q.dx)); fgO.setAttribute('dy', String(q.dy)); fgC.setAttribute('values', q.color); fgX.setAttribute('k3', String(q.amp)); fgX.setAttribute('k4', String(-q.amp / 2));
+        };
+        applyFilm(c.start); R.step(aL - 1e-4, bL + 1e-4, applyFilm);
       }
       // mapas de deslocamento gerados: turbulência, ondas, lente fisheye, vórtice e glitch em faixas
       const dpI = V.querySelector('.dpI'), dpM = V.querySelector('.dpM');

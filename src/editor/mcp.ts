@@ -1,6 +1,9 @@
 // Conexão com o Claude, do lado do editor: executa as ferramentas no projeto aberto e mostra o estado na barra de cima.
 // Cada pedido de mudança é tudo ou nada e vira um passo só do desfazer. Passa pelas mesmas funções que a pessoa usa.
 import { ANIM, BASE, byId, Clip, CUT_Q, CutQ, EASES, mkPath, f3, hasRamp, isA, isDesc, isMedia, isVisual, kv, MASKK, mk, NEST_MAX, normBez, onFrame, parseCSV, PRESETS, Project, rampRange, rate, sliceRamp, SPEED, speedAt, srcAt, srcSpan, SHAPES, total, TrackMeta, TRANS, TYPES, uid } from '../engine/model';
+import { BARS_MAX, STATIC_MAX, STATIC_MIN, TONE_MIN } from '../engine/bars';
+import { clockText, isClock } from '../engine/clock';
+import { barsClips, staticClip } from './generate';
 import { aimCounter, canShake, counterProof, countText, thouMark } from '../engine/count';
 import { captionClipName, TEXT_ONLY_PRESETS } from '../engine/textanim';
 import { checkExpr, EXPR_PROPS, normProc, PROC_KINDS } from '../engine/proc';
@@ -200,7 +203,7 @@ export function makeMcp(X: Ctx) {
 
   // ---------- leitura ----------
   const speedTag = (c: Clip) => hasRamp(c) ? ` ramp ${rampRange(c.ramp!).map(f3).join('–')}x` : rate(c) !== 1 ? ` at ${f3(rate(c))}x` : '';
-  const extras = (c: Clip) => [c.type !== 'text' && SHAPES.has(c.type) ? c.p.fill : '', c.type === 'text' && c.p.num ? `counter ${c.p.n0}→${c.p.n1}` : '', c.type === 'text' && c.p.tPath ? `path ${c.p.tPath}` : '', SHAPES.has(c.type) && (+c.p.repN || 1) > 1 ? `repeat ×${c.p.repN}` : '', c.p.skOn && canShake(c.type) ? `shake ${c.p.skI}px` : '', c.proc?.length ? `proc ${c.proc.map(i => i.kind).join(',')}` : '', c.expr && Object.keys(c.expr).length ? `expr ${Object.keys(c.expr).join(',')}` : '', c.p.mask ? `mask ${c.p.mask}${c.p.mInv ? ' inverted' : ''}` : '', c.p.tmTrack >= 0 && c.p.tmMode ? `matte ${c.p.tmMode}:V${c.p.tmTrack + 1}` : '', c.p.freeze ? `frozen@${f3(c.p.freezeT)}s` : '', c.media ? `media ${c.media}${c.srcIn ? ` from ${f3(c.srcIn)}s` : ''}${speedTag(c)}` : '', Object.keys(c.kf).filter(k => c.kf[k]?.length).length ? 'keyframes: ' + Object.keys(c.kf).filter(k => c.kf[k]?.length).join(',') : '', c.inA.k !== 'none' ? 'in: ' + c.inA.k : '', c.outA.k !== 'none' ? 'out: ' + c.outA.k : '', c.trans ? 'transition: ' + c.trans.k : '', c.parent ? 'parent ' + c.parent : '', c.p.mute ? 'muted' : '', c.nest ? `nest of ${many(P().nests[c.nest]?.clips.length || 0)}, ${f3(X.span(c))} s${c.srcIn ? `, from ${f3(c.srcIn)}s` : ''}${X.shared(c) > 1 ? `, shared by ${X.shared(c)} clips` : ''}` : ''].filter(Boolean).join('; ');
+  const extras = (c: Clip) => [c.type !== 'text' && SHAPES.has(c.type) ? c.p.fill : '', isClock(c) ? `timer ${c.p.nBack ? 'down' : 'up'} from ${clockText(c.p.nBase * 1000, { ms: c.p.nMs })}` : c.type === 'text' && c.p.num ? `counter ${c.p.n0}→${c.p.n1}` : '', c.type === 'text' && c.p.tPath ? `path ${c.p.tPath}` : '', SHAPES.has(c.type) && (+c.p.repN || 1) > 1 ? `repeat ×${c.p.repN}` : '', c.p.skOn && canShake(c.type) ? `shake ${c.p.skI}px` : '', c.proc?.length ? `proc ${c.proc.map(i => i.kind).join(',')}` : '', c.expr && Object.keys(c.expr).length ? `expr ${Object.keys(c.expr).join(',')}` : '', c.p.mask ? `mask ${c.p.mask}${c.p.mInv ? ' inverted' : ''}` : '', c.p.tmTrack >= 0 && c.p.tmMode ? `matte ${c.p.tmMode}:V${c.p.tmTrack + 1}` : '', c.p.freeze ? `frozen@${f3(c.p.freezeT)}s` : '', c.media ? `media ${c.media}${c.srcIn ? ` from ${f3(c.srcIn)}s` : ''}${speedTag(c)}` : '', Object.keys(c.kf).filter(k => c.kf[k]?.length).length ? 'keyframes: ' + Object.keys(c.kf).filter(k => c.kf[k]?.length).join(',') : '', c.inA.k !== 'none' ? 'in: ' + c.inA.k : '', c.outA.k !== 'none' ? 'out: ' + c.outA.k : '', c.trans ? 'transition: ' + c.trans.k : '', c.parent ? 'parent ' + c.parent : '', c.p.mute ? 'muted' : '', c.nest ? `nest of ${many(P().nests[c.nest]?.clips.length || 0)}, ${f3(X.span(c))} s${c.srcIn ? `, from ${f3(c.srcIn)}s` : ''}${X.shared(c) > 1 ? `, shared by ${X.shared(c)} clips` : ''}` : ''].filter(Boolean).join('; ');
   const line = (c: Clip) => [c.id, tname(c), `${f3(c.start)}-${f3(c.start + c.dur)}`, c.type, JSON.stringify(short(c.type === 'text' ? c.p.text : c.name)), extras(c)].filter(Boolean).join(' | ');
   const differ = ['x', 'y', 'w', 'h', 'rot', 'scale', 'op', 'text', 'fill', 'font', 'size', 'vol'];
   /** vista curta de um clipe: sem caminhos, e só as propriedades pedidas quando há uma lista */
@@ -225,7 +228,8 @@ export function makeMcp(X: Ctx) {
   /** contador e tremor explícitos, mesmo iguais ao padrão e mesmo com filtro de props */
   function look(c: Clip) {
     const o: any = {};
-    if (c.type === 'text' && c.p.num) o.counter = {
+    if (isClock(c)) o.timer = { from: c.p.nBase, at: c.p.nAt, direction: c.p.nBack ? 'down' : 'up', milliseconds: c.p.nMs, format: c.p.nFmt, stop_at_zero: c.p.nStop, prefix: c.p.nPre, suffix: c.p.nSuf, now: countText(c, Math.max(0, X.t() - c.start)) };
+    else if (c.type === 'text' && c.p.num) o.counter = {
       from: c.p.n0, to: c.p.n1, at: c.p.nAt, duration: c.p.nDur, direction: c.p.nWay,
       decimals: c.p.nDec, decimal: c.p.nDot, thousands: c.p.nThou, prefix: c.p.nPre, suffix: c.p.nSuf,
       pad: c.p.nPad, ease: c.p.nEase, ...(c.p.nEase === 'bezier' && Array.isArray(c.p.nBz) ? { bezier: [...c.p.nBz] } : {}),
@@ -697,13 +701,19 @@ export function makeMcp(X: Ctx) {
         if (a.id) { c = open(clip(a.id)); if (c.type !== 'text') no(`Clip ${c.id} is a ${c.type}. A counter is a text clip.`) }
         else {
           if (a.track) grow([a.track]);
-          c = mk('text', {}, P().W, P().H); c.name = a.name || 'Counter';
+          c = mk('text', {}, P().W, P().H); c.name = a.name || (a.mode === 'timer' ? 'Timer' : 'Counter'); if (a.mode === 'timer' && a.text === undefined) c.p.text = 'Timer';
           c.start = a.start === undefined ? time(X.t()) : time(a.start); c.dur = a.dur !== undefined ? length(a.dur) : snap(3);
           c.track = a.track ? track(a.track, false) : X.free(c); P().clips.push(c);
         }
         const was = !!c.p.num;
         c.p.num = a.count !== false;
-        if (a.from !== undefined || a.to !== undefined || a.direction) {
+        if (a.mode) c.p.nMode = a.mode; const clock = c.p.nMode === 'timer';
+        if (clock) {
+          for (const k of ['to', 'duration', 'ease', 'bezier', 'decimals', 'thousands', 'pad']) if (a[k] !== undefined) no(`${k} is only for number counters, not for a timer.`);
+          if (a.direction) c.p.nBack = a.direction === 'down'; if (a.from !== undefined) c.p.nBase = checkProp('text', 'nBase', a.from)[1]; if (a.milliseconds !== undefined) c.p.nMs = a.milliseconds; if (a.format) c.p.nFmt = a.format; if (a.stop_at_zero !== undefined) c.p.nStop = a.stop_at_zero;
+          if (c.p.nBack && !(c.p.nBase > 0) && c.p.nStop) no('A timer that counts down needs from: its start time in seconds.');
+        } else if (['milliseconds', 'format', 'stop_at_zero'].some(k => a[k] !== undefined)) no('milliseconds, format and stop_at_zero need mode timer.');
+        else if (a.from !== undefined || a.to !== undefined || a.direction) {
           const from = checkProp('text', 'n0', a.from !== undefined ? a.from : +c.p.n0)[1], to = checkProp('text', 'n1', a.to !== undefined ? a.to : +c.p.n1)[1];
           const aim = aimCounter(from, to, a.direction);
           c.p.n0 = aim.from; c.p.n1 = aim.to; c.p.nWay = aim.direction;
@@ -731,8 +741,8 @@ export function makeMcp(X: Ctx) {
         if (Object.keys(typeOf).length) setProps(c, typeOf);
         if (!a.id) check([c]);
         return [c.id];
-      }, ids => { const c = clip(ids[0]); return c.p.num ? `set a counter on ${ids[0]}, ${c.p.n0} to ${c.p.n1}` : `turned the counter off on ${ids[0]}` })
-        .then(s => { const c = clip(mineIds[0]); return c.p.num ? `${s}\n${c.p.n0} → ${c.p.n1} (${c.p.nWay}) ${counterProof(c)}` : s });
+      }, ids => { const c = clip(ids[0]); return isClock(c) ? `set a timer on ${ids[0]}` : c.p.num ? `set a counter on ${ids[0]}, ${c.p.n0} to ${c.p.n1}` : `turned the counter off on ${ids[0]}` })
+        .then(s => { const c = clip(mineIds[0]); return isClock(c) ? `${s}\n${countText(c, 0)} → ${countText(c, c.dur)}` : c.p.num ? `${s}\n${c.p.n0} → ${c.p.n1} (${c.p.nWay}) ${counterProof(c)}` : s });
     },
     async set_shake(a) {
       const names: Record<string, string> = { intensity: 'skI', speed: 'skS', horizontal: 'skX', vertical: 'skY', rotation: 'skR' };
@@ -840,6 +850,19 @@ export function makeMcp(X: Ctx) {
     async make_nest_independent(a) { return edit(() => { const c = open(clip(a.id)); if (!c.nest) no(`Clip ${c.id} is not a nest.`); if (X.shared(c) < 2) no('No other clip shares this nest.'); X.detach(c); return [c.id] }, () => 'made a nest independent') },
 
     // ---------- arquivos. O processo principal já conferiu os caminhos ----------
+    async generate(a) {
+      const st = a.kind === 'static', p0 = P(), dur = Math.max(1 / p0.fps, snap(a.dur ?? (st ? 5 : 10))), at = a.start === undefined ? time(X.t()) : time(a.start), top = st ? STATIC_MAX : BARS_MAX;
+      if (st ? a.pattern || a.tone : a.volume !== undefined) no(st ? 'pattern and tone are for color bars.' : 'volume is for the static. For bars, pick the tone level.');
+      if (!(a.dur === undefined || a.dur > 0) || dur > top) no(`dur goes up to ${top} seconds.`); if (a.volume !== undefined && !(a.volume >= 0 && a.volume <= 1)) no('volume is 0 to 1.');
+      const F = st ? { video: await api.makeStatic({ w: p0.W, h: p0.H, sec: Math.max(STATIC_MIN, Math.ceil(dur)) }) } : await api.makeBars({ bars: { kind: a.pattern || 'hd', w: p0.W, h: p0.H }, ...(a.tone === 'none' ? {} : { tone: { db: +(a.tone || -20), sec: Math.max(TONE_MIN, Math.ceil(dur)) } }) });
+      const M: [string, any][] = []; for (const f of Object.values<any>(F)) M.push([uid(), await X.measure(f)]);
+      if (P() !== p0) no('The person opened another project meanwhile. Nothing was added.');
+      const s = await edit(() => {
+        for (const [id, m] of M) { m.added = Date.now(); P().media[id] = m }
+        const L = st ? [staticClip(P(), M[0][0], dur, a.volume ?? 1)] : barsClips(P(), M[0][0], M[1]?.[0] || null, dur);
+        for (const c of L) { c.start = at; c.track = X.free(c); P().clips.push(c) } check(L); return L.map(c => c.id);
+      }, ids => `added ${st ? 'TV static' : 'color bars'} (${many(ids.length)})`); for (const [id] of M) X.loadMedia(id); return s + '\n' + mineIds.map(id => line(clip(id))).join('\n');
+    },
     async import_media(a) {
       const bin = typeof a.bin === 'string' && a.bin.trim() ? folderId(a.bin.trim()) : null;
       const F: any[] = await api.classify(a.paths), bad = (n: string, e: unknown): never => { const x = AvantikError.from(e, 'MED-003'); return no(`"${n}": ${x.title}. ${x.text} ${x.hint}`) };

@@ -35,7 +35,7 @@ You do steps 3 and 4 once for each version you download. FFmpeg and the Whisper 
 
 **You need:** Windows 10 or 11 (64-bit) and [FFmpeg](https://ffmpeg.org) installed on `PATH` (for example `winget install Gyan.FFmpeg` or `choco install ffmpeg`).
 
-1. Download the `-win-x64.zip` package from the [0.8.3 release](https://github.com/adelthehuman/avantik/releases/tag/v0.8.3). There is no Windows package for 0.9.0 yet, so some features below are not in it.
+1. Download the `-win-x64.zip` package from the [0.8.3 release](https://github.com/adelthehuman/avantik/releases/tag/v0.8.3). There is no Windows package for 0.10.0 yet, so some features below are not in it.
 2. Extract the **Avantik** folder anywhere you like and open **Avantik.exe**.
 3. If Windows SmartScreen warns about an unsigned app, click **More info › Run anyway**.
 
@@ -68,6 +68,8 @@ Hardware encoding (AMD AMF, NVIDIA NVENC, Intel QSV, MediaFoundation) and Direct
 - Keyframes, animation presets, **Procedural animation** (stackable parametric behaviors like Float, Orbit, Pendulum, Bounce, Spin, Pulse, Wiggle, Blink and Scroll, plus safe per-property math expressions), parenting (a clip can follow another one), nulls and 3D with camera and real WebGL2 3D extrusion & bevels (text, shapes, media — with one-click Match fill color)
 - A graph editor for keyframe curves, with custom Bézier easing
 - Animated number counters on text, and shake on any clip or as an effect layer
+- **Timer**: a clock you style like any text. It counts real seconds, up or down, from zero or from any time, with or without milliseconds
+- **Color bars and 1 kHz tone** (SMPTE HD, SMPTE, EBU 75%, full field) and **TV static** with white noise, in one click
 - Shapes with a configurable **Repeater** (offset, rotation, scale, opacity falloff, Behind / In front order), a pen tool, SVG import, and text in any font installed on your computer, imported from a file or from Google Fonts — with **Text on custom path** (arc, circle, wave, or editable Bézier curves with keyframeable offset), letter/word in & out animations, continuous loops, and per-word timing animations (synced to Whisper captions or clip duration) with presets
 - Solid or gradient fills with two or three colors, outlines, shadows, line height, and custom CSS for a clip or the whole project
 - Masks, **Track mattes** (by video track: Alpha, Alpha Inverted, Luma, Luma Inverted), keyframeable **Corner pin** with interactive 4-corner stage handles, motion blur, blend modes and effect layers (generated displacement-map effects: Turbulent displace, Ripple / Heat haze, Bulge / Fisheye, Swirl / Vortex, Glitch tear; halftone with luma-sized dots, luminance flicker, sharpen, posterize, sepia, invert, scanlines, cinema bars, RGB split, glow, grain, vignette, and presets like VHS, Dreamy, Film noir and Cyberpunk), with animated masks on the layers too
@@ -79,6 +81,8 @@ Hardware encoding (AMD AMF, NVIDIA NVENC, Intel QSV, MediaFoundation) and Direct
 - Offline face and object tracking: a mask or a whole clip (text, image, shape) follows, so you can blur or pixelate a face that moves, or pin a label to it
 - **Fit and blur**: show the whole video or photo over an enlarged, blurred copy of itself, to fill the frame
 - **Mosaic** effect with adjustable, keyframeable squares, to hide a face or a license plate
+- **8 mm, 16 mm and 35 mm film** looks: grain sized to each format that reacts to the picture and changes on every frame, plus adjustable frame wobble and light flicker
+- **Halation** effect: the red-orange glow film leaves around bright lights, with strength, size, threshold and warmth
 - Dedicated Color tab with Lift/Gamma/Gain color wheels (videos, photos, and adjustment layers), `.cube` LUTs, HDR footage (HLG/PQ) converted to standard color in real time, and a floating live Video Scopes overlay (Rec.709 Vectorscope, Luma Waveform, RGB Parade, Histogram)
 
 **Sound**
