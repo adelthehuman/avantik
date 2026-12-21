@@ -106,6 +106,15 @@ export function bulgeDispMap(): string {
   return url;
 }
 
+/** mapa de um quadradinho do mosaico: cada ponto aponta para o centro. Repetido lado a lado, com scale = tamanho do quadradinho */
+export function mosaicDispMap(): string {
+  const k = 'mosaic';
+  const hit = mapCache.get(k); if (hit) return hit;
+  const url = makeDispCanvas(256, 256, (u, v) => [1 - 2 * u, 1 - 2 * v]);
+  mapCache.set(k, url);
+  return url;
+}
+
 /** mapa exato de redemoinho / vórtice (rotação tangencial suave sem singularidade no centro) */
 export function swirlDispMap(): string {
   const k = 'swirl';

@@ -7,12 +7,15 @@ import { applyNormalize, audioCrossfades, channelPanFilter, CH_MODES, COMP_PRESE
 import { flickerBright, flickerPhase, hasShakeBlur, shakeBlurAt } from '../src/engine/count';
 import { chromaKeySample, isGraded, wheelDiskToRgb, wheelEval, wheelRgbToDisk, wheelsFrom, wheelTable } from '../src/engine/grade';
 import { computeHistogram, rec709YCbCr, SCOPE_TARGETS } from '../src/editor/scopes';
-import { halftoneParams, hasRamp, holdLt, liveSpan, ltAtSrc, makeRampPreset, mk, normProject, PRESETS, RAMP_PRESETS, rampIntegral, rampSpeedAt, repeaterSteps, sliceRamp, srcAt, srcSpan, textPathD, TRANS, transAt, transHold, transOff } from '../src/engine/model';
+import { halftoneParams, hasRamp, holdLt, liveSpan, ltAtSrc, makeRampPreset, mk, nextTimelineEvent, normProject, PRESETS, RAMP_PRESETS, rampIntegral, rampSpeedAt, repeaterSteps, sliceRamp, srcAt, srcSpan, textPathD, TRANS, transAt, transHold, transOff } from '../src/engine/model';
 import { applyPinMatrix, cornerPinCSS, cornerPinMatrix, hasPin, pinCorners } from '../src/engine/pin';
 import { checkExpr, evalExpr, evalProc, normExpr, normProc, PROC_KINDS, type ProcItem } from '../src/engine/proc';
-import { isAvntk, resolvePackaged, rewriteForPackage, walkFolderForNames } from '../src/main/packproj';
+import { isAvntk, isInAnotherProjectFolder, moveMediaToProjectFolder, resolvePackaged, rewriteForPackage, walkFolderForNames } from '../src/main/packproj';
 import { clearSfxCache, ensureSfxFile, isAllowedSfxUrl, listOfflineSfx, parseCommonsResponse, parseFreesoundResponse, pickArchiveAudioFile, readSfxConfig, removeOfflineSfx, searchCurated, searchSfx, sfxCacheDir, writeSfxConfig } from '../src/main/sfx';
-import { captionClipName, charLoopAt, groupCaptionWords, hasTextAnim, mapClipWords, TEXT_COMBOS, TEXT_LOOPS, textLoopAt, textSplitMode, tokenizeWords, unitIO, wholeIO, WORD_ANIMS, wordPoseAt, wordTimings } from '../src/engine/textanim';
+import { addFavorite, listFavorites } from '../src/library/store';
+import { eventToCombo, formatCombo, getBinding, matchShortcut, resetAllShortcuts, setBinding, SHORTCUTS } from '../src/editor/shortcuts';
+import { findAudioLag, pickSyncAnchor, planAudioSync, resampleMonoRamp, SYNC_RATE } from '../src/engine/sync';
+import { captionClipName, charLoopAt, groupCaptionWords, hasTextAnim, mapClipWords, quickPopEase, TEXT_COMBOS, TEXT_LOOPS, textLoopAt, textSplitMode, tokenizeWords, unitIO, wholeIO, WORD_ANIMS, wordPoseAt, wordTimings } from '../src/engine/textanim';
 import { buildExtrudedMesh, buildMVP, extractContours, groupContours, shapeContours, signedArea, triangulateGroup, VERT_STRIDE } from '../src/engine/mesh3d';
 import { matchAspect, resolveLayout, toggleLayout, type LayoutPref } from '../src/editor/layout';
 import { setRamp, setSpeed } from '../src/editor/speed';
@@ -387,6 +390,13 @@ for (const [, [label]] of Object.entries(RAMP_PRESETS)) ok(label in PT, `traduç
   ok(pOut.op === 0 && pOut.dy > 0, 'wordRise na saída some descendo');
   const trk0 = wholeIO('tracking', 0, true), trk1 = wholeIO('tracking', 1, true);
   ok(trk0.lsEm > 0.3 && trk1.lsEm === 0 && trk1.op === 1, 'tracking abre e assenta no espaçamento normal');
+  const qp = (u: number) => 0.72 + (1 - 0.72) * quickPopEase(u);
+  near(qp(0), 0.72, 1e-9, 'quickPop começa em 0,72');
+  near(qp(0.25), 0.90, 1e-9, 'quickPop sobe linear até o pico');
+  near(qp(0.5), 1.08, 1e-9, 'quickPop bate 1,08 na metade');
+  near(qp(0.75), 1.04, 1e-9, 'quickPop desce linear depois do pico');
+  near(qp(1), 1.0, 1e-9, 'quickPop assenta em 1,0');
+  ok(TEXT_COMBOS.captionQuickPop?.inA?.k === 'quickPop' && TEXT_COMBOS.captionQuickPop?.inA?.d === 0.133, 'preset de legenda quickPop configurado');
 
   const lp1 = textLoopAt('float', 0.5, 1, 1), lp2 = textLoopAt('float', 0.5, 1, 1);
   near(lp1.dy, lp2.dy, 1e-9, 'loop float é determinístico');
@@ -783,6 +793,18 @@ async function checkSfx() {
     ok(listOfflineSfx(sfxRoot).length === 1, 'listOfflineSfx devolve item salvo');
     ok(removeOfflineSfx(sfxRoot, sample.id) && listOfflineSfx(sfxRoot).length === 0, 'removeOfflineSfx apaga da biblioteca offline');
 
+    // áudio favoritado na janela de mídias aparece na aba Offline do painel Sons
+    const favWav = path.join(sfxRoot, 'my_swoosh.wav');
+    const favImg = path.join(sfxRoot, 'pic.png');
+    fs.writeFileSync(favWav, 'RIFF0000WAVEfmt ');
+    fs.writeFileSync(favImg, 'PNG');
+    const favA = await addFavorite(sfxRoot, { path: favWav, name: 'my_swoosh.wav', kind: 'audio', dur: 1.5 });
+    await addFavorite(sfxRoot, { path: favImg, name: 'pic.png', kind: 'image', w: 100, h: 100 });
+    const offFav = await searchSfx(sfxRoot, { source: 'offline', query: 'swoosh' });
+    ok(offFav.items.length === 1 && offFav.items[0].id === `fav:${favA.id}` && offFav.items[0].source === 'favorites' && offFav.items[0].offline === true, 'áudio favoritado aparece na aba Offline do painel Sons (imagens ficam de fora)');
+    ok(removeOfflineSfx(sfxRoot, `fav:${favA.id}`), 'remover item fav: pelo painel Sons remove dos Favoritos');
+    ok(!listFavorites(sfxRoot).some(f => f.id === favA.id), 'favorito de áudio removido sumiu da biblioteca de Favoritos');
+
     ok(!readSfxConfig(sfxRoot).freesoundKey, 'config SFX começa sem chave Freesound');
     writeSfxConfig(sfxRoot, { freesoundKey: 'demo-key-123' });
     ok(readSfxConfig(sfxRoot).freesoundKey === 'demo-key-123', 'writeSfxConfig persiste chave Freesound');
@@ -797,6 +819,206 @@ async function checkSfx() {
     ok(k in PT, `tradução PT presente para "${k}"`);
   }
   ok(PT_RULES.some(([re]) => re.test('Saved for offline use: Fast Whoosh')), 'regra PT para toast de som salvo offline presente');
+
+  // ---------- novas melhorias UX: salto ↑/↓ ignorando legendas, pares Fit and blur, mover mídia p/ pasta do projeto e PT-BR ----------
+  {
+    const evProj = normProject({
+      W: 1920, H: 1080, fps: 30, tracks: 2, atracks: 1,
+      vt: [{ name: 'V1' }, { name: 'C1', cap: true }],
+      clips: [
+        mk('video', { track: 0, start: 1, dur: 3 }),
+        mk('text', { track: 1, start: 2, dur: 0.5, text: 'Legenda' }),
+        mk('audio', { track: 0, start: 2.5, dur: 3 }),
+      ],
+    });
+    near(nextTimelineEvent(evProj, 0, 1), 1, 1e-6, '↑/↓ pula de 0 para início do vídeo em 1s');
+    near(nextTimelineEvent(evProj, 1, 1), 2.5, 1e-6, '↑/↓ ignora legenda em 2s e pula para áudio em 2.5s');
+    near(nextTimelineEvent(evProj, 2.5, 1), 4, 1e-6, '↑/↓ pula para fim do vídeo em 4s');
+    near(nextTimelineEvent(evProj, 4, 1), 5.5, 1e-6, '↑/↓ pula para fim do áudio em 5.5s');
+    near(nextTimelineEvent(evProj, 5.5, -1), 4, 1e-6, '↑ volta de 5.5s para 4s');
+    near(nextTimelineEvent(evProj, 2.5, -1), 1, 1e-6, '↑ volta de 2.5s para 1s pulando legenda em 2s');
+    near(nextTimelineEvent(evProj, 0, -1), 0, 1e-6, '↑ em 0 permanece em 0');
+
+    // normProject limpa vínculos órfãos de Fit and blur e preserva pares válidos
+    const fg = Object.assign(mk('image', { track: 1 }), { id: 'fg1', fbBg: 'bg1' });
+    const bg = Object.assign(mk('image', { track: 0 }), { id: 'bg1', fbFg: 'fg1' });
+    const orphan = Object.assign(mk('image', { track: 1 }), { id: 'or1', fbBg: 'missing' });
+    const fbNorm = normProject({ W: 1080, H: 1920, fps: 30, tracks: 2, clips: [fg, bg, orphan] });
+    ok(fbNorm.clips.find(c => c.id === 'fg1')?.fbBg === 'bg1', 'normProject preserva vínculo fbBg válido');
+    ok(fbNorm.clips.find(c => c.id === 'bg1')?.fbFg === 'fg1', 'normProject preserva vínculo fbFg válido');
+    ok(!fbNorm.clips.find(c => c.id === 'or1')?.fbBg, 'normProject remove vínculo fbBg órfão');
+
+    // mover mídia para a pasta do projeto (protege outros projetos e dados do app)
+    const mvRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'avntk-mv-'));
+    try {
+      const appDir = path.join(mvRoot, 'appData');
+      const projA = path.join(mvRoot, 'projA');
+      const projB = path.join(mvRoot, 'projB');
+      const dlDir = path.join(mvRoot, 'Downloads');
+      fs.mkdirSync(path.join(appDir, 'SfxLibrary'), { recursive: true });
+      fs.mkdirSync(projA, { recursive: true });
+      fs.mkdirSync(path.join(projB, 'media'), { recursive: true });
+      fs.mkdirSync(dlDir, { recursive: true });
+      const projAFile = path.join(projA, 'a.json');
+      const projBFile = path.join(projB, 'b.json');
+      fs.writeFileSync(projAFile, JSON.stringify({ W: 1920, H: 1080, fps: 30, clips: [] }));
+      fs.writeFileSync(projBFile, JSON.stringify({ W: 1920, H: 1080, fps: 30, clips: [] }));
+
+      const extFile = path.join(dlDir, 'shot.mp4');
+      const otherProjMedia = path.join(projB, 'media', 'shared.mp4');
+      const libFile = path.join(appDir, 'SfxLibrary', 'hit.wav');
+      fs.writeFileSync(extFile, 'ext-video');
+      fs.writeFileSync(otherProjMedia, 'other-video');
+      fs.writeFileSync(libFile, 'lib-wav');
+
+      ok(isInAnotherProjectFolder(otherProjMedia, projAFile, appDir, []), 'detecta mídia dentro da subpasta media/ de outro projeto');
+      ok(isInAnotherProjectFolder(libFile, projAFile, appDir, []), 'detecta mídia dentro dos dados do Avantik');
+      ok(!isInAnotherProjectFolder(extFile, projAFile, appDir, []), 'arquivo em Downloads não pertence a outro projeto');
+
+      const rOther = moveMediaToProjectFolder(otherProjMedia, projAFile, appDir, []);
+      ok(!rOther.moved && rOther.skipped === 'other-project' && fs.existsSync(otherProjMedia), 'não move mídia pertencente a outro projeto');
+
+      const rMoved = moveMediaToProjectFolder(extFile, projAFile, appDir, []);
+      ok(rMoved.moved && rMoved.path === path.join(projA, 'media', 'shot.mp4') && fs.existsSync(rMoved.path) && !fs.existsSync(extFile), 'move mídia externa para <proj>/media/');
+
+      const rAlready = moveMediaToProjectFolder(rMoved.path, projAFile, appDir, []);
+      ok(!rAlready.moved && rAlready.skipped === 'same', 'arquivo já na pasta do projeto não é movido novamente');
+
+      // colisão de nome gera sufixo numérico sem sobrescrever
+      const extDup = path.join(dlDir, 'shot.mp4');
+      fs.writeFileSync(extDup, 'ext-video-2');
+      const rDup = moveMediaToProjectFolder(extDup, projAFile, appDir, []);
+      ok(rDup.moved && rDup.path === path.join(projA, 'media', 'shot (1).mp4') && fs.existsSync(rDup.path), 'colisão de nome gera shot (1).mp4 sem sobrescrever');
+    } finally {
+      fs.rmSync(mvRoot, { recursive: true, force: true });
+    }
+
+    // traduções PT-BR das 10 novidades
+    for (const k of [
+      '+ Video', '+ Caption', 'Playback & media', 'Play audio while scrubbing', 'Move media to project folder',
+      'Move current project media now', 'Normalize track audio…', 'Normalize track audio',
+      'Fit and blur', 'Blur intensity', 'Background exposure', 'Image X', 'Image Y', 'Sync timing', 'Remove fit & blur',
+      'Previous or next timeline event (skips captions)',
+    ]) {
+      ok(k in PT, `tradução PT presente para "${k}"`);
+    }
+    ok(PT_RULES.some(([re]) => re.test('3 selected')), 'regra PT para contagem de seleção na janela de mídia');
+    ok(PT_RULES.some(([re]) => re.test('Moved 2 files to project folder (1 kept in another project)')), 'regra PT para mídias movidas');
+    ok(PT_RULES.some(([re]) => re.test('Normalized 4 clips to −14 LUFS (Web) (1 skipped)')), 'regra PT para normalização de pista');
+
+    // atalhos personalizáveis + traduções MCP / fila / atalhos
+    resetAllShortcuts();
+    ok(eventToCombo({ code: 'KeyK', metaKey: true }) === 'Mod+KeyK', 'eventToCombo normaliza Cmd+K em Mod+KeyK');
+    ok(eventToCombo({ code: 'Backspace', shiftKey: true }) === 'Shift+Delete', 'eventToCombo unifica Backspace e Delete');
+    ok(eventToCombo({ code: 'ShiftLeft', shiftKey: true }) === null, 'modificador sozinho não gera combo');
+    ok(formatCombo('Mod+Shift+KeyF', false) === '⇧⌘F' && formatCombo('Mod+Shift+KeyF', true) === 'Ctrl+Shift+F', 'formatCombo formata Mac e Windows');
+    ok(matchShortcut({ code: 'KeyV' }) === 'toolSelect', 'matchShortcut reconhece atalho padrão');
+    ok(matchShortcut({ code: 'KeyS' }) === 'snapToggle', 'tecla S alterna o Snap por padrão');
+    ok(matchShortcut({ code: 'KeyB', metaKey: true }) === 'split', '⌘B divide clipes selecionados por padrão');
+    const swapped = setBinding('toolBlade', 'KeyV');
+    ok(swapped?.id === 'toolSelect' && getBinding('toolBlade') === 'KeyV' && getBinding('toolSelect') === 'KeyC', 'setBinding troca atalhos conflitantes sem deixar comando órfão');
+    ok(matchShortcut({ code: 'KeyV' }) === 'toolBlade' && matchShortcut({ code: 'KeyC' }) === 'toolSelect', 'matchShortcut usa o mapa personalizado');
+    resetAllShortcuts();
+    ok(getBinding('toolBlade') === 'KeyC' && getBinding('toolSelect') === 'KeyV', 'resetAllShortcuts restaura os padrões');
+
+    for (const s of SHORTCUTS) ok(s.label in PT, `tradução PT presente para atalho "${s.label}"`);
+    for (const k of ['MCP: not working', 'MCP: waiting', 'MCP is working', 'MCP connected', 'Cutting background', 'Generating proxy', 'Isolating voice', 'Reset to defaults', 'System & mouse shortcuts']) {
+      ok(k in PT, `tradução PT presente para "${k}"`);
+    }
+    ok(PT_RULES.some(([re]) => re.test('+2 queued')), 'regra PT para fila de tarefas presente');
+    ok(PT_RULES.some(([re]) => re.test('Shortcut swapped with "Blade tool"')), 'regra PT para troca de atalho presente');
+
+    // ---------- sincronização de clipes por áudio (âncora, FFT envelope + GCC-PHAT, velocidade/tom diferente) ----------
+    // 1. Regras de âncora
+    const aVid = pickSyncAnchor([
+      { id: 'v3', isAudio: false, track: 2, start: 0 },
+      { id: 'v1', isAudio: false, track: 0, start: 5 },
+      { id: 'v2', isAudio: false, track: 1, start: 1 },
+    ]);
+    ok(aVid.id === 'v1', 'em vídeos, pista mais baixa (V1) é o âncora e as de cima deslocam');
+
+    const aAud = pickSyncAnchor([
+      { id: 'a3', isAudio: true, track: 2, start: 0 },
+      { id: 'a1', isAudio: true, track: 0, start: 4 },
+      { id: 'a2', isAudio: true, track: 1, start: 1 },
+    ]);
+    ok(aAud.id === 'a1', 'em áudios, pista mais alta na tela (A1, ordem reversa) é o âncora e as de baixo deslocam');
+
+    const aMix = pickSyncAnchor([
+      { id: 'a1', isAudio: true, track: 0, start: 0 },
+      { id: 'v2', isAudio: false, track: 1, start: 2 },
+      { id: 'v1', isAudio: false, track: 0, start: 3 },
+    ]);
+    ok(aMix.id === 'v1', 'em seleção mista, pista de vídeo mais baixa (V1) é o âncora');
+
+    // 2. Gera sinal sintético estilo fala (sílabas com espectro amplo como voz real)
+    const makeSpeech = (lenSec: number, sr: number, shiftSec: number, carrierHz: number, noiseAmp: number, micSeed: number, sharedText = true) => {
+      const n = Math.round(lenSec * sr);
+      const out = new Float32Array(n);
+      let st = micSeed >>> 0;
+      const rand = () => { st = (Math.imul(st, 1664525) + 1013904223) >>> 0; return (st / 0xffffffff) * 2 - 1 };
+      const bursts: [number, number, number][] = [
+        [0.85, 0.14, 0.9], [1.18, 0.10, 0.7], [1.55, 0.22, 1.0], [2.10, 0.12, 0.8],
+        [2.42, 0.18, 0.95], [3.05, 0.15, 0.85], [3.40, 0.24, 1.0], [4.15, 0.11, 0.75],
+        [4.55, 0.19, 0.9], [5.25, 0.13, 0.8], [5.68, 0.21, 1.0], [6.30, 0.16, 0.85],
+        [6.82, 0.12, 0.7], [7.20, 0.23, 0.95], [7.88, 0.15, 0.9], [8.35, 0.18, 1.0],
+      ];
+      for (let i = 0; i < n; i++) {
+        const tm = i / sr + shiftSec;
+        let env = 0;
+        for (const [b0, bd, ba] of bursts) {
+          if (tm >= b0 && tm <= b0 + bd) {
+            const u = (tm - b0) / bd;
+            env += ba * Math.max(0, Math.sin(Math.PI * u)) ** 1.4;
+          }
+        }
+        // textura espectral ampla determinística no tempo-fonte (consoantes + formantes)
+        const k = Math.round(tm * sr);
+        const h = (Math.imul(k ^ 0x9e3779b1, 0x85ebca6b) >>> 0) / 0xffffffff * 2 - 1;
+        const carrier = 0.5 * Math.sin(2 * Math.PI * carrierHz * tm) + 0.5 * (sharedText ? h : Math.sin(2 * Math.PI * (carrierHz * 1.73) * tm));
+        out[i] = env * carrier + noiseAmp * rand();
+      }
+      return out;
+    };
+
+    const refSig = makeSpeech(10, SYNC_RATE, 0, 220, 0.01, 11, true);
+    // mesmo áudio deslocado +1.375 s (target começa 1.375s depois de ref -> lagSec = +1.375)
+    const tgtExact = makeSpeech(7.5, SYNC_RATE, 1.375, 220, 0.03, 29, true);
+    const mExact = findAudioLag(refSig, tgtExact, SYNC_RATE);
+    ok(!!mExact && mExact.refined && Math.abs(mExact.lagSec - 1.375) < 0.002, `sync exato com GCC-PHAT acha +1.375s (got ${mExact?.lagSec.toFixed(4)}, refined=${mExact?.refined})`);
+
+    // deslocamento negativo (-1.20 s) + tom/fase totalmente diferente (simula vídeo atempo 1.25x vs áudio varispeed pré-acelerado!)
+    const tgtPitchDiff = makeSpeech(8.5, SYNC_RATE, -1.2, 345, 0.04, 73, false);
+    const mPitch = findAudioLag(refSig, tgtPitchDiff, SYNC_RATE);
+    ok(!!mPitch && Math.abs(mPitch.lagSec - (-1.2)) < 0.015, `sync com tom/fase diferente (atempo vs pré-acelerado) acha -1.20s (got ${mPitch?.lagSec.toFixed(4)})`);
+
+    // silêncio / ruído não correlacionado deve ser rejeitado
+    const silent = new Float32Array(SYNC_RATE * 4);
+    ok(findAudioLag(refSig, silent, SYNC_RATE) === null, 'áudio silencioso é recusado no sync');
+
+    // planAudioSync: mantém âncora parado quando possível e empurra grupo >= 0 se algum alvo ficaria negativo
+    const anc = { id: 'v1', isAudio: false, track: 0, start: 5 };
+    const tgtA = { id: 'a1', isAudio: true, track: 0, start: 0 };
+    const pStay = planAudioSync(anc, [{ clip: tgtA, lagSec: 1.25 }], 30);
+    near(pStay.get('v1')!, 5, 1e-6, 'planAudioSync mantém âncora parado quando não há início negativo');
+    near(pStay.get('a1')!, 6.25, 1e-3, 'planAudioSync posiciona áudio em anchor.start + lagSec');
+
+    const anc0 = { id: 'v1', isAudio: false, track: 0, start: 0.5 };
+    const pLift = planAudioSync(anc0, [{ clip: tgtA, lagSec: -1.5 }], 30);
+    ok(pLift.get('a1')! >= 0 && pLift.get('v1')! > 0.5, 'planAudioSync desloca o grupo para >= 0 sem cortar o clipe');
+    near(pLift.get('a1')! - pLift.get('v1')!, -1.5, 1 / 30 + 1e-3, 'planAudioSync preserva a sincronia relativa após empurrar para >= 0');
+
+    // resampleMonoRamp remapeia PCM pela curva de rampa
+    const rc = mk('video', { dur: 2 }); rc.srcIn = 0; rc.ramp = [{ t: 0, v: 0.5, e: 'linear' }, { t: 2, v: 1.5, e: 'linear' }];
+    const rawR = new Float32Array(SYNC_RATE * 3); rawR.fill(0.5);
+    const mappedR = resampleMonoRamp(rawR, 0, SYNC_RATE, rc);
+    ok(mappedR.length === SYNC_RATE * 2 && Math.abs(mappedR[100] - 0.5) < 1e-6, 'resampleMonoRamp gera exatamente dur * sr amostras');
+
+    for (const k of ['Sync clips by audio', 'Syncing audio', 'Syncing clips by audio…', 'The reference clip has no audio to sync', 'Could not find matching audio between the selected clips']) {
+      ok(k in PT, `tradução PT presente para "${k}"`);
+    }
+    ok(PT_RULES.some(([re]) => re.test('Synced 2 clips by audio (1 unmatched)')), 'regra PT para toast de sincronização por áudio presente');
+  }
 }
 
 checkSfx().then(() => {

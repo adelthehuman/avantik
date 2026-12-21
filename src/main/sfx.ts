@@ -4,8 +4,9 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { listFavorites, removeFavorite } from '../library/store';
 
-export type SfxSource = 'curated' | 'archive' | 'commons' | 'freesound';
+export type SfxSource = 'curated' | 'archive' | 'commons' | 'freesound' | 'favorites';
 export type SfxCategory = '' | 'whoosh' | 'impact' | 'ui' | 'riser' | 'glitch' | 'foley' | 'ambience' | 'cartoon';
 
 export interface SfxItem {
@@ -57,7 +58,7 @@ export const SFX_CATEGORIES: [SfxCategory, string][] = [
   ['cartoon', 'Cartoon'],
 ];
 
-const UA = 'Avantik/0.8.3 (https://github.com/adelthehuman/avantik; sound-effects-browser)';
+const UA = 'Avantik/0.9.0 (https://github.com/adelthehuman/avantik; sound-effects-browser)';
 const SEARCH_TIMEOUT = 9000;
 const DOWNLOAD_TIMEOUT = 18000;
 const MAX_BYTES = 25 * 1024 * 1024; // 25 MB
@@ -171,11 +172,46 @@ function writeOfflineIndex(root: string, list: SfxItem[]) {
   fs.renameSync(tmp, sfxIndexFile(root));
 }
 
+/** transforma áudios favoritados na janela de mídias em itens offline no painel de sons */
+function listFavoriteAudioSfx(root: string): SfxItem[] {
+  try {
+    return listFavorites(root)
+      .filter(f => f.kind === 'audio' && !f.missing && !!f.path)
+      .map(f => {
+        const ext = safeExt(path.extname(f.file).replace(/^\./, '') || 'wav');
+        const title = f.name.replace(/\.[^.]{1,8}$/, '') || f.name;
+        return {
+          id: `fav:${f.id}`,
+          source: 'favorites' as SfxSource,
+          title,
+          dur: f.dur || 0,
+          category: '' as SfxCategory,
+          tags: ['favorite', 'favorites', 'offline'],
+          license: 'Favorite',
+          cc0: true,
+          author: 'Favorites',
+          url: '',
+          ext,
+          offline: true,
+          localPath: f.path,
+          savedAt: f.at || 0,
+        };
+      });
+  } catch { return [] }
+}
+
 export function listOfflineSfx(root: string): SfxItem[] {
-  return readOfflineIndex(root).sort((a, b) => (b.savedAt || 0) - (a.savedAt || 0));
+  const sfx = readOfflineIndex(root);
+  const seenPaths = new Set(sfx.map(it => it.localPath ? path.resolve(it.localPath) : '').filter(Boolean));
+  const favs = listFavoriteAudioSfx(root).filter(it => !it.localPath || !seenPaths.has(path.resolve(it.localPath)));
+  return [...sfx, ...favs].sort((a, b) => (b.savedAt || 0) - (a.savedAt || 0));
 }
 
 export function removeOfflineSfx(root: string, id: string): boolean {
+  if (id.startsWith('fav:')) {
+    removeFavorite(root, id.slice(4));
+    return true;
+  }
   const list = readOfflineIndex(root);
   const idx = list.findIndex(it => it.id === id);
   if (idx < 0) return false;
@@ -793,7 +829,7 @@ export async function searchSfx(root: string, opts: SfxSearchOpts = {}): Promise
 
   if (source === 'offline') {
     const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-    const filtered = offlineList.filter(it => {
+    const filtered = listOfflineSfx(root).filter(it => {
       if (category && it.category !== category) return false;
       if (cc0Only && !it.cc0) return false;
       if (!words.length) return true;

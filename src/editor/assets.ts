@@ -16,6 +16,7 @@ export interface LibCtx {
   useMedia(id: string, to?: any, at?: number[] | null): Promise<void> | void;
   warmLut(path: string, name: string): Promise<void>; fileUrl(p: string): string; reveal(p: string): Promise<any>;
   openMenu(x: number, y: number, items: any[]): void; prefs(): void; mmss(s: number): string;
+  onFavChange?: () => void;
 }
 const TABS: [Tab, string][] = [['project', 'Project'], ['favorites', 'Favorites'], ['presets', 'Presets'], ['recent', 'Recent']];
 
@@ -94,7 +95,7 @@ export function makeAssets(X: LibCtx) {
       try { const m = await X.measure(f); await api.favAdd({ path: f.path, name: m.name || f.name, kind: f.kind, dur: m.dur, w: m.w, h: m.h }); n++ }
       catch (e) { showError(e, 'APP-009', f.name) }
     }
-    if (n) { X.toast(`${n} ${n > 1 ? 'favorites' : 'favorite'} saved`); await load(); render() }
+    if (n) { X.toast(`${n} ${n > 1 ? 'favorites' : 'favorite'} saved`); await load(); render(); X.onFavChange?.() }
     return null;
   }
   function askPreset(cur: string): Promise<{ name: string; description: string; category: string } | null> {
@@ -133,7 +134,7 @@ export function makeAssets(X: LibCtx) {
   function confirmClear() {
     X.dialog('Clear favorites', ['<p>This deletes the copies stored in Favorite Media. Files outside that folder, including the originals, stay where they are.</p>'], [
       ['Cancel', X.closeDlg],
-      ['Clear', async () => { X.closeDlg(); try { await api.favClear(); favs = []; X.toast('Favorites cleared'); render() } catch (e) { showError(e, 'APP-009') } }, true],
+      ['Clear', async () => { X.closeDlg(); try { await api.favClear(); favs = []; X.toast('Favorites cleared'); render(); X.onFavChange?.() } catch (e) { showError(e, 'APP-009') } }, true],
     ]);
   }
   const favBy = (id: string) => favs.find(f => f.id === id);
@@ -173,7 +174,7 @@ export function makeAssets(X: LibCtx) {
         { label: 'Reveal stored file', run: () => { if (f.missing) X.toast('That copy is missing'); else void X.reveal(f.path) } },
         ...(f.original ? [{ label: 'Reveal original', run: () => { void X.reveal(f.original) } }] : []),
         'sep',
-        { label: 'Remove from Favorites', run: () => { void api.favRemove(f.id).then(() => load()).then(render).catch((err: unknown) => showError(err, 'APP-009')) } },
+        { label: 'Remove from Favorites', run: () => { void api.favRemove(f.id).then(() => load()).then(() => { render(); X.onFavChange?.() }).catch((err: unknown) => showError(err, 'APP-009')) } },
       ]); return;
     }
     const pre = g.closest('[data-pre]') as HTMLElement | null;

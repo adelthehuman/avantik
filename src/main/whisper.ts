@@ -9,9 +9,9 @@ import os from 'node:os';
 import path from 'node:path';
 import https from 'node:https';
 import { FFMPEG } from './media';
-import { AvantikError } from '../errors';
+import { AvantikError, note } from '../errors';
 import { handle } from './log';
-import { wordsFrom } from './words';
+import { wordsFrom, type Word } from './words';
 
 const VERSION = 'v1.9.6';
 const CMAKE_VERSION = '4.5.1';
@@ -218,7 +218,18 @@ async function setup() {
   } finally { child = null; progress(''); }
 }
 
+/** o conteúdo do arquivo, e não o caminho: mover ou copiar a mídia não faz transcrever de novo */
+async function heardKey(file: string) {
+  const h = createHash('sha1'), size = fs.statSync(file).size, f = await fs.promises.open(file, 'r'), n = 1 << 18; h.update(`v1|${size}`);
+  try { for (const at of [0, Math.max(0, Math.floor(size / 2)), Math.max(0, size - n)]) { const b = Buffer.alloc(n), r = await f.read(b, 0, n, at); h.update(b.subarray(0, r.bytesRead)) } } finally { await f.close() } return h.digest('hex');
+}
+export const heardDir = () => path.join(app.getPath('userData'), 'Transcripts');
+/** o que já foi transcrito deste arquivo, ou null */
+async function cached(file: string): Promise<{ words: Word[]; language: string; asked: string } | null> {
+  try { return JSON.parse(fs.readFileSync(path.join(heardDir(), await heardKey(file) + '.json'), 'utf8')) } catch (e: any) { if (e.code !== 'ENOENT') note(e, 'WHI-002'); return null }
+}
 async function transcribe(file: string, language: string) {
+  const asked = language || 'auto', had = await cached(file); if (had && had.asked === asked) return { words: had.words, language: had.language };
   if (!engineStatus() || !modelStatus()) throw new AvantikError('WHI-001', 'Set up local Whisper before transcribing');
   cancelled = false; const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'avantik-whisper-'));
   const wav = path.join(temp, 'audio.wav'), output = path.join(temp, 'words');
@@ -231,7 +242,9 @@ async function transcribe(file: string, language: string) {
     if (!fs.existsSync(jsonFile)) throw new Error('Whisper did not create its word-timing output');
     const j = JSON.parse(fs.readFileSync(jsonFile, 'utf8'));
     const words = wordsFrom(j);
-    return { words, language: j.result?.language || language || 'auto' };
+    const res = { words, language: j.result?.language || language || 'auto' };
+    try { fs.mkdirSync(heardDir(), { recursive: true }); fs.writeFileSync(path.join(heardDir(), await heardKey(file) + '.json'), JSON.stringify({ ...res, asked })) } catch (e) { note(e, 'WHI-002') } // sem o cache, só transcreve de novo na próxima
+    return res;
   } catch (e) { if (cancelled || (e as Error)?.message === 'Cancelled') throw new AvantikError('WHI-002', 'Transcription cancelled'); throw AvantikError.from(e, 'WHI-002', path.basename(file)) }
   finally { child = null; fs.rmSync(temp, { recursive: true, force: true }); progress('') }
 }
@@ -250,5 +263,6 @@ export function initWhisper(getWindow: () => BrowserWindow | null) {
   handle('whisperStatus', 'WHI-001', status);
   handle('whisperSetup', 'WHI-001', setup);
   handle('whisperTranscribe', 'WHI-002', (_e, file: string, language: string) => transcribe(file, language));
+  handle('whisperCached', 'WHI-002', (_e, file: string) => cached(file));
   handle('whisperCancel', 'WHI-001', () => { cancelled = true; child?.kill(); return true }, true);
 }

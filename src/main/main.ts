@@ -9,19 +9,23 @@ import { crc32 } from 'node:zlib';
 import { AvantikError, note, open as unwrap, privateWords } from '../errors';
 import { clearLogs, handle, hide, logsSize, report, showLogs, startLog } from './log';
 import { initMcp } from './mcp';
-import { initWhisper, whisperParts, removeWhisper } from './whisper';
+import { heardDir, initWhisper, whisperParts, removeWhisper } from './whisper';
 import { PT } from '../i18n/pt';
 import { voices, heard, cleanVoices, emptyVoices, voiceDir } from './voice';
 import { initLibrary } from './library';
-import { FFMPEG, ffError, softFFmpeg, proxyH264, winVideoArgs, probe, playable, poster, thumbs, image, cleanCache, emptyCache, Frames, Pipe, pcm, loudness, stereo, tempo, track, sound, readAt, hdrLut } from './media';
+import { FFMPEG, ffError, softFFmpeg, proxyH264, winVideoArgs, probe, playable, poster, thumbs, image, cleanCache, emptyCache, Frames, Pipe, pcm, syncPcm, loudness, stereo, tempo, track, sound, readAt, hdrLut } from './media';
 import { emptyModels, modelsDir } from './models';
 import { cancelTrack, trackVideo, TrackAsk } from './track';
-import { buildMatte, cancelMatte, cleanMattes, emptyMattes, matteFrame, matteInfo } from './matte';
+import { buildMatte, cancelMatte, cleanMattes, emptyMattes, matteFrame, matteInfo, carryMattes } from './matte';
+import { findUses, rescue, stuck, type OpenNow } from './shared';
 import { buildFlow, cancelFlow, cleanFlows, emptyFlows, flowDir, flowReady, FlowAsset } from './flow';
 import { audioCrossfades, channelPanFilter, fxTail, needsFx, upGain } from '../engine/audio';
-import { alignAll, cleanName, flat, hasRamp, holdLt, liveSpan, marked, rate, span, srcAt, total as duration } from '../engine/model';
+import { alignAll, cleanName, flat, hasRamp, holdLt, liveSpan, marked, normProject, rate, span, srcAt, total as duration } from '../engine/model';
 import { isGraded } from '../engine/grade';
-import { isAvntk, packageAvntk, readAvntk, walkFolderForNames } from './packproj';
+import { addItem, dropItem, kitDir, listKits, readItem, saveKit, type KitIn, type Role } from '../library/brand';
+import type { PresetIn } from '../library/place';
+import { dropVersion, favVersion, keepVersion, listVersions, moveVersions, readVersion, versionsDir, versionThumb } from './versions';
+import { avntkReady, isAvntk, moveMediaToProjectFolder, packageAvntk, projectFolder, projectHome, readAvntk, unpackProject, walkFolderForNames } from './packproj';
 import { clearSfxCache, ensureSfxFile, isAllowedSfxUrl, listOfflineSfx, readSfxConfig, removeOfflineSfx, searchSfx, sfxCacheDir, SfxItem, SfxSearchOpts, writeSfxConfig } from './sfx';
 
 // O decodificador do macOS clareia os meios-tons dos vídeos (gama 1.96 da Apple) e o arquivo exportado
@@ -81,12 +85,14 @@ function buildMenu() {
   const fileItems: Electron.MenuItemConstructorOptions[] = [
     { label: 'New Project', accelerator: 'CmdOrCtrl+N', click: () => send('new') },
     { label: 'Open…', accelerator: 'CmdOrCtrl+O', click: () => send('open') },
-    { label: 'Open Recent', submenu: recents().filter(r => r.ok).map(r => ({ label: r.name, click: () => openFile(r.path) })) },
+    { label: 'Projects…', accelerator: 'CmdOrCtrl+Shift+O', click: () => send('home') },
+    { label: 'Open Recent', submenu: recents().filter(r => r.ok).slice(0, 10).map(r => ({ label: r.name, click: () => openFile(r.path) })) },
     { label: 'Save', accelerator: 'CmdOrCtrl+S', click: () => send('save') },
     { label: 'Save As…', accelerator: 'CmdOrCtrl+Shift+S', click: () => send('saveAs') },
     { label: 'Package Project (.avntk)…', click: () => send('packageAvntk') },
     { label: 'Relink Missing Media…', click: () => send('relinkMedia') },
     { label: 'Rename Project…', click: () => send('rename') },
+    { label: 'Version History…', click: () => send('versions') },
     { type: 'separator' },
     { label: 'Clear Cache…', click: () => send('clearCache') },
     { type: 'separator' },
@@ -122,7 +128,7 @@ function buildMenu() {
       { label: 'Nest Clips', accelerator: 'Alt+G', click: () => send('nest') },
       { label: 'Unnest', accelerator: 'Alt+Shift+G', click: () => send('unnest') },
     ] },
-    { label: 'View', submenu: [{ label: 'Captions', accelerator: 'Shift+CmdOrCtrl+T', click: () => send('captions') }, { label: 'Sound Effects', click: () => send('sfx') }, { label: 'Video Scopes', click: () => send('scopes') }, { type: 'separator' }, { role: 'reload' }, { role: 'toggleDevTools' }, { type: 'separator' }, { role: 'togglefullscreen' }] },
+    { label: 'View', submenu: [{ label: 'Captions', accelerator: 'Shift+CmdOrCtrl+T', click: () => send('captions') }, { label: 'Transcript', click: () => send('transcript') }, { label: 'Sound Effects', click: () => send('sfx') }, { label: 'Brand Kits', click: () => send('brand') }, { label: 'Video Scopes', click: () => send('scopes') }, { type: 'separator' }, { role: 'reload' }, { role: 'toggleDevTools' }, { type: 'separator' }, { role: 'togglefullscreen' }] },
     mac ? { role: 'windowMenu', submenu: [{ role: 'minimize' }, { role: 'zoom' }, { type: 'separator' }, { role: 'front' }] } : { label: 'Window', submenu: [{ role: 'minimize' }, { role: 'close' }] },
     { role: 'help', label: 'Help', submenu: [...(mac ? [] : [{ role: 'about', label: 'About ' + NAME } as Electron.MenuItemConstructorOptions, { type: 'separator' } as Electron.MenuItemConstructorOptions]), { label: 'Report a Bug…', click: () => send('report') }, { label: 'Show Log Files', click: () => showLogs().catch(e => note(e, 'APP-007')) }] },
   ];
@@ -141,7 +147,18 @@ const readProjAny = (p: string) => {
   if (isAvntk(p)) return readAvntk(p, userDir('Packages'));
   return { path: p, text: fs.readFileSync(p, 'utf8'), at: fs.statSync(p).mtimeMs };
 };
-handle('pending', 'PRJ-003', () => { const f = pending; pending = null; return f ? readProjAny(f) : null });
+/** o que a pessoa mandou abrir. Um pacote não é lido aqui: vira um projeto em unpackProject, depois de a pessoa confirmar que fecha o atual */
+const toOpen = (p: string) => isAvntk(p) && fs.existsSync(p) ? { path: p, text: '', at: 0 } : readProjAny(p);
+handle('pending', 'PRJ-003', () => { const f = pending; pending = null; return f ? toOpen(f) : null });
+/** pacotes que já viraram projeto nesta sessão: só eles podem ir para a Lixeira pelo aviso */
+const unpacked = new Set<string>();
+handle('unpackProject', 'PRJ-015', async (_e, p: string) => {
+  if (!isAvntk(p) || !fs.existsSync(p)) throw new AvantikError('PRJ-001'); const d = chosenDir(); if (d && !isDir(d)) return { gone: d };
+  hide([p]); const r = await unpackProject(p, projectsDir(), userDir('Packages'), autoFile(p)); hide([r.path]);
+  for (const [a, b] of r.was) await carryMattes(a, b).catch(e => note(e, 'MED-010')); // máscaras feitas quando o pacote era aberto no lugar
+  unpacked.add(p); dropThumbs(p); forget(p); return { path: r.path, text: r.text };
+});
+handle('trashPackage', 'PRJ-016', async (_e, p: string) => { if (!unpacked.has(p) || !fs.existsSync(p)) throw new AvantikError('PRJ-001'); hide([p]); await shell.trashItem(p); unpacked.delete(p) });
 /** captura o palco já composto (vídeo, LUT, camadas de ajuste e texto) reduzido para os escopos ao vivo */
 handle('captureStage', 'APP-005', async (e, rect: { x: number; y: number; width: number; height: number }, maxW = 320) => {
   const x = Math.max(0, Math.round(rect?.x || 0)), y = Math.max(0, Math.round(rect?.y || 0));
@@ -193,8 +210,8 @@ handle('dropAutosave', 'PRJ-005', (_e, file: string | null) => fs.rmSync(autoFil
 handle('readAutosave', 'PRJ-006', (_e, file: string | null) => { const f = autoFile(file); try { return { text: fs.readFileSync(f, 'utf8'), at: fs.statSync(f).mtimeMs, saved: file && fs.existsSync(file) ? fs.statSync(file).mtimeMs : 0 } } catch (e: any) { if (e.code === 'ENOENT') return null; throw e } });
 
 // ---------- pasta de projetos e recentes ----------
-/** a pasta "projects" ao lado do app (ou do código); sem ela, Documentos */
-function projectsDir() {
+/** a pasta padrão: "projects" ao lado do app (ou do código); sem ela, Documentos */
+function defaultProjectsDir() {
   const exeDir = path.dirname(process.execPath);
   const dirs = process.platform === 'win32'
     ? [path.join(exeDir, 'Projetos'), path.join(exeDir, 'projects'), path.join(ROOT, 'projects')]
@@ -202,22 +219,106 @@ function projectsDir() {
   for (const d of dirs) if (fs.existsSync(d)) return d;
   return app.getPath('documents');
 }
-const projectFiles = () => { try { return fs.readdirSync(projectsDir(), { withFileTypes: true }).flatMap(d => { const p = path.join(projectsDir(), d.name); return d.isDirectory() ? fs.readdirSync(p).map(f => path.join(p, f)) : [p] }).filter(f => (f.endsWith('.json') || f.endsWith('.avntk')) && !f.endsWith('.autosave.json')) } catch (e) { note(e, 'PRJ-003'); return [] } };
+const projDirFile = () => path.join(app.getPath('userData'), 'projects-dir.txt');
+/** a pasta escolhida em Settings, exista ou não agora (o disco pode estar desligado). '' é a padrão */
+function chosenDir() { try { return fs.readFileSync(projDirFile(), 'utf8').trim() } catch (e: any) { if (e.code !== 'ENOENT') note(e, 'APP-004'); return '' } }
+const isDir = (d: string) => { try { return fs.statSync(d).isDirectory() } catch { return false } /* não existe */ };
+function projectsDir() { const d = chosenDir(); return d && isDir(d) ? d : defaultProjectsDir() }
+/** projetos nas duas pastas, a escolhida e a padrão: trocar a pasta não esconde os antigos */
+const projectFiles = () => {
+  const list = (d: string) => { try { return fs.readdirSync(d, { withFileTypes: true }) } catch (e) { note(e, 'PRJ-003'); return [] } };
+  return [...new Set([projectsDir(), defaultProjectsDir()])].flatMap(root => list(root).flatMap(d => { const p = path.join(root, d.name); return d.isDirectory() ? (d.name.startsWith('.') ? [] : list(p).filter(f => f.isFile()).map(f => path.join(p, f.name))) : [p] })).filter(f => (f.endsWith('.json') || f.endsWith('.avntk')) && !f.endsWith('.autosave.json'));
+};
+/** quantos projetos o painel de abertura mostra. O menu e a lista do botão Open ficam nos 10 últimos */
+const RECENT_MAX = 30;
 const recFile = () => path.join(app.getPath('userData'), 'recentes.json');
 type Recent = { path: string; at: number };
 function recList(): Recent[] {
   try { return JSON.parse(fs.readFileSync(recFile(), 'utf8')) } catch (e: any) { if (e.code !== 'ENOENT') note(e, 'APP-004') }
-  return projectFiles().map(p => ({ path: p, at: fs.statSync(p).mtimeMs })).sort((a, b) => b.at - a.at).slice(0, 10); // primeira vez: os que já existem na pasta
+  return projectFiles().map(p => ({ path: p, at: fs.statSync(p).mtimeMs })).sort((a, b) => b.at - a.at).slice(0, RECENT_MAX); // primeira vez: os que já existem na pasta
 }
-const recents = () => recList().map(r => ({ ...r, name: path.basename(r.path).replace(/((\.anim)?\.json|\.avntk)$/i, ''), dir: path.dirname(r.path).replace(os.homedir(), '~'), ok: fs.existsSync(r.path) }));
-function addRecent(p: string) { fs.writeFileSync(recFile(), JSON.stringify([{ path: p, at: Date.now() }, ...recList().filter(r => r.path !== p)].slice(0, 10))); buildMenu() }
+/** a lista guardada e o que mais houver na pasta de projetos, do mais novo para o mais velho */
+function everyProject(): Recent[] {
+  const L = recList(), has = new Set(L.map(r => r.path)), like = (p: string) => { if (isAvntk(p)) return true; const b = Buffer.alloc(2048), d = fs.openSync(p, 'r'); try { return /"W"\s*:\s*\d/.test(b.toString('utf8', 0, fs.readSync(d, b, 0, 2048, 0))) } finally { fs.closeSync(d) } };
+  for (const p of projectFiles()) if (!has.has(p)) try { if (like(p)) L.push({ path: p, at: fs.statSync(p).mtimeMs }) } catch (e) { note(e, 'PRJ-003') }
+  return L.sort((x, y) => y.at - x.at);
+}
+const allProjects = () => everyProject().slice(0, RECENT_MAX);
+const recents = () => allProjects().map(r => ({ ...r, name: path.basename(r.path).replace(/((\.anim)?\.json|\.avntk)$/i, ''), dir: path.dirname(r.path).replace(os.homedir(), '~'), ok: fs.existsSync(r.path) }));
+function addRecent(p: string) { fs.writeFileSync(recFile(), JSON.stringify([{ path: p, at: Date.now() }, ...recList().filter(r => r.path !== p)].slice(0, RECENT_MAX))); buildMenu() }
 handle('recents', 'APP-004', recents);
 handle('addRecent', 'APP-004', (_e, p: string) => addRecent(p));
 handle('readProject', 'PRJ-003', (_e, p: string) => readProjAny(p));
+// painel de abertura: só mexe em projeto que está na lista
+const listed = (p: string) => { if (!allProjects().some(r => r.path === p) || !fs.existsSync(p)) throw new AvantikError('PRJ-001', undefined, path.basename(String(p))); return p };
+const forget = (p: string) => { fs.writeFileSync(recFile(), JSON.stringify(recList().filter(r => r.path !== p))); buildMenu() };
+handle('forgetProject', 'APP-004', (_e, p: string) => forget(p));
+handle('duplicateProject', 'PRJ-012', (_e, p: string) => {
+  listed(p); hide([p]); const stem = path.basename(p).replace(/((\.anim)?\.json|\.avntk)$/i, '') + ' copy';
+  if (isAvntk(p)) { const to = freeName(path.dirname(p), stem, 'avntk'); fs.copyFileSync(p, to, fs.constants.COPYFILE_EXCL); addRecent(to); return to }
+  // a cópia ganha pasta própria. A mídia que só era achada por estar ao lado do original passa a ter o caminho certo
+  const J = JSON.parse(fs.readFileSync(p, 'utf8')), Q = J.proj || J; let moved = false;
+  for (const m of [...Object.values<any>(Q.media || {}), ...Object.values<any>(Q.luts || {}), ...(Q.fonts || [])]) { const n = m?.path && beside(p, m.path); if (n) { m.path = n; delete m.url; moved = true } }
+  for (let i = 1; i < 1000; i++) { const h = projectHome(projectsDir(), stem + (i > 1 ? ' ' + i : '')); if ('path' in h) { writeNew(h.path, moved ? JSON.stringify(J, null, 1) : fs.readFileSync(p, 'utf8')); addRecent(h.path); return h.path } if ('bad' in h) break }
+  throw new AvantikError('PRJ-012', 'no free name');
+});
+/** lugares que nunca são a pasta de um projeto só, nem podem estar dentro dela */
+const sharedDirs = () => [os.homedir(), projectsDir(), defaultProjectsDir(), ROOT, app.getPath('userData'), process.execPath, ...(['documents', 'desktop', 'downloads', 'music', 'pictures', 'videos', 'temp'] as const).map(k => app.getPath(k))];
+const usesOf = (dir: string, open?: OpenNow) => findUses(dir, [...everyProject().map(r => r.path), ...(open?.file ? [open.file] : [])], open);
+/** o que Delete vai levar: a pasta do projeto ou, quando ela não é só dele, o arquivo. `used`: projetos que usam arquivos de dentro da pasta e vão receber cópias. `stuck`: o projeto aberto usa a pasta e ainda não tem a dele */
+handle('trashPlan', 'PRJ-013', (_e, p: string, open: OpenNow) => {
+  const F = projectFolder(listed(p), sharedDirs()); if (!F.dir) return { ...F, used: [], stuck: false };
+  return { ...F, stuck: stuck(F.dir, open), used: usesOf(F.dir, open).map(u => ({ name: path.basename(u.file).replace(/(\.anim)?\.json$/i, ''), files: u.paths.map(q => path.basename(q)) })) };
+});
+/** vai para a Lixeira; nada é apagado de vez. `dir` é a pasta que a pessoa viu na pergunta: se deixou de ser só deste projeto, nada sai.
+ *  Antes, cada projeto que usa algo de lá recebe a própria cópia. Devolve os caminhos que mudaram no projeto aberto */
+handle('trashProject', 'PRJ-013', async (_e, p: string, dir: string | null, open: OpenNow) => {
+  listed(p); hide([p]);
+  if (dir) {
+    if (projectFolder(p, sharedDirs()).dir !== dir || stuck(dir, open)) throw new AvantikError('PRJ-013', 'the folder changed after the question');
+    let R: Awaited<ReturnType<typeof rescue>>; try { const U = usesOf(dir, open); hide(U.flatMap(u => [u.file, ...u.paths])); R = await rescue(U, carryMattes) } catch (e) { throw AvantikError.from(e, 'PRJ-014') }
+    const gone = recList().map(r => r.path).filter(q => q.startsWith(dir + path.sep));
+    try { await shell.trashItem(dir) } catch (e) { R.undo(); throw e }
+    for (const q of gone) { dropThumbs(q); forget(q) } return open?.file ? R.moved[open.file] || {} : {};
+  }
+  await shell.trashItem(p); const auto = autoFile(p);
+  for (const f of [auto, versionsDir(p)]) if (!isAvntk(p) && fs.existsSync(f)) await shell.trashItem(f).catch(e => note(e, 'PRJ-013'));
+  dropThumbs(p); forget(p); return {};
+});
+// ---------- kits de marca ----------
+const dataDir = () => app.getPath('userData');
+handle('brandList', 'APP-011', () => listKits(dataDir()));
+handle('brandSave', 'APP-011', (_e, k: KitIn) => saveKit(dataDir(), k));
+handle('brandAddItem', 'APP-011', (_e, id: string, role: Role, input: PresetIn) => addItem(dataDir(), id, role, input));
+handle('brandItem', 'APP-010', (_e, id: string, item: string) => readItem(dataDir(), id, item));
+handle('brandDropItem', 'APP-011', (_e, id: string, item: string) => dropItem(dataDir(), id, item));
+/** o kit vai para a Lixeira. Os projetos que usam arquivos dele recebem uma cópia antes, como ao apagar um projeto */
+handle('brandDelete', 'APP-011', async (_e, id: string, open: OpenNow) => {
+  const dir = kitDir(dataDir(), id); if (!fs.existsSync(dir)) return {}; if (stuck(dir, open)) return { stuck: true };
+  let R: Awaited<ReturnType<typeof rescue>>; try { const U = usesOf(dir, open); hide(U.flatMap(u => [u.file, ...u.paths])); R = await rescue(U, carryMattes) } catch (e) { throw AvantikError.from(e, 'PRJ-014') }
+  try { await shell.trashItem(dir) } catch (e) { R.undo(); throw e } return { moved: open?.file ? R.moved[open.file] || {} : {} };
+});
+const thumbDir = () => userDir('ProjectThumbs'), thumbKey = (p: string) => createHash('sha1').update(p).digest('hex').slice(0, 16);
+function dropThumbs(p: string, but = '') { try { for (const f of fs.readdirSync(thumbDir())) if (f.startsWith(thumbKey(p)) && f !== but) fs.rmSync(path.join(thumbDir(), f), { force: true }) } catch (e: any) { if (e.code !== 'ENOENT') note(e, 'APP-008') } }
+let thumbLine: Promise<unknown> = Promise.resolve();
+/** miniatura do projeto, desenhada como na exportação e guardada até o arquivo mudar. Uma por vez. null: pacote ainda não extraído ou projeto ilegível */
+handle('projectThumb', 'EXP-003', (_e, p: string) => {
+  const job = thumbLine.then(async () => {
+    if (!fs.existsSync(listed(p))) return null; const name = `${thumbKey(p)}-${Math.round(fs.statSync(p).mtimeMs)}.jpg`, out = path.join(thumbDir(), name); if (fs.existsSync(out)) return out;
+    if (isAvntk(p) && !avntkReady(p, userDir('Packages'))) return null;
+    const P = normProject(JSON.parse(readProjAny(p)!.text)), im = await stillOf(JSON.stringify(P), Math.min(5, duration(flat(P)) / 4), 480);
+    fs.mkdirSync(thumbDir(), { recursive: true }); fs.writeFileSync(out, im); dropThumbs(p, name); return out;
+  });
+  thumbLine = job.catch(() => { }); return job; // o erro vai para quem pediu; a fila segue
+}, true);
 /** o projeto mudou de pasta? procura o mesmo arquivo na pasta de projetos */
 handle('findProject', 'PRJ-003', (_e, p: string) => fs.existsSync(p) ? p : projectFiles().find(f => path.basename(f) === path.basename(p)) || null);
 /** mídias que sumiram do lugar, mas estão ao lado do projeto: devolve o caminho novo de cada uma */
-handle('relink', 'PRJ-003', (_e, file: string | null, paths: string[]) => { const o: Record<string, string> = {}; if (file) for (const p of paths) if (!fs.existsSync(p)) { const n = path.join(path.dirname(file), path.basename(p)); if (fs.existsSync(n)) o[p] = n } return o });
+const beside = (file: string, p: string) => fs.existsSync(p) ? '' : [path.join(path.dirname(file), path.basename(p)), path.join(path.dirname(file), 'media', path.basename(p))].find(f => fs.existsSync(f)) || '';
+handle('relink', 'PRJ-003', (_e, file: string | null, paths: string[]) => { const o: Record<string, string> = {}; if (file) for (const p of paths) { const n = beside(file, p); if (n) o[p] = n } return o });
+handle('moveMediaToProject', 'MED-003', (_e, filePath: string, projFile: string | null) =>
+  moveMediaToProjectFolder(filePath, projFile, app.getPath('userData'), recList().map(r => r.path)),
+);
 /** devolve quais caminhos da lista não existem no disco */
 handle('checkMissing', 'PRJ-003', (_e, paths: string[]) => (paths || []).filter(p => typeof p === 'string' && !!p && !fs.existsSync(p)));
 /** escolhe um arquivo substituto para uma mídia ausente */
@@ -245,7 +346,7 @@ handle('scanRelinkFolder', 'MED-003', (_e, folder: string, missingNames: string[
 handle('openProject', 'PRJ-003', async () => {
   const r = await dialog.showOpenDialog(win!, { defaultPath: projectsDir(), filters: [{ name: 'Avantik Project', extensions: ['json', 'avntk'] }], properties: ['openFile'] });
   if (r.canceled || !r.filePaths[0]) return null;
-  return readProjAny(r.filePaths[0]);
+  return toOpen(r.filePaths[0]);
 });
 handle('packageProject', 'PRJ-004', async (_e, text: string, suggest?: string) => {
   const sug = typeof suggest === 'string' ? suggest : '';
@@ -256,9 +357,7 @@ handle('packageProject', 'PRJ-004', async (_e, text: string, suggest?: string) =
   if (r.canceled || !r.filePath) return null;
   const dest = isAvntk(r.filePath) ? r.filePath : r.filePath + '.avntk';
   hide([dest]);
-  const res = await packageAvntk(text, dest, userDir('Packages'));
-  addRecent(dest);
-  return res;
+  return packageAvntk(text, dest, userDir('Packages')); // fora dos recentes: abrir o pacote criaria outro projeto
 });
 handle('saveText', 'EXP-009', async (_e, name: string, text: string) => {
   const ext = path.extname(name).slice(1), r = await dialog.showSaveDialog(win!, { defaultPath: path.isAbsolute(name) ? name : path.join(projectsDir(), name), filters: [{ name: ext.toUpperCase(), extensions: [ext] }] });
@@ -277,22 +376,50 @@ function renameInPlace(from: string, to: string) {
   }
   fs.renameSync(from, to);
 }
-handle('saveProject', 'PRJ-004', async (_e, file: string | null, text: string, suggest?: string) => {
-  if (!file) {
-    const sug = typeof suggest === 'string' ? suggest : '';
-    const def = path.isAbsolute(sug)
-      ? path.join(path.dirname(sug), (cleanName(path.basename(sug)) || 'Untitled') + '.json')
-      : path.join(projectsDir(), (cleanName(sug) || 'Untitled') + '.json');
-    const r = await dialog.showSaveDialog(win!, { defaultPath: def, filters: [{ name: 'Project', extensions: ['json'] }, { name: 'Avantik Package (.avntk)', extensions: ['avntk'] }] });
-    if (r.canceled || !r.filePath) return null; file = r.filePath;
-  }
+/** grava um projeto novo na pasta dele. Se a gravação falhar, a pasta criada aqui não fica para trás */
+function writeNew(file: string, text: string) {
+  const dir = path.dirname(file), had = fs.existsSync(dir); fs.mkdirSync(dir, { recursive: true });
+  const tmp = file + '.tmp'; try { fs.writeFileSync(tmp, text); fs.renameSync(tmp, file) } catch (e) { fs.rmSync(tmp, { force: true }); if (!had) try { fs.rmdirSync(dir) } catch { /* já tem algo dentro: não é nossa para apagar */ } throw e }
+}
+/** salvar pela primeira vez, ou com outro nome: só o nome, sem janela do sistema. exists, bad e gone não são erro */
+handle('saveNew', 'PRJ-004', (_e, name: string, text: string) => {
+  const d = chosenDir(); if (d && !isDir(d)) return { gone: d }; const h = projectHome(projectsDir(), name); if (!('path' in h)) return h;
+  hide([h.path]); writeNew(h.path, text); history(h.path, text); return h;
+});
+handle('projectsLoc', 'APP-004', () => { const d = chosenDir(); return { dir: d || defaultProjectsDir(), custom: !!d, gone: !!d && !isDir(d) } });
+/** a pasta onde os próximos projetos são salvos. Os que já existem não mudam de lugar */
+handle('pickProjectsDir', 'APP-004', async () => {
+  const r = await dialog.showOpenDialog(win!, { defaultPath: projectsDir(), properties: ['openDirectory', 'createDirectory'] }), d = r.filePaths[0]; if (r.canceled || !d) return false;
+  hide([d]); fs.accessSync(d, fs.constants.W_OK); fs.writeFileSync(projDirFile(), d); return true;
+});
+handle('resetProjectsDir', 'APP-004', () => fs.rmSync(projDirFile(), { force: true }));
+handle('saveProject', 'PRJ-004', async (_e, file: string, text: string) => {
   hide([file]);
   if (isAvntk(file)) { await packageAvntk(text, file, userDir('Packages')); return file }
+  if (!fs.existsSync(path.dirname(file)) && path.dirname(path.dirname(file)) === projectsDir()) { writeNew(file, text); history(file, text); return file } // o MCP deu só o nome
   // grava ao lado e troca de uma vez: com o disco cheio, o projeto anterior continua inteiro
   const to = fs.existsSync(file) ? fs.realpathSync(file) : file, tmp = to + '.tmp'; if (fs.existsSync(to)) fs.accessSync(to, fs.constants.W_OK);
+  // na primeira vez, o que já estava no arquivo também entra no histórico
+  try { if (fs.existsSync(to) && !listVersions(file).length) keepVersion(file, fs.readFileSync(to, 'utf8'), fs.statSync(to).mtimeMs) } catch (e) { note(e, 'PRJ-017') }
   try { fs.writeFileSync(tmp, text); fs.renameSync(tmp, to) } catch (e) { fs.rmSync(tmp, { force: true }); throw e }
-  return file;
+  history(file, text); return file;
 });
+/** guarda uma versão. Falhar aqui não pode impedir de salvar */
+const history = (file: string, text: string) => { try { keepVersion(file, text) } catch (e) { note(e, 'PRJ-017') } };
+handle('versions', 'PRJ-017', (_e, file: string) => listVersions(file));
+handle('readVersion', 'PRJ-017', (_e, file: string, id: string) => readVersion(file, id));
+handle('keepVersion', 'PRJ-017', (_e, file: string, text: string) => { keepVersion(file, text) });
+handle('favVersion', 'PRJ-017', (_e, file: string, id: string, on: boolean) => favVersion(file, id, on));
+handle('dropVersion', 'PRJ-017', (_e, file: string, id: string) => dropVersion(file, id));
+/** miniatura de uma versão, desenhada uma vez e guardada ao lado dela */
+handle('versionThumb', 'EXP-003', (_e, file: string, id: string) => {
+  const job = thumbLine.then(async () => {
+    const out = versionThumb(file, id); if (fs.existsSync(out)) return out; const J = JSON.parse(readVersion(file, id)), Q = J.proj || J;
+    for (const m of [...Object.values<any>(Q.media || {}), ...Object.values<any>(Q.luts || {}), ...(Q.fonts || [])]) { const n = m?.path && beside(file, m.path); if (n) { m.path = n; delete m.url } }
+    const P = normProject(J), im = await stillOf(JSON.stringify(P), Math.min(5, duration(flat(P)) / 4), 240); fs.writeFileSync(out, im); return out;
+  });
+  thumbLine = job.catch(() => { }); return job;
+}, true);
 /** renomeia o .json e a cópia ao lado. Não substitui outro projeto. exists/bad não são erro */
 handle('renameProject', 'PRJ-010', (_e, file: string, stem: string) => {
   if (!file || !fs.existsSync(file)) throw new AvantikError('PRJ-001');
@@ -306,10 +433,11 @@ handle('renameProject', 'PRJ-010', (_e, file: string, stem: string) => {
     if (fs.existsSync(autoTo) && !samePath(autoFrom, autoTo)) fs.rmSync(autoTo, { force: true }); // sobra de um nome que não é mais um projeto
     renameInPlace(autoFrom, autoTo);
   } catch (e) { note(e, 'PRJ-005') }
+  try { moveVersions(file, dest) } catch (e) { note(e, 'PRJ-017') }
   try {
     const L = recList().map(r => r.path === file ? { path: dest, at: Date.now() } : r).filter((r, i, a) => a.findIndex(x => x.path === r.path) === i);
     if (!L.some(r => r.path === dest)) L.unshift({ path: dest, at: Date.now() });
-    fs.writeFileSync(recFile(), JSON.stringify(L.slice(0, 10))); buildMenu();
+    fs.writeFileSync(recFile(), JSON.stringify(L.slice(0, RECENT_MAX))); buildMenu();
   } catch (e) { note(e, 'APP-004') }
   return dest;
 });
@@ -359,6 +487,13 @@ handle('peaks', 'AUD-002', async (_e, file: string) => (await probe(file)).audio
   });
 }) : []);
 
+/** volume do som a cada 10 ms, em dB. Serve para achar as pausas da fala */
+handle('loudEnv', 'AUD-002', async (_e, file: string) => (await probe(file)).audio ? new Promise<Float32Array>((res, rej) => {
+  const ff = spawn(FFMPEG, ['-v', 'error', '-i', file, '-vn', '-ac', '1', '-ar', '16000', '-af', 'highpass=f=80', '-f', 's16le', '-'], { windowsHide: process.platform === 'win32' }), out: number[] = []; let rest = Buffer.alloc(0), err = '';
+  ff.stderr.on('data', d => { err = (err + d).slice(-2000) });
+  ff.stdout.on('data', (d: Buffer) => { const b = rest.length ? Buffer.concat([rest, d]) : d; let o = 0; for (; o + 320 <= b.length; o += 320) { let s = 0; for (let i = 0; i < 320; i += 2) { const v = b.readInt16LE(o + i); s += v * v } out.push(Math.max(-90, 10 * Math.log10(s / 160 / 1073741824 + 1e-9))) } rest = Buffer.from(b.subarray(o)) });
+  ff.on('error', rej); ff.on('close', c => c && !out.length ? rej(ffError(err, 'AUD-002')) : res(Float32Array.from(out)));
+}) : new Float32Array(0));
 handle('info', 'MED-003', (_e, file: string) => probe(file));
 handle('poster', 'MED-007', (_e, file: string) => poster(file));
 handle('thumbs', 'MED-007', (_e, file: string) => thumbs(file));
@@ -456,6 +591,7 @@ handle('storage', 'APP-008', async () => {
     sfx: await du(sfxCacheDir(app.getPath('userData'))),
     frames: await du(userDir('Frames')),
     backups: await du(userDir('Copias')),
+    transcripts: await du(heardDir()),
     logs: await logsSize(),
     model: await du(W.model),
     engine: (await Promise.all(W.engine.map(du))).reduce((a, b) => a + b, 0),
@@ -477,6 +613,7 @@ handle('clearStore', 'APP-008', (_e, kind: string) => {
   else if (kind === 'sfx') clearSfxCache(app.getPath('userData'));
   else if (kind === 'frames') fs.rmSync(userDir('Frames'), { recursive: true, force: true });
   else if (kind === 'backups') fs.rmSync(userDir('Copias'), { recursive: true, force: true });
+  else if (kind === 'transcripts') fs.rmSync(heardDir(), { recursive: true, force: true });
   else if (kind === 'logs') clearLogs();
   else if (kind === 'all') {
     emptyCache(); emptyVoices(); emptyMattes(); emptyFlows();
@@ -486,6 +623,7 @@ handle('clearStore', 'APP-008', (_e, kind: string) => {
     clearSfxCache(app.getPath('userData'));
     fs.rmSync(userDir('Frames'), { recursive: true, force: true });
     fs.rmSync(userDir('Copias'), { recursive: true, force: true });
+    fs.rmSync(heardDir(), { recursive: true, force: true });
     clearLogs();
   } else throw new AvantikError('APP-008', 'unknown store');
   return { busy: false };
@@ -562,6 +700,7 @@ const VTQ: Record<string, number> = { baixa: 40, media: 55, alta: 68, maxima: 82
 const ABR: Record<string, string> = { baixa: '128k', media: '192k', alta: '256k', maxima: '320k' };
 
 handle('pcm', 'AUD-005', (_e, file: string, at: number, dur: number, speed: number, vari: boolean) => pcm(file, at, dur, speed, vari), true);
+handle('syncPcm', 'AUD-001', (_e, file: string, at: number, dur: number, speed: number, vari: boolean, sr: number) => syncPcm(file, at, dur, speed, vari, sr));
 const sinks = new Map<number, (b: Uint8Array) => void>();
 handle('baked', 'AUD-005', (e, b: Uint8Array) => sinks.get(e.sender.id)?.(b), true);
 /** quanto o clipe chega a crescer na tela, contando os pais (para ler o vídeo no tamanho certo) */

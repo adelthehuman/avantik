@@ -70,7 +70,7 @@ A codificação por placa de vídeo (AMD AMF, NVIDIA NVENC, Intel QSV, MediaFoun
 
 **Imagem**
 - Recorte, cantos arredondados e **contorno em volta de clipes de mídia**, **Ampliação nativa 2× / 4×** offline (Lanczos + nitidez adaptativa), chroma key na placa de vídeo (fundo verde, azul ou qualquer cor com redução de vazamento), e recorte de pessoa em vídeo e foto (no próprio computador: Apple Vision no Mac, ONNX local no Windows)
-- Rastreamento de rosto e objeto, sem internet: a máscara acompanha, e dá para desfocar um rosto em movimento
+- Rastreamento de rosto e objeto, sem internet: uma máscara ou um clipe inteiro (texto, imagem, forma) acompanha, e dá para desfocar ou pixelar um rosto em movimento, ou prender uma etiqueta nele
 - Aba Cor dedicada com rodas Lift/Gamma/Gain (vídeos, fotos e camadas de ajuste), LUTs `.cube`, vídeo HDR (HLG/PQ) convertido para cor padrão em tempo real e painel flutuante de Escopos de vídeo ao vivo (Vectorscope Rec.709, Luma Waveform, RGB Parade e Histograma)
 
 **Som**
@@ -81,14 +81,18 @@ A codificação por placa de vídeo (AMD AMF, NVIDIA NVENC, Intel QSV, MediaFoun
 
 **Legendas**
 - Legendas locais pelo Whisper: transcreve um clipe específico ou o projeto inteiro de uma vez (clipes de vídeo e áudio, pulando pistas mudas e transcrevendo cada arquivo-fonte apenas uma vez), com frases montadas a partir do tempo de cada palavra e aceleração por GPU (Metal no Mac, Vulkan/CPU no Windows)
+- **Edição pelo texto**: leia a fala como texto, apague palavras para cortar o vídeo em todas as pistas, e ache e tire pausas, hesitações e palavras repetidas, tudo no seu computador
 - Lista de legendas que acompanha a timeline: edição ali mesmo, ⌘Enter para a segunda linha, Enter para dividir a legenda na palavra que o Whisper ouviu
 - Pistas de legenda que ficam sempre na frente de todas as outras, um botão que dá a todas as legendas a posição e a escala da que você ajustou, e um botão de TUDO MAIÚSCULO que guarda o texto original
 
 **O app**
 - Conexão com o Claude (MCP), com aviso de estado na barra de cima. Uma chamada muda vários clipes ou grava uma animação inteira. Ela respeita a ligação e o sem espaços, e organiza as pastas de mídia
 - Exportação rápida, em paralelo e com codificação por hardware
+- **Kits de marca por cliente**: cores, fontes, estilo de legenda, logo e encerramento, aplicados a qualquer projeto num passo
+- **Histórico de versões**: cada salvamento é guardado em poucos KB, com miniatura, e restaurado num passo que dá para desfazer. Favorite uma versão para guardá-la para sempre
+- Nove esquemas de cores, inclusive um claro
 - Interface em inglês ou português do Brasil, três tamanhos de interface, painéis que mudam de tamanho arrastando a borda e um lugar só para ver e limpar caches e modelos baixados
-- **Empacotamento de projetos em `.avntk`** (junta o JSON e todas as mídias, fontes e LUTs num arquivo portátil que abre e salva nativamente), **revinculação interativa de mídias ausentes** (localizar uma a uma ou varrer uma pasta recursivamente), salvamento automático com recuperação após queda e erros claros com código e registro local
+- **Empacotamento de projetos em `.avntk`** (junta o JSON e todas as mídias, fontes e LUTs num arquivo portátil; ao abrir, vira uma pasta de projeto comum), **revinculação interativa de mídias ausentes** (localizar uma a uma ou varrer uma pasta recursivamente), salvamento automático com recuperação após queda e erros claros com código e registro local
 
 ## Funciona sem internet
 
@@ -148,7 +152,7 @@ O app também aceita estes, com limites:
 ## O que vem por aí
 
 - 🤝 Painel da IA coeditora dentro do app, com marcadores de foco e predefinições compartilhadas
-- 🎙️ Mais ferramentas locais, sem gastar tokens: corte de silêncios, detecção de batidas, volume, limpeza de voz
+- 🎙️ Mais ferramentas locais, sem gastar tokens: detecção de batidas, volume, limpeza de voz
 - 🐧 Versões para Linux
 
 ## Seus arquivos são seus

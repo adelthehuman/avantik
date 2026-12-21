@@ -10,14 +10,14 @@ import {
   cropRect, cropPlace, liveSpan, transHold, transAt, holdLt, halftoneParams, textPathD, repeaterSteps,
 } from './model';
 import { pathD } from './path';
-import { bulgeDispMap, cornerPinCSS, hasPin, rippleDispMap, swirlDispMap, turbDispMap } from './pin';
+import { bulgeDispMap, cornerPinCSS, hasPin, mosaicDispMap, rippleDispMap, swirlDispMap, turbDispMap } from './pin';
 import { evalExpr, evalProc } from './proc';
 import { audioCrossfades, crossfadeGain, fadeAt, fxOn, gain, gainHold, Rig } from './audio';
 import { hasWheels, isGraded, wheelsFrom, wheelTable } from './grade';
 import { POSE, usesMask, usesBlur, hasTrans, needsPose, blur, makeMask, drawMask, resetMotion, copyGhosts, stopBlur, FXCHAIN } from './motion';
 import { canShake, clipShake, countText, flickerBright, hasLayerShake, hasShakeBlur, shakeBlurAt } from './count';
 import {
-  charLoopAt, hasTextAnim, TEXT_CHAR_IO, TEXT_CHAR_LOOPS, TEXT_ONLY_PRESETS, TEXT_WHOLE_IO, TEXT_WORD_IO,
+  charLoopAt, hasTextAnim, quickPopEase, TEXT_CHAR_IO, TEXT_CHAR_LOOPS, TEXT_ONLY_PRESETS, TEXT_WHOLE_IO, TEXT_WORD_IO,
   textLoopAt, textSplitMode, tokenizeWords, unitIO, wholeIO, wordPoseAt, wordTimings,
 } from './textanim';
 import { Extrude3D } from './extrude3d';
@@ -117,6 +117,8 @@ const RP_BODY = `<feImage class="rpI" x="0" y="0" width="64" height="64" preserv
 const BG_BODY = `<feImage class="bgI" x="0" y="0" width="1920" height="1080" preserveAspectRatio="none" result="bg0"/><feDisplacementMap class="bgM" in="IN" in2="bg0" scale="0" xChannelSelector="R" yChannelSelector="G" result="OUT"/>`;
 const SW_BODY = `<feImage class="swI" x="0" y="0" width="1920" height="1080" preserveAspectRatio="none" result="sw0"/><feDisplacementMap class="swM" in="IN" in2="sw0" scale="0" xChannelSelector="R" yChannelSelector="G" result="OUT"/>`;
 const GD_BODY = `<feTurbulence class="gdT" type="fractalNoise" baseFrequency="0.00015 0.014" numOctaves="1" seed="1" result="gd0"/><feComponentTransfer in="gd0" result="gd1"><feFuncR type="discrete" tableValues="0 0.06 0.5 0.5 0.18 0.5 0.5 0.82 0.5 0.5 0.94 1"/><feFuncG type="table" tableValues="0.5 0.5"/><feFuncA type="table" tableValues="1 1"/></feComponentTransfer><feDisplacementMap class="gdM" in="IN" in2="gd1" scale="0" xChannelSelector="R" yChannelSelector="G" result="OUT"/>`;
+/** mosaico: borra para a cor média e leva cada ponto ao centro do quadradinho dele */
+const MZ_BODY = `<feGaussianBlur class="mzB" in="IN" stdDeviation="0" edgeMode="duplicate" result="mz0"/><feImage class="mzI" x="0" y="0" width="32" height="32" preserveAspectRatio="none" result="mz1"/><feTile in="mz1" result="mz2"/><feDisplacementMap class="mzM" in="mz0" in2="mz2" scale="0" xChannelSelector="R" yChannelSelector="G" result="OUT"/>`;
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const XLINK_NS = 'http://www.w3.org/1999/xlink';
@@ -474,8 +476,8 @@ export class Engine {
       }
     } else if (c.type === 'fx') {
       const on = (k: string) => p[k] !== (BASE as any)[k] || !!c.kf[k]?.length, S = Object.keys(SVGF).filter(on), htOn = on('ht'), whOn = hasWheels(c);
-      const dpOn = on('disp'), rpOn = on('rip'), bgOn = on('bulge'), swOn = on('swirl'), gdOn = on('gDisp');
-      const anySvg = S.length > 0 || htOn || whOn || dpOn || rpOn || bgOn || swOn || gdOn;
+      const dpOn = on('disp'), rpOn = on('rip'), bgOn = on('bulge'), swOn = on('swirl'), gdOn = on('gDisp'), mzOn = on('mos');
+      const anySvg = S.length > 0 || htOn || whOn || dpOn || rpOn || bgOn || swOn || gdOn || mzOn;
       let n = 0, prev = 'SourceGraphic', body = ''; for (const k of S) { const out = 'o' + n++; body += SVGF[k].body.replace(/class="q/g, `data-f="${k}" class="q`).replace(/"IN"/g, `"${prev}"`).replace(/"OUT"/g, `"${out}"`); prev = out }
       if (whOn) { const out = 'o' + n++; body += WH_BODY.replace(/"IN"/g, `"${prev}"`).replace(/"OUT"/g, `"${out}"`); prev = out }
       if (dpOn) { const out = 'o' + n++; body += DP_BODY.replace(/"IN"/g, `"${prev}"`).replace(/"OUT"/g, `"${out}"`); prev = out }
@@ -483,6 +485,7 @@ export class Engine {
       if (bgOn) { const out = 'o' + n++; body += BG_BODY.replace(/"IN"/g, `"${prev}"`).replace(/"OUT"/g, `"${out}"`); prev = out }
       if (swOn) { const out = 'o' + n++; body += SW_BODY.replace(/"IN"/g, `"${prev}"`).replace(/"OUT"/g, `"${out}"`); prev = out }
       if (gdOn) { const out = 'o' + n++; body += GD_BODY.replace(/"IN"/g, `"${prev}"`).replace(/"OUT"/g, `"${out}"`); prev = out }
+      if (mzOn) { const out = 'o' + n++; body += MZ_BODY.replace(/"IN"/g, `"${prev}"`).replace(/"OUT"/g, `"${out}"`); prev = out }
       if (htOn) { const out = 'o' + n++; body += HT_BODY.replace(/"IN"/g, `"${prev}"`).replace(/"OUT"/g, `"${out}"`); prev = out }
       V.innerHTML = (anySvg ? `<svg width="0" height="0" style="position:absolute"><filter id="fx_${c.id}" x="0" y="0" width="1" height="1" color-interpolation-filters="sRGB">${body}</filter></svg>` : '') + (on('vig') ? '<i class="lay vig"></i>' : '') + (on('grain') ? '<i class="lay grn"></i>' : '') + (on('scan') ? '<i class="lay scn"></i>' : '') + (on('bars') ? '<i class="lay bar"></i>' : '');
       const gr = V.querySelector<HTMLElement>('.grn'); if (gr) gr.style.backgroundImage = `url(${noise()})`;
@@ -593,11 +596,13 @@ export class Engine {
       const bgI = V.querySelector('.bgI'), bgM = V.querySelector('.bgM');
       const swI = V.querySelector('.swI'), swM = V.querySelector('.swM');
       const gdT = V.querySelector('.gdT'), gdM = V.querySelector('.gdM');
+      const mzB = V.querySelector('.mzB'), mzI = V.querySelector('.mzI'), mzM = V.querySelector('.mzM');
+      if (mzI) setHref(mzI, mosaicDispMap());
       if (dpI) setHref(dpI, turbDispMap(128));
       if (rpI) setHref(rpI, rippleDispMap(96));
       if (bgI) setHref(bgI, bulgeDispMap());
       if (swI) setHref(swI, swirlDispMap());
-      if (dpM || rpM || bgM || swM || gdM) {
+      if (dpM || rpM || bgM || swM || gdM || mzM) {
         let lastD = '';
         const applyDisp = (t: number) => {
           const lt = clamp(t - c.start, 0, c.dur);
@@ -642,6 +647,12 @@ export class Engine {
             gdT.setAttribute('seed', String(seed));
             gdM.setAttribute('scale', (sc * 2).toFixed(2));
           }
+          if (mzM && mzI && mzB) {
+            const v = +kv(c, 'mos', lt) || 0, sz = Math.max(2, v), k = v >= 2 ? 1 : 0; // abaixo de 2 px não há o que ver
+            mzB.setAttribute('stdDeviation', (sz * .3 * k).toFixed(2));
+            mzI.setAttribute('width', sz.toFixed(2)); mzI.setAttribute('height', sz.toFixed(2));
+            mzM.setAttribute('scale', (sz * k).toFixed(2));
+          }
           lastD = sig; void lastD;
         };
         applyDisp(c.start);
@@ -662,7 +673,7 @@ export class Engine {
       const d = Math.min(A.d, c.dur), at = isIn ? c.start : c.start + c.dur - d, r = raw(c, isIn ? 0 : c.dur);
       if (A.k === 'wipe') { for (const n of S) R.add(n, 'wipe', isIn ? 100 : 0, isIn ? 0 : 100, at, d, isIn ? powOut(3) : powIn(3)); continue }
       const soft = powOut(4), F = ({
-        fade: [{ opacity: 0 }, EF.linear], pop: [{ scale: 0 }, EF.back], zoom: [{ scale: r.scale * .6, opacity: 0 }, soft],
+        fade: [{ opacity: 0 }, EF.linear], pop: [{ scale: 0 }, EF.back], quickPop: [{ scale: r.scale * .72 }, quickPopEase], zoom: [{ scale: r.scale * .6, opacity: 0 }, soft],
         blurIn: [{ '--blur': 24, opacity: 0 }, powOut(3)],
         slideL: [{ x: r.x - W * .25, opacity: 0 }, soft], slideR: [{ x: r.x + W * .25, opacity: 0 }, soft],
         slideU: [{ y: r.y + H * .25, opacity: 0 }, soft], slideD: [{ y: r.y - H * .25, opacity: 0 }, soft],
@@ -1162,6 +1173,56 @@ export class Engine {
       // com o som à parte, o elemento de vídeo só acompanha o tempo, mudo
       if (e.snd && e.media) { this.drive(e, e.media, t, playing, true); this.drive(e, e.snd, t, playing, false) }
       else if (e.media) this.drive(e, e.media, t, playing, false);
+    }
+  }
+  /** toca áudio no instante t durante o scrub, sem pausar entre quadros de mouse */
+  scrubAudio(t: number) {
+    for (const e of this.els.values()) {
+      const c = e.c, [a, b] = span(c), on = t >= a && t < b;
+      // se o vídeo está separado do som (voz isolada), mantém o quadro do elemento <video> atualizado mudo
+      if (e.snd && e.media) {
+        if (!e.media.paused) e.media.pause();
+        e.media.muted = true;
+        if (on && e.media.tagName === 'VIDEO') {
+          const vt = srcAt(c, t - c.start);
+          if (Math.abs(e.media.currentTime - vt) > 0.04) e.media.currentTime = vt;
+        }
+      }
+      const m = e.snd || e.media;
+      if (!m) continue;
+      const muted = marked(this.P, c, 'mute') || !!c.p.freeze;
+      if (!on || muted) {
+        if (!m.paused) m.pause();
+        if (on && !e.snd && m.tagName === 'VIDEO') {
+          m.muted = true;
+          const vt = srcAt(c, t - c.start);
+          if (Math.abs(m.currentTime - vt) > 0.04) m.currentTime = vt;
+        }
+        continue;
+      }
+      const lt = t - c.start, target = srcAt(c, lt);
+      const sp = clamp(speedAt(c, lt), .25, 4);
+      if (Math.abs(m.playbackRate - sp) > 1e-3) m.playbackRate = sp;
+      m.preservesPitch = !c.p.vari;
+      const cf = audioCrossfades(this.P, c), cfg = crossfadeGain(cf, lt, c.dur);
+      const vol = Math.max(0, gain(c, t) * cfg);
+      if (!this.opts.rig?.sync(m, c, vol, true, 1, false)) { m.muted = !vol; m.volume = Math.min(1, vol) }
+      if (vol <= 0) { if (!m.paused) m.pause(); continue }
+      // enquanto já toca, só reposiciona se o cursor saltou longe (> 160 ms); assim a fala flui sem picotar a cada movimento
+      if (m.paused) {
+        if (Math.abs(m.currentTime - target) > 0.025) m.currentTime = target;
+        m.play().catch(err => { if (err.name !== 'AbortError') note(err, 'AUD-004') });
+      } else if (Math.abs(m.currentTime - target) > 0.16) {
+        m.currentTime = target;
+      }
+    }
+  }
+  /** silencia imediatamente o áudio do scrub quando o usuário para de arrastar */
+  stopScrubAudio() {
+    if (this.playing) return;
+    for (const e of this.els.values()) {
+      if (e.snd && !e.snd.paused) e.snd.pause();
+      if (e.media && !e.media.paused) e.media.pause();
     }
   }
   private drive(e: Entry, m: HTMLMediaElement, t: number, playing: boolean, quiet: boolean) {

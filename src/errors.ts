@@ -14,18 +14,25 @@ export const CATALOG = {
   'APP-007': ['That could not be opened', 'The system did not open the requested page or folder.', 'Try again, or open it yourself.'],
   'APP-008': ['Old temporary files could not be cleaned', 'Avantik could not remove some old preview files.', 'Nothing is lost. Restart your computer if disk space is running low.'],
   'APP-009': ['The library could not be saved', 'Avantik could not write a preset or a favorite.', 'Check that your disk is not full and that Avantik can write to its app data folder.'],
+  'APP-011': ['The brand kit could not be used', 'Avantik could not read or save this brand kit.', 'Check the free space on the disk and try again.'],
   'APP-010': ['A library file is missing', 'A file this preset or favorite needs is no longer there.', 'Save the preset again, or add the favorite again.'],
 
   'PRJ-001': ['Project not found', 'The project file is no longer in that folder.', 'Use File > Open to find it. It may have been moved, renamed or deleted.'],
   'PRJ-002': ['This is not a valid project', 'The file is damaged or was not made by Avantik.', 'If there is a file ending in .autosave.json next to it, open that one to get your work back.'],
   'PRJ-003': ['The project could not be opened', 'The system did not let Avantik read the file.', 'Check file permissions, or allow Avantik to access that folder in your system settings.'],
-  'PRJ-004': ['The project was not saved', 'Avantik could not write the file. Your changes are still open.', 'Use File > Save As and choose another folder, such as Documents.'],
+  'PRJ-004': ['The project was not saved', 'Avantik could not write the file. Your changes are still open.', 'Choose another folder in Settings, under Save projects in, then use File > Save As.'],
   'PRJ-005': ['Autosave is not working', 'Avantik could not write the safety copy of your project.', 'Save the project in a folder you can write to, such as Documents.'],
   'PRJ-006': ['The safety copy could not be read', 'There is an autosave file, but it is damaged or blocked.', 'Open the project normally. The file ending in .autosave.json was left where it is.'],
   'PRJ-007': ['The session could not be kept', 'Avantik could not store the open project for the next launch.', 'Save the project before you quit.'],
   'PRJ-008': ['The example could not be opened', 'The example project is missing from the app.', 'Reinstall Avantik.'],
-  'PRJ-009': ['The disk is full', 'There was no room to save the project. Your changes are still open.', 'Free up some space and save again, or use File > Save As on another disk.'],
+  'PRJ-009': ['The disk is full', 'There was no room to save the project. Your changes are still open.', 'Free up some space and save again, or choose a folder on another disk in Settings and use File > Save As.'],
   'PRJ-010': ['The project could not be renamed', 'Avantik could not change the file name. The project is still open under the old name.', 'Close anything that has the file open, or use File > Save As.'],
+  'PRJ-012': ['The project could not be duplicated', 'Avantik could not write the copy next to the project.', 'Check that the disk is not full and that you can write to that folder.'],
+  'PRJ-013': ['The project could not be deleted', 'The project was not moved to the Trash.', 'Close anything that has the file open, or delete it yourself in its folder.'],
+  'PRJ-014': ['The project was not deleted', 'Another project uses files from its folder, and Avantik could not give it a copy. Nothing was changed.', 'Check that the disk is not full and that you can write to the folder of the other project.'],
+  'PRJ-017': ['The version history did not work', 'Avantik could not keep, read or delete a version. The project file itself is fine.', 'Check that the project folder can be written to and has space.'],
+  'PRJ-015': ['The package could not be opened', 'Avantik could not turn this .avntk into a project. The package was not changed.', 'Check that the file is complete and that the folder for projects has space.'],
+  'PRJ-016': ['The package was not deleted', 'The system did not move the .avntk to the Trash. The project made from it is fine.', 'Close anything that has the file open, or delete it yourself.'],
   'PRJ-011': ['The package was not replaced', 'Files extracted from this package were cleared, and saving now would remove them from it. Your changes are still open.', 'Use File > Save As to keep your changes in a .json, then open the .avntk again to bring its files back.'],
 
   'MED-001': ['Media not found', 'A file used in this project is no longer in its folder.', 'Put it back, or put a copy in the same folder as the project and open the project again.'],
@@ -80,7 +87,7 @@ export const CATALOG = {
 export type Code = keyof typeof CATALOG;
 /** o erro do sistema diz mais que o lugar onde aconteceu: arquivo que sumiu, sem permissão, disco cheio */
 const FILE: Record<string, Code> = { ENOENT: 'MED-001', EACCES: 'MED-004', EPERM: 'MED-004' }, SYS: Record<string, Record<string, Code>> = {
-  MED: FILE, AUD: FILE, EXP: { ENOSPC: 'EXP-006' }, 'EXP-005': { ENOSPC: 'EXP-006' }, 'PRJ-003': { ENOENT: 'PRJ-001' }, 'PRJ-004': { ENOSPC: 'PRJ-009' }, 'PRJ-010': { ENOSPC: 'PRJ-009' }, 'IMP-001': { ENOENT: 'IMP-002', EACCES: 'IMP-007', EPERM: 'IMP-007' }, 'APP-009': { ENOSPC: 'PRJ-009', ENOENT: 'APP-010', EACCES: 'MED-004', EPERM: 'MED-004' },
+  MED: FILE, AUD: FILE, EXP: { ENOSPC: 'EXP-006' }, 'EXP-005': { ENOSPC: 'EXP-006' }, 'PRJ-003': { ENOENT: 'PRJ-001' }, 'PRJ-004': { ENOSPC: 'PRJ-009' }, 'PRJ-010': { ENOSPC: 'PRJ-009' }, 'PRJ-015': { ENOSPC: 'PRJ-009' }, 'IMP-001': { ENOENT: 'IMP-002', EACCES: 'IMP-007', EPERM: 'IMP-007' }, 'APP-009': { ENOSPC: 'PRJ-009', ENOENT: 'APP-010', EACCES: 'MED-004', EPERM: 'MED-004' },
 };
 
 /** o que atravessa de um processo para outro: o Electron só leva a mensagem de um Error, então o erro vai como dado */

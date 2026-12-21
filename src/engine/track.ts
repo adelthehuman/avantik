@@ -1,6 +1,6 @@
 // Rastreamento: transforma as caixas que o Vision achou no arquivo de vídeo em keyframes da máscara de um clipe.
 // Só contas, sem DOM nem Electron. As caixas são do quadro inteiro do arquivo, de 0 a 1, com x e y no centro.
-import { Clip, Key, Project, byId, cropPlace, cropRect, inv, kv, srcAt, trackMeta, uses3D } from './model';
+import { Clip, Key, Project, Xf, byId, cropPlace, cropRect, inv, kv, srcAt, trackMeta, uses3D } from './model';
 import { placeOf } from './count';
 
 export interface Box { x: number; y: number; w: number; h: number }
@@ -77,6 +77,12 @@ export function steady(L: Path, soft = 1.5): Box[] | null {
   const x = blur('x', soft), y = blur('y', soft), w = blur('w', soft * 3), h = blur('h', soft * 3); return full.map((_, i) => ({ x: x[i], y: y[i], w: w[i], h: h[i] }));
 }
 
+/** o quadro de partida traz a caixa desenhada à mão, que nunca bate com a do rastreador e daria um tranco. Fica no lugar dela o que os quadros vizinhos dizem */
+export function unseed(L: Path, i: number): Path {
+  const K = ['x', 'y', 'w', 'h'] as const, a = L[i - 1], z = L[i + 1], a2 = L[i - 2], z2 = L[i + 2], mix = (p: Box, q: Box, u: number) => Object.fromEntries(K.map(k => [k, p[k] + (q[k] - p[k]) * u])) as unknown as Box;
+  const b = a && z ? mix(a, z, .5) : z && z2 ? mix(z, z2, -1) : a && a2 ? mix(a, a2, -1) : null; return b && L[i] ? L.map((q, j) => j === i ? b : q) : L;
+}
+
 /** tira os pontos que a reta entre os vizinhos já explica, com erro de no máximo tol */
 export function thin(L: { t: number; v: number }[], tol: number): { t: number; v: number }[] {
   if (L.length < 3) return L.length === 2 && Math.abs(L[0].v - L[1].v) <= tol ? [L[0]] : L; const keep = new Set([0, L.length - 1]), todo: [number, number][] = [[0, L.length - 1]];
@@ -113,6 +119,42 @@ export function keysFor(P: Project, v: Clip, c: Clip, S: { fps: number; i0: numb
   for (const k of TRACKED) {
     const pos = k === 'mX' || k === 'mY', L = thin(raw[k], px * (pos ? 1 : 2) / (k === 'mX' || k === 'mW' ? s.w : s.h) * 100), keep = (c.kf[k] || []).filter(q => q.t < t0 - 1e-4 || q.t > t1 + 1e-4);
     out[k] = [...keep.filter(q => q.t < t0), ...L.map(q => ({ t: q.t, v: r3(clamp(q.v, pos ? -500 : 1, pos ? 500 : 1000)), e: 'linear' })), ...keep.filter(q => q.t > t1)];
+  }
+  return out;
+}
+
+// ---------- um clipe que acompanha o que se move em outro ----------
+/** caixa do arquivo de v na tela: centro e lado médio, em pixels do projeto */
+function onScreen(P: Project, v: Clip, b: Box, t: number) {
+  const m = media(P, v, t), o = placeOf(P, v, t), a = o.rot * Math.PI / 180, x = m.x + b.x * m.w, y = m.y + b.y * m.h;
+  return { x: o.x + o.scale * (x * Math.cos(a) - y * Math.sin(a)), y: o.y + o.scale * (x * Math.sin(a) + y * Math.cos(a)), s: Math.sqrt(Math.max(1e-6, b.w * m.w * b.h * m.h)) * Math.abs(o.scale) };
+}
+/** caixa da tela (centro e tamanho, em pixels do projeto) como caixa do arquivo de v, só a parte de dentro do quadro. null: ficou fora */
+export function screenBox(P: Project, v: Clip, b: { x: number; y: number; width: number; height: number }, t: number): Box | null {
+  const m = media(P, v, t), o = placeOf(P, v, t), [x, y] = inv(o, b.x, b.y), k = Math.abs(o.scale) || 1e-3, cx = (x - m.x) / m.w, cy = (y - m.y) / m.h, w = b.width / k / m.w, h = b.height / k / m.h;
+  const x0 = Math.max(0, cx - w / 2), y0 = Math.max(0, cy - h / 2), x1 = Math.min(1, cx + w / 2), y1 = Math.min(1, cy + h / 2); return x1 - x0 < .01 || y1 - y0 < .01 ? null : { x: (x0 + x1) / 2, y: (y0 + y1) / 2, w: x1 - x0, h: y1 - y0 };
+}
+/** o centro de c como ponto do arquivo de v */
+export function spotIn(P: Project, v: Clip, c: Clip, t: number): { x: number; y: number } { const m = media(P, v, t), o = placeOf(P, c, t), [x, y] = inv(placeOf(P, v, t), o.x, o.y); return { x: (x - m.x) / m.w, y: (y - m.y) / m.h } }
+/**
+ * Keyframes de x e y (e de scale, com `resize`) para c acompanhar o que foi seguido em v. A distância entre os dois é a do instante `at`:
+ * o clipe não pula, e com `resize` a distância cresce junto com o tamanho. Os keyframes fora do trecho seguido ficam
+ */
+export function followKeys(P: Project, v: Clip, c: Clip, S: { fps: number; i0: number; boxes: Box[] }, o: { at: number; resize: boolean }): Record<string, Key[]> {
+  const [a, b] = shared(v, c), f0 = Math.ceil(a * P.fps - 1e-4), f1 = Math.ceil(b * P.fps - 1e-4), idx = (t: number) => Math.floor(srcAt(v, t - v.start) * S.fps + 1e-4) - S.i0, out: Record<string, Key[]> = {};
+  if (!S.boxes.length || !(b > a)) return out;
+  const par = byId(P, c.parent), up = (t: number): Xf | null => par ? placeOf(P, par, t) : null, c0 = placeOf(P, c, o.at), b0 = onScreen(P, v, S.boxes[clamp(idx(o.at), 0, S.boxes.length - 1)], o.at);
+  const raw: Record<string, { t: number; v: number }[]> = { x: [], y: [], ...(o.resize ? { scale: [] } : {}) };
+  for (let f = f0; f < f1; f++) {
+    const t = f / P.fps, i = idx(t); if (i < 0 || i >= S.boxes.length) continue;
+    const q = onScreen(P, v, S.boxes[i], t), k = o.resize ? q.s / b0.s : 1, U = up(t), [x, y] = inv(U, q.x + (c0.x - b0.x) * k, q.y + (c0.y - b0.y) * k), t0 = +Math.max(0, t - c.start).toFixed(6);
+    raw.x.push({ t: t0, v: x }); raw.y.push({ t: t0, v: y }); if (o.resize) raw.scale.push({ t: t0, v: c0.scale * k / (U?.scale || 1) });
+  }
+  if (!raw.x.length) return out;
+  const t0 = raw.x[0].t, t1 = raw.x[raw.x.length - 1].t, px = Math.max(P.W, P.H) / 1920;
+  for (const k of Object.keys(raw)) {
+    const keep = (c.kf[k] || []).filter(q => q.t < t0 - 1e-4 || q.t > t1 + 1e-4), L = thin(raw[k], k === 'scale' ? .004 : px * .75);
+    out[k] = [...keep.filter(q => q.t < t0), ...L.map(q => ({ t: q.t, v: k === 'scale' ? +q.v.toFixed(4) : r3(q.v), e: 'linear' })), ...keep.filter(q => q.t > t1)];
   }
   return out;
 }

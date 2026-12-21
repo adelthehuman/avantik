@@ -19,6 +19,7 @@ export interface Clip {
   /** legenda do Whisper: cada palavra e quando ela é dita, em segundos desde o início do clipe. Só serve para dividir a legenda na palavra certa */ words?: [string, number, number][];
   /** animação procedural empilhável (proc.ts) */ proc?: ProcItem[];
   /** expressões matemáticas por propriedade (proc.ts) */ expr?: Record<string, string>;
+  /** par Fit & blur: fbBg aponta para o fundo desfocado; fbFg aponta para a imagem principal */ fbBg?: string; fbFg?: string;
   /** só em flat(), nunca no projeto salvo: o aninhado que contém o clipe, o quadro e a pista dele */ up?: Clip; fr?: [number, number]; tm?: TrackMeta;
 }
 /** conteúdo de um aninhado: uma timeline própria. Pode aparecer em mais de um clipe */
@@ -28,13 +29,14 @@ export interface Media {
   /** pasta da janela de mídias deste projeto */ bin?: string;
   /** quando entrou no projeto, em ms. Ausente nos projetos antigos: a ordem da lista vale */
   added?: number;
+  /** veio junto de um preset: o projeto usa, mas a janela de mídias não mostra. Importar o mesmo arquivo tira a marca */ lib?: boolean;
 }
 /** pasta da janela de mídias. parent nulo é a raiz */
 export interface Bin { id: string; name: string; parent: string | null }
 export interface FontRef { family: string; path?: string; url?: string }
 export interface DataSet { cols: string[]; rows: string[][]; row: number; name?: string }
 /** estado de uma pista: nome, visuais ocultos, som mudo, travada, e como a pista de vídeo aparece na timeline */
-export interface TrackMeta { name?: string; off?: boolean; mute?: boolean; lock?: boolean; view?: 'film' | 'wave'; /** pista de legenda: fica sempre acima das outras pistas de imagem (capsUp) */ cap?: boolean }
+export interface TrackMeta { name?: string; off?: boolean; mute?: boolean; lock?: boolean; view?: 'film' | 'wave'; /** pista de legenda: fica sempre acima das outras pistas de imagem (capsUp) */ cap?: boolean; /** pista vazia criada de propósito: não some até receber o primeiro clipe */ keep?: boolean }
 export interface Project {
   /** tracks/vt: pistas de vídeo (a de índice maior fica na frente). atracks/at: pistas de áudio, com numeração própria. */
   atracks: number; vt: TrackMeta[]; at: TrackMeta[];
@@ -45,6 +47,7 @@ export interface Project {
   /** caminho do aninhado aberto no editor (clipe e sequência). Vai no histórico e na sessão, não no arquivo */ open?: { c: string; n: string }[];
   /** pastas da janela de mídias. Ausente enquanto não houver nenhuma, para o JSON antigo não mudar */
   bins?: Bin[];
+  /** kit de marca aplicado: as legendas novas nascem no estilo dele */ brand?: string;
 }
 
 export const TYPES: Record<string, string> = {
@@ -63,7 +66,7 @@ export const ANIM = ['x', 'y', 'w', 'h', 'rot', 'scale', 'op', 'fill', 'fill2', 
   'wLr', 'wLg', 'wLb', 'wLy', 'wMr', 'wMg', 'wMb', 'wMy', 'wHr', 'wHg', 'wHb', 'wHy',
   'cpTLx', 'cpTLy', 'cpTRx', 'cpTRy', 'cpBLx', 'cpBLy', 'cpBRx', 'cpBRy',
   'fTemp', 'rgb', 'glow', 'vig', 'grain', 'sharp', 'post', 'scan', 'bars', 'ht', 'htS', 'htCol', 'flk', 'flkS',
-  'disp', 'dispS', 'dispSp', 'rip', 'ripS', 'ripSp', 'bulge', 'swirl', 'gDisp', 'gDispS',
+  'disp', 'dispS', 'dispSp', 'rip', 'ripS', 'ripSp', 'bulge', 'swirl', 'gDisp', 'gDispS', 'mos',
   'tPathOff', 'tPathBend', 'repX', 'repY', 'repRot', 'repSc', 'repOp',
   'mX', 'mY', 'mW', 'mH', 'mRot', 'mRad', 'mFe', 'skI', 'skS', 'skX', 'skY', 'skR'];
 /** máscara: posição e tamanho em % do clipe, cantos e borda suave em pixels */
@@ -129,7 +132,7 @@ export function setEase(k: Key, name: string) {
 }
 
 export const PRESETS: Record<string, string> = {
-  none: 'None', fade: 'Fade', pop: 'Pop', zoom: 'Zoom', blurIn: 'Blur', slideL: 'Slide from left',
+  none: 'None', fade: 'Fade', pop: 'Pop', quickPop: 'Quick pop', zoom: 'Zoom', blurIn: 'Blur', slideL: 'Slide from left',
   slideR: 'Slide from right', slideU: 'Slide up', slideD: 'Slide down', bounce: 'Drop and bounce', spin: 'Spin',
   flipY: '3D flip (side)', flipX: '3D flip (top)', depth: 'Come from the back (3D)',
   wipe: 'Wipe', type: 'Typewriter',
@@ -170,7 +173,7 @@ export const TM_DEF = { tmTrack: -1, tmMode: '' };
 /** camada de efeitos: age sobre tudo o que está nas pistas de baixo, dentro da área dela */
 export const LAYER_DEF = {
   fTemp: 0, rgb: 0, glow: 0, vig: 0, grain: 0, sharp: 0, post: 0, scan: 0, bars: 0, ht: 0, htS: 12, htCol: 0, flk: 0, flkS: 12,
-  disp: 0, dispS: 96, dispSp: 1, rip: 0, ripS: 64, ripSp: 2, bulge: 0, swirl: 0, gDisp: 0, gDispS: 12, area: 'rect',
+  disp: 0, dispS: 96, dispSp: 1, rip: 0, ripS: 64, ripSp: 2, bulge: 0, swirl: 0, gDisp: 0, gDispS: 12, /** mosaico: lado de cada quadradinho, em pixels do projeto (0 = desligado) */ mos: 0, area: 'rect',
 };
 /** parâmetros derivados do halftone (retícula 45° cujo raio dos pontos acompanha a luminância) */
 export function halftoneParams(ht: number, htS: number, htCol: number) {
@@ -465,7 +468,7 @@ function normLook(p: any) {
   p.disp = clamp(numOr(p.disp, 0), 0, 200); p.dispS = clamp(numOr(p.dispS, 96), 16, 400); p.dispSp = clamp(numOr(p.dispSp, 1), 0, 10);
   p.rip = clamp(numOr(p.rip, 0), 0, 120); p.ripS = clamp(numOr(p.ripS, 64), 16, 256); p.ripSp = clamp(numOr(p.ripSp, 2), 0, 15);
   p.bulge = clamp(numOr(p.bulge, 0), -1, 1); p.swirl = clamp(numOr(p.swirl, 0), -1, 1);
-  p.gDisp = clamp(numOr(p.gDisp, 0), 0, 200); p.gDispS = clamp(numOr(p.gDispS, 12), 1, 30);
+  p.gDisp = clamp(numOr(p.gDisp, 0), 0, 200); p.gDispS = clamp(numOr(p.gDispS, 12), 1, 30); p.mos = clamp(numOr(p.mos, 0), 0, 400);
   const tmTr = p.tmTrack !== undefined && p.tmTrack !== null && p.tmTrack !== '' ? Math.round(+p.tmTrack) : -1;
   p.tmTrack = Number.isInteger(tmTr) && tmTr >= 0 ? tmTr : -1;
   p.tmMode = p.tmMode in TM_MODES ? p.tmMode : '';
@@ -541,18 +544,21 @@ export function normProject(raw: any): Project {
     clips: normClips(pr.clips),
     atracks: pr.atracks || 1, vt: pr.vt || [], at: pr.at || [],
     media, fonts: pr.fonts || [], css: pr.css || '', data: pr.data || null, luts: pr.luts || {}, nests: {},
-    ...(bins ? { bins } : {}),
+    ...(bins ? { bins } : {}), ...(typeof pr.brand === 'string' && pr.brand ? { brand: pr.brand } : {}),
   };
   for (const [id, q] of Object.entries<any>(pr.nests || {})) P.nests[id] = { W: q.W || P.W, H: q.H || P.H, tracks: q.tracks || 1, atracks: q.atracks || 1, vt: q.vt || [], at: q.at || [], clips: normClips(q.clips) };
   if (pr.open?.length) P.open = pr.open;
   for (const S of [P, ...Object.values(P.nests)]) {
-    // retrocompatibilidade: migra tmSrc (id de clipe) para tmTrack (índice da pista de vídeo)
+    const idSet = new Set(S.clips.map(c => c.id));
+    // retrocompatibilidade: migra tmSrc (id de clipe) para tmTrack (índice da pista de vídeo) e limpa links Fit & blur órfãos
     for (const c of S.clips) {
       if (c.p.tmTrack < 0 && typeof c.p.tmSrc === 'string' && c.p.tmSrc) {
         const src = S.clips.find(o => o.id === c.p.tmSrc && !isA(o));
         if (src) c.p.tmTrack = src.track;
         delete c.p.tmSrc;
       }
+      if (c.fbBg && (!idSet.has(c.fbBg) || c.fbBg === c.id)) delete c.fbBg;
+      if (c.fbFg && (!idSet.has(c.fbFg) || c.fbFg === c.id)) delete c.fbFg;
     }
     capsUp(S);
   }
@@ -585,6 +591,23 @@ export function kv(c: Clip, p: string, lt: number): any {
 export function raw(c: Clip, lt: number) { const o: any = { ...c.p }; for (const p of ANIM) o[p] = kv(c, p, lt); return o }
 /** duração do projeto. Com os aninhados abertos (`flat`), o que passa do fim do aninhado não conta: não aparece nem toca */
 export const total = (P: Project) => Math.max(1, ...P.clips.map(c => span(c)[1]));
+/** próximo (dir=1) ou anterior (dir=-1) evento da timeline (início/fim de clipes, ignorando pistas de legenda) */
+export function nextTimelineEvent(P: Project, t: number, dir: -1 | 1): number {
+  const end = total(P), fps = P.fps || 30, eps = 0.5 / fps;
+  const pts = new Set<number>([0, end]);
+  for (const c of P.clips) {
+    if (!isA(c) && P.vt[c.track]?.cap) continue; // ignora pistas de legenda
+    pts.add(clamp(c.start, 0, end));
+    pts.add(clamp(c.start + c.dur, 0, end));
+  }
+  const sorted = [...pts].sort((a, b) => a - b);
+  if (dir < 0) {
+    for (let i = sorted.length - 1; i >= 0; i--) if (sorted[i] < t - eps) return sorted[i];
+    return 0;
+  }
+  for (let i = 0; i < sorted.length; i++) if (sorted[i] > t + eps) return sorted[i];
+  return end;
+}
 const r10 = (v: number) => Math.round(v * 1e10) / 1e10; // só tira o ruído da soma: arredondar mais atrasaria um quadro em tempos como 18,6666…
 /**
  * O projeto com os aninhados abertos: cada clipe de dentro vira um clipe comum, no tempo da timeline de fora, com `up` apontando
@@ -842,6 +865,29 @@ export function repeaterSteps(n: number, rx: number, ry: number, rr: number, rs:
     out.push({ m: [a, b, c, d, tx, ty], op });
   }
   return out;
+}
+/** leva o índice da pista de máscara (track matte) junto quando as pistas mudam de lugar. -1: a pista saiu */
+export function moveMattes(L: Clip[], to: (i: number) => number) {
+  for (const c of L) if (!isA(c) && c.p.tmTrack >= 0) { c.p.tmTrack = to(c.p.tmTrack); if (c.p.tmTrack < 0) c.p.tmMode = '' }
+}
+/**
+ * Tira as pistas vazias. Ficam a V1 e a A1, as travadas, as usadas como máscara por outro clipe e as que a pessoa
+ * acabou de criar (`keep`), até receberem o primeiro clipe. Devolve se algo mudou
+ */
+export function dropEmptyTracks(S: { tracks: number; atracks: number; vt: TrackMeta[]; at: TrackMeta[]; clips: Clip[] }): boolean {
+  let any = false;
+  for (const au of [false, true]) {
+    const M = au ? S.at : S.vt, n = au ? S.atracks : S.tracks, L = S.clips.filter(c => isA(c) === au), used = new Set(L.map(c => c.track));
+    for (const i of used) if (M[i]?.keep) delete M[i].keep;
+    if (!au) for (const c of L) if (c.p.tmTrack >= 0 && c.p.tmMode) used.add(c.p.tmTrack);
+    const stay = [...Array(n).keys()].filter(i => i === 0 || used.has(i) || M[i]?.keep || M[i]?.lock);
+    if (stay.length === n) continue;
+    const to = new Map(stay.map((from, i) => [from, i])), N = stay.map(i => M[i] || {});
+    for (const c of L) c.track = to.get(c.track) ?? c.track;
+    if (!au) moveMattes(L, i => to.get(i) ?? -1);
+    M.splice(0, M.length, ...N); if (au) S.atracks = stay.length; else S.tracks = stay.length; any = true;
+  }
+  return any;
 }
 /** clipe de forma a partir de um caminho em pixels da composição */
 export function mkPath(subs: Sub[], o: any, W: number, H: number): Clip {

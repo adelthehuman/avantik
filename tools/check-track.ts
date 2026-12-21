@@ -1,6 +1,6 @@
 // Confere o rastreamento: escolha do rosto, buracos, cortes, e a conta que leva a caixa do arquivo até a máscara.
-import { Clip, kv, mk, normProject } from '../src/engine/model';
-import { Box, Path, boxOn, follow, keysFor, maskBoxIn, startAt, steady, thin, toClip, under } from '../src/engine/track';
+import { Clip, dropEmptyTracks, kv, mk, normProject } from '../src/engine/model';
+import { Box, Path, boxOn, follow, followKeys, keysFor, screenBox, spotIn, unseed, maskBoxIn, startAt, steady, thin, toClip, under } from '../src/engine/track';
 import { TOOLS, INSTRUCTIONS, Refuse, checkArgs } from '../src/mcp/spec';
 let failed = 0; const ok = (v: unknown, s: string) => { if (!v) { failed++; console.error('falhou: ' + s) } }, near = (a: number, b: number, s: string, e = .2) => ok(Math.abs(a - b) <= e, `${s}: ${a} ≠ ${b}`);
 const B = (x: number, y: number, w = .1, h = .1): Box => ({ x, y, w, h });
@@ -19,6 +19,28 @@ const hole: Path = [B(0, .5), null, B(.02, .5)], H = steady(hole)!; near(H[1].x,
 const ramp = steady(Array.from({ length: 30 }, (_, i) => B(i * .01, .5)))!; ok(ramp.every((b, i) => Math.abs(b.x - i * .01) < 1e-9), 'movimento constante não atrasa nem encolhe');
 const shaky = steady(Array.from({ length: 60 }, (_, i) => B(.5 + (i % 2 ? .004 : -.004), .5)))!; ok(Math.abs(shaky[30].x - .5) < .001, 'a tremida some');
 ok(thin(Array.from({ length: 50 }, (_, i) => ({ t: i, v: i * 2 })), .1).length === 2 && thin(Array.from({ length: 50 }, (_, i) => ({ t: i, v: 3 })), .1).length === 1, 'reta em dois pontos, parado em um');
+
+// ---------- um clipe segue outro ----------
+{
+  const Q = normProject({ W: 1000, H: 1000, fps: 10 }); Q.media = { m: { w: 1000, h: 1000, kind: 'video', name: 'm', path: '/m', dur: 60 } } as any;
+  const o = mk('video', { start: 0, dur: 4, track: 0, media: 'm', w: 1000, h: 1000, x: 500, y: 500 }, 1000, 1000), tx = mk('text', { start: 1, dur: 2, track: 1, x: 300, y: 200, scale: .5 }, 1000, 1000); Q.clips = [o, tx];
+  const see = { fps: 10, i0: 0, boxes: Array.from({ length: 40 }, (_, i) => B(.2 + i * .01, .5, .1 + i * .005, .1 + i * .005)) };
+  const K = followKeys(Q, o, tx, see, { at: 2, resize: false }); Object.assign(tx.kf, K);
+  near(kv(tx, 'x', 1), 300, 'no instante de partida o clipe não pula', .8); near(kv(tx, 'x', 0), 200, 'antes', .8); near(kv(tx, 'x', 1.9), 390, 'depois', .8); near(kv(tx, 'y', 1.5), 200, 'y parado', .8); ok(!K.scale, 'sem resize não mexe na escala');
+  tx.kf = {}; const Z = followKeys(Q, o, tx, see, { at: 1, resize: true }); Object.assign(tx.kf, Z); near(kv(tx, 'scale', 0), .5, 'escala de partida', .005); near(kv(tx, 'scale', 1.9), .5 * .245 / .15, 'escala acompanha o tamanho', .006); near(kv(tx, 'y', 1.9), 500 - 300 * .245 / .15, 'a distância cresce junto', 1.5);
+  // com pai girado, o lugar na tela é o mesmo
+  tx.kf = {}; const nul = mk('null', { start: 0, dur: 4, track: 2, x: 400, y: 100, rot: 90, scale: 2 }, 1000, 1000); Q.clips.push(nul); tx.parent = nul.id; tx.p.x = 50; tx.p.y = 50;
+  Object.assign(tx.kf, followKeys(Q, o, tx, see, { at: 1, resize: false })); near(kv(tx, 'x', 0), 50, 'pai: partida', .8); near(kv(tx, 'y', 1.9), 50 - 190 / 2 / 1, 'pai girado 90° e escala 2: andar em x na tela é andar para trás em y', .8);
+  const sb = screenBox(Q, o, { x: 250, y: 500, width: 100, height: 200 }, 1)!; near(sb.x, .25, 'caixa da tela no arquivo', 1e-9); near(sb.h, .2, 'altura', 1e-9); ok(screenBox(Q, o, { x: -300, y: 0, width: 10, height: 10 }, 1) === null, 'fora do quadro'); tx.parent = null; near(spotIn(Q, o, tx, 1).x, .05, 'ponto do clipe no arquivo', .05);
+}
+{ const L = [B(.9, .5), B(.2, .5), B(.3, .5), B(.9, .9), B(.5, .5)]; near(unseed(L, 0)[0]!.x, .1, 'a caixa desenhada sai do começo', 1e-9); near(unseed(L, 3)[3]!.x, .4, 'e do meio', 1e-9); ok(unseed([B(.1, .1)], 0)[0]!.x === .1, 'sozinha, fica') }
+// ---------- pistas vazias ----------
+{
+  const Q = normProject({ tracks: 5, atracks: 3 }), a = mk('rect', { track: 1 }), b = mk('rect', { track: 4, tmTrack: 1, tmMode: 'alpha' }), s = mk('audio', { track: 2 }); Q.clips = [a, b, s]; Q.vt = [{}, {}, { keep: true }, {}, { name: 'x' }];
+  ok(dropEmptyTracks(Q) && Q.tracks === 4 && b.track === 3 && Q.vt[3].name === 'x' && Q.vt[2].keep, 'sai a vazia, fica a criada de propósito e o nome acompanha'); ok(Q.atracks === 2 && s.track === 1, 'A1 fica, a do meio sai');
+  a.track = 2; ok(!dropEmptyTracks(Q) && !Q.vt[2].keep && b.p.tmTrack === 1, 'a pista usada como máscara fica, e receber um clipe tira a marca'); b.p.tmMode = ''; b.p.tmTrack = 2; ok(dropEmptyTracks(Q) && a.track === 1 && b.p.tmTrack === 1 && b.track === 2, 'a máscara acompanha a pista');
+  Q.clips = []; ok(dropEmptyTracks(Q) && Q.tracks === 1 && Q.atracks === 1, 'sem clipes, sobram V1 e A1');
+}
 
 // ---------- geometria ----------
 const P = normProject({}); P.W = 1280; P.H = 720; P.fps = 30; P.media = { m: { w: 1920, h: 1080, kind: 'video', name: 'm', path: '/m', dur: 60 } } as any;
