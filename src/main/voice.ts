@@ -25,9 +25,10 @@ export function voicesReady(file: string): Voices | null {
   try { const v = names(file); return fs.existsSync(v.voice) && fs.existsSync(v.rest) ? v : null } catch { return null } // o original sumiu: não há o que separar
 }
 
+const ONNX = process.platform === 'win32' || process.platform === 'linux';
 /** separa a voz do arquivo, ou devolve a separação já feita. Pedidos iguais ao mesmo tempo esperam o mesmo trabalho */
 export function voices(file: string, tell?: (n: number) => void): Promise<Voices> {
-  if (process.platform !== 'darwin' && process.platform !== 'win32') return Promise.reject(new AvantikError('AUD-006', 'voice separation is not available on this system'));
+  if (process.platform !== 'darwin' && !ONNX) return Promise.reject(new AvantikError('AUD-006', 'voice separation is not available on this system'));
   const done = voicesReady(file);
   if (done) { const n = new Date(); for (const f of [done.voice, done.rest]) fs.utimesSync(f, n, n); return Promise.resolve(done) }
   const key = names(file).voice; let J = jobs.get(key);
@@ -56,7 +57,7 @@ async function separate(file: string, say: (n: number) => void): Promise<Voices>
     say(0);
     // 48 kHz estéreo, a mesma régua do resto do som do app; o primeiro trecho de áudio, como a prévia e a exportação
     await go(FFMPEG, ['-nostdin', '-y', '-v', 'error', '-i', file, '-map', '0:a:0', '-vn', '-ac', '2', '-ar', '48000', '-c:a', 'pcm_f32le', wav]).catch(e => { throw ffError(String(e.message), 'AUD-006') });
-    if (process.platform === 'win32') {
+    if (ONNX) {
       const script = path.join(__dirname, 'voice-win.js');
       if (!fs.existsSync(script)) throw new AvantikError('AUD-006', 'voice helper missing');
       say(.02);

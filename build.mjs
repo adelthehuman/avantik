@@ -14,7 +14,7 @@ const [, , , mcp] = await Promise.all([
   build({ ...common, entryPoints: ['src/render/render.ts'], outfile: 'dist/render.js', format: 'iife' }),
 ]);
 cpSync('static', 'dist', { recursive: true });
-if (process.platform === 'win32') {
+if (process.platform === 'win32' || process.platform === 'linux') {
   cpSync('assets/icon.png', 'dist/icon.png');
   await Promise.all(['matte-win', 'voice-win', 'track-win', 'flow-win'].map(name =>
     build({ ...common, entryPoints: [`src/main/${name}.ts`], outfile: `dist/${name}.js`, platform: 'node', format: 'cjs', external: ['onnxruntime-node'], target: 'node22' }),

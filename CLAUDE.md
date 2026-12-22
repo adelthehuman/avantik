@@ -1,12 +1,13 @@
 # Avantik
 
-Editor de vídeo e animação para Mac e Windows (Electron + TypeScript), com o objetivo de substituir o CapCut. Leia o `docs/MANUAL.md` para saber o que cada recurso faz. O `README.md` é a apresentação do projeto no GitHub, em inglês: só entra nele o que já funciona, e o que falta fica em "Coming next".
+Editor de vídeo e animação para Mac, Windows e Linux (Electron + TypeScript), com o objetivo de substituir o CapCut. Leia o `docs/MANUAL.md` para saber o que cada recurso faz. O `README.md` é a apresentação do projeto no GitHub, em inglês: só entra nele o que já funciona, e o que falta fica em "Coming next".
 
 ## Comandos
 
 - `npm run typecheck`: confere os tipos (`npx tsc --noEmit --noUnusedLocals` acha código sem uso)
 - `npm run check`: roda as conferências de `tools/check-*.ts` (curvas, presets, contador, tremor, pedidos MCP, palavras do Whisper, rastreamento, duração, ligação, modos, fala, versões e kits) no Node, sem Electron. Rode depois de mexer nessas partes
-- `npm run build`: compila para `dist/`. No Mac compila também `tools/matte.swift` (recorte de pessoa), `tools/track.swift` (rastreamento), `tools/voice.swift` (separação de voz) e `tools/flow.swift` (fluxo óptico); no Windows compila os helpers ONNX (`*-win.ts`)
+- `npm run build`: compila para `dist/`. No Mac compila também `tools/matte.swift` (recorte de pessoa), `tools/track.swift` (rastreamento), `tools/voice.swift` (separação de voz) e `tools/flow.swift` (fluxo óptico); no Windows e no Linux compila os helpers ONNX (`*-win.ts`)
+- `npm run app:linux` / `npm run pkg:linux`: empacota o app Linux (`pack-linux.mjs`) e gera `.deb` e `AppImage` em `out/` (`installer-linux.mjs`)
 - `npm run app`: gera `Avantik.app` nesta pasta. Antes, confira se o app está fechado: `pgrep -fl "Avantik.app/Contents/MacOS/Electron$"`. Se estiver aberto, peça para a pessoa fechar; não encerre por ela.
 - `npm run dmg`: gera o app e o instalador em `out/` (`dmg.mjs`). `whisper/build.sh` e `ffmpeg/build.sh` compilam o que vai embutido; a versão do Whisper é a mesma em `src/main/whisper.ts`. Sem certificado da Apple, e só macOS 27.2 ou mais novo
 - `npx electron . --render projeto.json saida.mp4 [opções]`: exporta sem abrir a interface

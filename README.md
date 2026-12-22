@@ -4,7 +4,7 @@
 
 **The open-source video editor where humans and AI edit together.**
 
-Avantik is an open-source editor for **Mac and Windows**, for people who want CapCut's speed with After Effects-style animation, without subscriptions, locked project files or telemetry.
+Avantik is an open-source editor for **Mac, Windows and Linux**, for people who want CapCut's speed with After Effects-style animation, without subscriptions, locked project files or telemetry.
 
 Cut a reel in minutes. Then go deeper: keyframes, parenting, nulls, 3D, masks, motion blur, nested timelines, effect layers, color grading with LUTs. It's all on one timeline, with no round-tripping between apps.
 
@@ -35,11 +35,22 @@ You do steps 3 and 4 once for each version you download. FFmpeg and the Whisper 
 
 **You need:** Windows 10 or 11 (64-bit) and [FFmpeg](https://ffmpeg.org) installed on `PATH` (for example `winget install Gyan.FFmpeg` or `choco install ffmpeg`).
 
-1. Download the `-win-x64.zip` package from the [0.8.3 release](https://github.com/adelthehuman/avantik/releases/tag/v0.8.3). There is no Windows package for 0.10.0 yet, so some features below are not in it.
+1. Download the `-win-x64.zip` package from the [latest release](https://github.com/adelthehuman/avantik/releases/latest).
 2. Extract the **Avantik** folder anywhere you like and open **Avantik.exe**.
 3. If Windows SmartScreen warns about an unsigned app, click **More info › Run anyway**.
 
 Hardware encoding (AMD AMF, NVIDIA NVENC, Intel QSV, MediaFoundation) and DirectML GPU acceleration for offline AI tools are detected automatically, with CPU fallback. Local AI models (RobustVideoMatting for person cutout, HTDemucs for voice isolation, YuNet + VitTrack for face/object tracking, RIFE 4.9 for optical flow) and Whisper (Vulkan/CPU) download once on first use and then run 100% offline. Settings and models stay in `%APPDATA%\Avantik`.
+
+### Linux
+
+**You need:** 64-bit Linux (x86_64 or arm64), [FFmpeg](https://ffmpeg.org) installed on `PATH` (for example `sudo apt install ffmpeg`), and `cmake` + `build-essential` if you build Whisper captions locally.
+
+Download the `.deb` or `.AppImage` from the [latest release](https://github.com/adelthehuman/avantik/releases/latest):
+
+- **Debian / Ubuntu (`.deb`):** `sudo apt install ./avantik_0.10.0_amd64.deb` (registers the desktop launcher, `.avntk` file association, and Chromium sandbox).
+- **Universal (`AppImage`):** `chmod +x Avantik-0.10.0-linux-x86_64.AppImage && ./Avantik-0.10.0-linux-x86_64.AppImage`.
+
+Hardware encoding (NVIDIA NVENC, VAAPI, Intel QSV) and offline ONNX AI models (person cutout, voice isolation, face/object tracking, RIFE optical flow — CUDA when available, with CPU fallback) work out of the box. Settings and models stay in `~/.config/Avantik`.
 
 ## What it does today
 
@@ -51,7 +62,7 @@ Hardware encoding (AMD AMF, NVIDIA NVENC, Intel QSV, MediaFoundation) and Direct
 - A blade tool that splits only the clip you click, ⇧ click with the blade to split every track at the clicked position, and ⇧C to split every track at the playhead
 - Two duplicate modes: forward on the same track (⌘D) or on another layer at the same timestamp (⇧⌘D), plus Z to detach or restore a video's audio without deleting extracted clips
 - **Link** makes other tracks follow the first video track, and **No gaps** keeps that track packed. Dropping, dragging from another track, or duplicating forward on V1 pushes clips ahead cleanly
-- Clip speed from 0.25x to 4x with optional offline **Optical flow (0.5x)** (Apple Vision on Mac, RIFE 4.9 ONNX with DirectML on Windows — synthesizing 2× smooth intermediate frames for both preview and export), **Freeze frame / Extend frame**, **Reverse** video & audio, plus curved **Speed ramps** (0.1x–10x) with presets, draggable Bézier handles, automatic duration matching, and frame-accurate preview and export (with pitch-preserved or varispeed audio)
+- Clip speed from 0.25x to 4x with optional offline **Optical flow (0.5x)** (Apple Vision on Mac, RIFE 4.9 ONNX on Windows and Linux — synthesizing 2× smooth intermediate frames for both preview and export), **Freeze frame / Extend frame**, **Reverse** video & audio, plus curved **Speed ramps** (0.1x–10x) with presets, draggable Bézier handles, automatic duration matching, and frame-accurate preview and export (with pitch-preserved or varispeed audio)
 - Nested timelines, up to 3 levels deep, that you can save as reusable presets
 - Keyboard shortcuts that feel familiar if you come from CapCut, plus copy and paste for clips and for their look
 - Editing shortcuts can be changed in Settings. J, K and L play and step, ↑ and ↓ jump between cuts, and sound can play while you scrub
@@ -77,7 +88,7 @@ Hardware encoding (AMD AMF, NVIDIA NVENC, Intel QSV, MediaFoundation) and Direct
 - CSV-driven versions, like data-driven After Effects templates
 
 **Picture**
-- Crop, rounded corners and **outline stroke around media clips**, offline **2× / 4× native Upscale** (Lanczos + adaptive detail sharpening), GPU chroma key (green/blue screen or any color with spill suppression), and person cutout on video and photos (on-device: Apple Vision on Mac, local ONNX on Windows)
+- Crop, rounded corners and **outline stroke around media clips**, offline **2× / 4× native Upscale** (Lanczos + adaptive detail sharpening), GPU chroma key (green/blue screen or any color with spill suppression), and person cutout on video and photos (on-device: Apple Vision on Mac, local ONNX on Windows and Linux)
 - Offline face and object tracking: a mask or a whole clip (text, image, shape) follows, so you can blur or pixelate a face that moves, or pin a label to it
 - **Fit and blur**: show the whole video or photo over an enlarged, blurred copy of itself, to fill the frame
 - **Mosaic** effect with adjustable, keyframeable squares, to hide a face or a license plate
@@ -171,7 +182,6 @@ The app also accepts these, with limits:
 
 - 🤝 An AI co-editor panel inside the app, with focus markers and shared presets
 - 🎙️ More local, token-free tools, such as beat detection
-- 🐧 Linux builds
 
 ## Your files are yours
 
@@ -202,13 +212,26 @@ npm run app:win    # creates out/Avantik-win/Avantik.exe
 npm run zip:win    # creates the distributable archive in out/
 ```
 
+### Linux
+
+You need 64-bit Linux, [Node.js](https://nodejs.org) 22+, `ffmpeg`, `zip`, `unzip`, and optionally `cmake` + `build-essential` (for Whisper captions).
+
+```bash
+npm install
+npm start              # run in development
+npm run app:linux      # creates out/Avantik-linux/avantik
+npm run deb:linux      # creates out/avantik_<version>_amd64.deb
+npm run appimage:linux # creates out/Avantik-<version>-linux-x86_64.AppImage
+npm run pkg:linux      # builds both .deb and AppImage
+```
+
 To connect Claude, open **File › Claude Connection…**, turn it on and copy the command it shows.
 
 ## Local Whisper captions
 
 Click **Whisper captions**, or choose **File › Generate Captions with Whisper…**, to transcribe a video clip on the timeline. Avantik groups Whisper's word timings into short phrases and adds one editable text clip per phrase on a caption track, following the clip's in-point and speed. If the clip has **Isolate voice** on, Whisper hears only the voice. The **Captions** list, on the left bar, shows them in timeline order to edit, split or delete. **Export captions** saves them as SRT.
 
-On first use, Avantik downloads the multilingual `large-v3-turbo-q5_0` model (about 550 MB) and checks its hash. On macOS, [whisper.cpp](https://github.com/ggml-org/whisper.cpp) v1.9.6 with Metal ships inside the app (or builds on first use if compiled without `whisper/build.sh`, requiring Git and Xcode command line tools); on Windows, the prebuilt Vulkan/CPU engine downloads once alongside the model. Everything stays in `~/Library/Application Support/Avantik/Whisper` (macOS) or `%APPDATA%\Avantik\Whisper` (Windows), and the audio never leaves your computer. Word timing comes from whisper.cpp's DTW alignment, which stays steady over background music. Review the captions before delivery: the model can still mishear a word.
+On first use, Avantik downloads the multilingual `large-v3-turbo-q5_0` model (about 550 MB) and checks its hash. On macOS, [whisper.cpp](https://github.com/ggml-org/whisper.cpp) v1.9.6 with Metal ships inside the app (or builds on first use if compiled without `whisper/build.sh`, requiring Git and Xcode command line tools); on Windows, the prebuilt Vulkan/CPU engine downloads once alongside the model; on Linux, `whisper.cpp` builds automatically with CMake (CUDA/Vulkan when available, otherwise CPU). Everything stays in `~/Library/Application Support/Avantik/Whisper` (macOS), `%APPDATA%\Avantik\Whisper` (Windows) or `~/.config/Avantik/Whisper` (Linux), and the audio never leaves your computer. Word timing comes from whisper.cpp's DTW alignment, which stays steady over background music. Review the captions before delivery: the model can still mishear a word.
 
 The full manual, with every feature and command, is in [docs/MANUAL.md](docs/MANUAL.md) (in Portuguese).
 

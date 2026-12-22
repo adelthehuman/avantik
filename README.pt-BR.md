@@ -4,7 +4,7 @@
 
 **O editor de vídeo de código aberto em que pessoas e IA editam juntas.**
 
-O Avantik é um editor de código aberto para **Mac e Windows**, para quem quer a rapidez do CapCut com animação no estilo do After Effects, sem assinatura, sem arquivos de projeto trancados e sem telemetria.
+O Avantik é um editor de código aberto para **Mac, Windows e Linux**, para quem quer a rapidez do CapCut com animação no estilo do After Effects, sem assinatura, sem arquivos de projeto trancados e sem telemetria.
 
 Corte um reel em minutos. Depois vá mais fundo: keyframes, vínculos (parenting), nulos, 3D, máscaras, motion blur, timelines aninhadas, camadas de efeitos, cor com LUTs. Tudo numa timeline só, sem ficar indo e voltando entre programas.
 
@@ -35,11 +35,22 @@ Os passos 3 e 4 são feitos uma vez para cada versão baixada. O FFmpeg e o moto
 
 **Você precisa de:** Windows 10 ou 11 (64 bits) e [FFmpeg](https://ffmpeg.org) instalado no `PATH` (por exemplo `winget install Gyan.FFmpeg` ou `choco install ffmpeg`).
 
-1. Baixe o pacote `-win-x64.zip` da [versão 0.8.3](https://github.com/adelthehuman/avantik/releases/tag/v0.8.3). A 0.10.0 ainda não tem pacote para Windows, então parte dos recursos abaixo não está nela.
+1. Baixe o pacote `-win-x64.zip` da [versão mais recente](https://github.com/adelthehuman/avantik/releases/latest).
 2. Extraia a pasta **Avantik** onde preferir e abra o **Avantik.exe**.
 3. Se o Windows SmartScreen avisar sobre app sem assinatura paga, clique em **Mais informações › Executar assim mesmo**.
 
 A codificação por placa de vídeo (AMD AMF, NVIDIA NVENC, Intel QSV, MediaFoundation) e a aceleração DirectML para os recursos de IA offline são detectadas automaticamente, com retorno para CPU. Os modelos locais de IA (RobustVideoMatting para recorte de pessoa, HTDemucs para isolamento de voz, YuNet + VitTrack para rastreamento de rosto/objeto, RIFE 4.9 para fluxo óptico) e o Whisper (Vulkan/CPU) são baixados uma única vez no primeiro uso e depois rodam 100% sem internet. Preferências e modelos ficam em `%APPDATA%\Avantik`.
+
+### Linux
+
+**Você precisa de:** Linux 64 bits (x86_64 ou arm64), [FFmpeg](https://ffmpeg.org) instalado no `PATH` (por exemplo `sudo apt install ffmpeg`) e `cmake` + `build-essential` se quiser compilar as legendas pelo Whisper localmente.
+
+Baixe o `.deb` ou o `.AppImage` da [versão mais recente](https://github.com/adelthehuman/avantik/releases/latest):
+
+- **Debian / Ubuntu (`.deb`):** `sudo apt install ./avantik_0.10.0_amd64.deb` (registra o atalho no menu, a associação `.avntk` e o sandbox do Chromium).
+- **Universal (`AppImage`):** `chmod +x Avantik-0.10.0-linux-x86_64.AppImage && ./Avantik-0.10.0-linux-x86_64.AppImage`.
+
+A codificação por placa de vídeo (NVIDIA NVENC, VAAPI, Intel QSV) e os modelos locais de IA em ONNX (recorte de pessoa, isolamento de voz, rastreamento de rosto/objeto, fluxo óptico RIFE — CUDA quando disponível, com retorno para CPU) funcionam prontos para uso. Preferências e modelos ficam em `~/.config/Avantik`.
 
 ## O que ele já faz
 
@@ -51,7 +62,7 @@ A codificação por placa de vídeo (AMD AMF, NVIDIA NVENC, Intel QSV, MediaFoun
 - Lâmina que divide só o clipe clicado, ⇧ clique com a lâmina para dividir todas as pistas na posição clicada, e ⇧C para dividir todas as pistas na playhead
 - Dois modos de duplicação: à frente na mesma pista (⌘D) ou em outra camada no mesmo instante (⇧⌘D), além de Z para separar ou restaurar o áudio do vídeo sem apagar o áudio extraído
 - **Ligação** faz as outras pistas seguirem a primeira de vídeo, e **Sem espaços** mantém essa pista sem buracos. Soltar um clipe, arrastar de outra pista ou duplicar à frente na V1 empurra os clipes seguintes sem sobrepor
-- Velocidade do clipe de 0,25x a 4x com **Fluxo óptico (0,5x)** offline (Apple Vision no Mac, RIFE 4.9 ONNX com DirectML no Windows — sintetizando quadros intermediários em 2× para prévia e exportação), **Congelar quadro / Estender quadro**, **Reverter** vídeo e áudio e **Rampas de velocidade** com curvas Bézier (0,1x–10x), presets prontos, ajuste automático de duração e sincronia entre prévia e exportação (com áudio preservando o tom ou variando o tom)
+- Velocidade do clipe de 0,25x a 4x com **Fluxo óptico (0,5x)** offline (Apple Vision no Mac, RIFE 4.9 ONNX no Windows e no Linux — sintetizando quadros intermediários em 2× para prévia e exportação), **Congelar quadro / Estender quadro**, **Reverter** vídeo e áudio e **Rampas de velocidade** com curvas Bézier (0,1x–10x), presets prontos, ajuste automático de duração e sincronia entre prévia e exportação (com áudio preservando o tom ou variando o tom)
 - Timelines aninhadas, com até 3 níveis, que podem virar presets reutilizáveis
 - Atalhos de teclado familiares para quem vem do CapCut, e copiar e colar de clipes e da aparência deles
 - Os atalhos de edição podem ser trocados nos Ajustes. J, K e L tocam e andam, ↑ e ↓ pulam entre os cortes, e o som pode tocar enquanto você arrasta o cursor
@@ -77,7 +88,7 @@ A codificação por placa de vídeo (AMD AMF, NVIDIA NVENC, Intel QSV, MediaFoun
 - Versões a partir de uma planilha CSV, como os modelos com dados do After Effects
 
 **Imagem**
-- Recorte, cantos arredondados e **contorno em volta de clipes de mídia**, **Ampliação nativa 2× / 4×** offline (Lanczos + nitidez adaptativa), chroma key na placa de vídeo (fundo verde, azul ou qualquer cor com redução de vazamento), e recorte de pessoa em vídeo e foto (no próprio computador: Apple Vision no Mac, ONNX local no Windows)
+- Recorte, cantos arredondados e **contorno em volta de clipes de mídia**, **Ampliação nativa 2× / 4×** offline (Lanczos + nitidez adaptativa), chroma key na placa de vídeo (fundo verde, azul ou qualquer cor com redução de vazamento), e recorte de pessoa em vídeo e foto (no próprio computador: Apple Vision no Mac, ONNX local no Windows e no Linux)
 - Rastreamento de rosto e objeto, sem internet: uma máscara ou um clipe inteiro (texto, imagem, forma) acompanha, e dá para desfocar ou pixelar um rosto em movimento, ou prender uma etiqueta nele
 - **Ajustar com fundo desfocado**: mostra o vídeo ou a foto inteira sobre uma cópia ampliada e desfocada, para preencher o quadro
 - Efeito **Mosaico**, com quadradinhos de tamanho ajustável e com keyframes, para esconder um rosto ou uma placa
@@ -171,7 +182,6 @@ O app também aceita estes, com limites:
 
 - 🤝 Painel da IA coeditora dentro do app, com marcadores de foco e predefinições compartilhadas
 - 🎙️ Mais ferramentas locais, sem gastar tokens, como detecção de batidas
-- 🐧 Versões para Linux
 
 ## Seus arquivos são seus
 
@@ -202,13 +212,26 @@ npm run app:win    # gera out/Avantik-win/Avantik.exe
 npm run zip:win    # gera o pacote distribuível em out/
 ```
 
+### Linux
+
+Você precisa de Linux 64 bits, [Node.js](https://nodejs.org) 22+, `ffmpeg`, `zip`, `unzip` e opcionalmente `cmake` + `build-essential` (para legendas pelo Whisper).
+
+```bash
+npm install
+npm start              # roda em desenvolvimento
+npm run app:linux      # gera out/Avantik-linux/avantik
+npm run deb:linux      # gera out/avantik_<versão>_amd64.deb
+npm run appimage:linux # gera out/Avantik-<versão>-linux-x86_64.AppImage
+npm run pkg:linux      # gera .deb e AppImage
+```
+
 Para conectar o Claude, abra **File › Claude Connection…**, ligue e copie o comando que aparece.
 
 ## Legendas locais pelo Whisper
 
 Clique em **Whisper captions**, ou escolha **File › Generate Captions with Whisper…**, para transcrever um clipe de vídeo da timeline. O Avantik junta os tempos de cada palavra em frases curtas e põe um texto editável por frase numa pista de legenda, seguindo o ponto de entrada e a velocidade do clipe. Se o clipe estiver com **Isolate voice**, o Whisper ouve só a voz. A lista **Captions**, na barra da esquerda, mostra as legendas na ordem da timeline para editar, dividir ou apagar. **Export captions** salva em SRT.
 
-Na primeira vez, o Avantik baixa o modelo multilíngue `large-v3-turbo-q5_0` (cerca de 550 MB) e confere o hash. No macOS, o [whisper.cpp](https://github.com/ggml-org/whisper.cpp) v1.9.6 com Metal vai dentro do app (ou é compilado no primeiro uso sem o `whisper/build.sh`, precisando do Git e das ferramentas do Xcode); no Windows, o motor pré-compilado Vulkan/CPU é baixado junto com o modelo. Tudo fica em `~/Library/Application Support/Avantik/Whisper` (macOS) ou `%APPDATA%\Avantik\Whisper` (Windows), e o áudio não sai do seu computador. O tempo de cada palavra vem do alinhamento DTW do whisper.cpp, que se mantém estável com música de fundo. Revise as legendas antes de entregar: o modelo ainda pode ouvir uma palavra errado.
+Na primeira vez, o Avantik baixa o modelo multilíngue `large-v3-turbo-q5_0` (cerca de 550 MB) e confere o hash. No macOS, o [whisper.cpp](https://github.com/ggml-org/whisper.cpp) v1.9.6 com Metal vai dentro do app (ou é compilado no primeiro uso sem o `whisper/build.sh`, precisando do Git e das ferramentas do Xcode); no Windows, o motor pré-compilado Vulkan/CPU é baixado junto com o modelo; no Linux, o `whisper.cpp` é compilado automaticamente com CMake (CUDA/Vulkan quando disponível, ou CPU). Tudo fica em `~/Library/Application Support/Avantik/Whisper` (macOS), `%APPDATA%\Avantik\Whisper` (Windows) ou `~/.config/Avantik/Whisper` (Linux), e o áudio não sai do seu computador. O tempo de cada palavra vem do alinhamento DTW do whisper.cpp, que se mantém estável com música de fundo. Revise as legendas antes de entregar: o modelo ainda pode ouvir uma palavra errado.
 
 O manual completo, com todos os recursos e comandos, está em [docs/MANUAL.md](docs/MANUAL.md).
 

@@ -16,8 +16,9 @@ let current: Job | null = null;
 export const cancelTrack = () => { current?.stop() };
 app.on('will-quit', cancelTrack);
 
+const ONNX = process.platform === 'win32' || process.platform === 'linux';
 const helper = (model: string | null): { cmd: string; pre: string[]; env?: NodeJS.ProcessEnv } => {
-  if (process.platform === 'win32') {
+  if (ONNX) {
     const script = path.join(__dirname, 'track-win.js');
     if (!fs.existsSync(script) || !model) throw new AvantikError('MED-011', 'tracking helper missing');
     return { cmd: process.execPath, pre: [script, model], env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } };
@@ -29,9 +30,9 @@ const helper = (model: string | null): { cmd: string; pre: string[]; env?: NodeJ
 const BLOCK = 48;
 
 export async function trackVideo(file: string, ask: TrackAsk, tell: (pct: number) => void = () => { }): Promise<Seen | { cancelled: true }> {
-  if (process.platform !== 'darwin' && process.platform !== 'win32') throw new AvantikError('MED-011', 'tracking is not available on this system');
+  if (process.platform !== 'darwin' && !ONNX) throw new AvantikError('MED-011', 'tracking is not available on this system');
   let winModel: string | null = null;
-  if (process.platform === 'win32') {
+  if (ONNX) {
     try { winModel = await fetchModel(ask.mode === 'face' ? TRACK_FACE_MODEL : TRACK_OBJECT_MODEL, p => tell(Math.min(10, Math.round(p * 10)))) }
     catch (e: any) { throw new AvantikError('MED-011', String(e?.message || e)) }
   }

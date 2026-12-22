@@ -23,6 +23,8 @@ const DTW_PRESET = 'large.v3.turbo';
 const MODEL_URL = 'https://huggingface.co/ggerganov/whisper.cpp/resolve/0b364b566045a405be7225ee1e415a073e04da77/ggml-large-v3-turbo-q5_0.bin?download=true';
 const MODEL_SHA1 = 'e050f7970618a659205450ad97eb95a18d69c9ee';
 const WIN = process.platform === 'win32';
+const MAC = process.platform === 'darwin';
+const LINUX = process.platform === 'linux';
 const VULKAN_URL = 'https://github.com/nyancodex/whisper-server-vulkan-windows/releases/download/v0.1.0/whisper-server-bundle.zip';
 const VULKAN_SHA256 = '587d04a2805737436d134ab9e02c80437f41a7cb64018a7cd4d8f65a76a56af1';
 const CPU_URL = 'https://github.com/ggml-org/whisper.cpp/releases/download/b5907/whisper-bin-x64.zip';
@@ -117,13 +119,13 @@ function modelStatus() { return fs.existsSync(model()) }
 function backendFile() { return path.join(path.dirname(cli()), 'backend.txt') }
 function engineStatus() {
   if (OURS) return true;
-  if (WIN) return fs.existsSync(cli());
+  if (WIN || LINUX) return fs.existsSync(cli());
   const cache = path.join(source(), 'build', 'CMakeCache.txt');
   try { return fs.existsSync(cli()) && /^GGML_METAL:BOOL=ON$/m.test(fs.readFileSync(cache, 'utf8')) } catch { return false }
 }
 function backendName() {
   if (!engineStatus()) return '';
-  if (!WIN) return 'metal';
+  if (MAC) return 'metal';
   try { const b = fs.readFileSync(backendFile(), 'utf8').trim(); return b === 'vulkan' || b === 'cuda' || b === 'cpu' ? b : 'cpu' } catch { return 'cpu' }
 }
 function status() { const b = backendName(); return { ready: engineStatus() && modelStatus(), engine: engineStatus(), metal: b === 'metal', model: modelStatus(), modelName: 'Whisper large-v3-turbo Q5_0 · about 550 MB', backend: b } }
@@ -223,8 +225,82 @@ async function setupWin() {
   } finally { child = null; progress('') }
 }
 
+function downloadRaw(url: string, dest: string, stage: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const tmp = dest + '.download'; let req: any, settled = false;
+    const fail = (e: unknown) => { if (settled) return; settled = true; if (child === (req as any)) child = null; fs.rmSync(tmp, { force: true }); reject(e) };
+    const get = (u: string, redirects = 0) => {
+      if (redirects > 8) return fail(new Error('Too many download redirects'));
+      req = https.get(u, res => {
+        if ([301, 302, 303, 307, 308].includes(res.statusCode || 0) && res.headers.location) { res.resume(); return get(new URL(res.headers.location, u).href, redirects + 1) }
+        if (res.statusCode !== 200) { res.resume(); return fail(new Error(`Download returned HTTP ${res.statusCode}`)) }
+        const total = Number(res.headers['content-length']) || 0; let got = 0;
+        const out = fs.createWriteStream(tmp); res.on('data', d => { got += d.length; if (total) progress(`${stage} · ${Math.floor(got / total * 100)}%`) });
+        res.on('error', fail); out.on('error', fail); out.on('finish', () => {
+          out.close(() => {
+            if (cancelled) return fail(new Error('Cancelled'));
+            fs.renameSync(tmp, dest); settled = true; resolve();
+          });
+        }); res.pipe(out);
+      });
+      req.on('error', fail);
+    };
+    child = { kill: () => req?.destroy(new Error('Cancelled')) } as any;
+    get(url);
+  });
+}
+
+async function setupLinux() {
+  cancelled = false; fs.mkdirSync(home(), { recursive: true }); fs.mkdirSync(path.dirname(model()), { recursive: true });
+  try {
+    if (!engineStatus()) {
+      const cmake = findTool('cmake');
+      if (!cmake) throw new Error('CMake was not found. Install cmake and build-essential (e.g. sudo apt install cmake build-essential), then try again.');
+      const cxx = findTool('g++') || findTool('clang++') || findTool('c++');
+      if (!cxx) throw new Error('A C++ compiler was not found. Install build-essential (e.g. sudo apt install build-essential), then try again.');
+      progress('Checking build tools…');
+      fs.rmSync(source(), { recursive: true, force: true });
+      const git = findTool('git');
+      if (git) {
+        await run(git, ['clone', '--depth', '1', '--branch', VERSION, 'https://github.com/ggml-org/whisper.cpp.git', source()], 'Downloading whisper.cpp');
+      } else {
+        const tar = findTool('tar');
+        if (!tar) throw new Error('Neither git nor tar was found to download whisper.cpp.');
+        const archive = path.join(home(), `whisper-${VERSION}.tar.gz`);
+        try {
+          await downloadRaw(`https://github.com/ggml-org/whisper.cpp/archive/refs/tags/${VERSION}.tar.gz`, archive, 'Downloading whisper.cpp');
+          const stage = fs.mkdtempSync(path.join(home(), 'src-'));
+          try {
+            await run(tar, ['-xzf', archive, '-C', stage], 'Unpacking whisper.cpp');
+            const dir = fs.readdirSync(stage).find(d => fs.statSync(path.join(stage, d)).isDirectory());
+            if (!dir) throw new Error('Unpacked whisper.cpp archive was empty');
+            fs.renameSync(path.join(stage, dir), source());
+          } finally { fs.rmSync(stage, { recursive: true, force: true }) }
+        } finally { fs.rmSync(archive, { force: true }) }
+      }
+      const useCuda = !!(findTool('nvcc') && fs.existsSync('/dev/nvidia0'));
+      const useVulkan = !useCuda && !!(findTool('glslc') && fs.existsSync('/usr/include/vulkan/vulkan.h'));
+      const backend = useCuda ? 'cuda' : useVulkan ? 'vulkan' : 'cpu';
+      const gpuFlags = useCuda ? ['-DGGML_CUDA=ON'] : useVulkan ? ['-DGGML_VULKAN=ON'] : [];
+      const cfgStage = backend === 'cpu' ? 'Configuring Whisper' : `Configuring Whisper (${backend})`;
+      await run(cmake, ['-S', source(), '-B', path.join(source(), 'build'), '-DCMAKE_BUILD_TYPE=Release', '-DBUILD_SHARED_LIBS=OFF', ...gpuFlags, '-DWHISPER_BUILD_TESTS=OFF', '-DWHISPER_BUILD_EXAMPLES=ON', '-DWHISPER_BUILD_SERVER=OFF'], cfgStage);
+      await run(cmake, ['--build', path.join(source(), 'build'), '--config', 'Release', '--target', 'whisper-cli', '-j', String(Math.max(2, Math.min(6, os.cpus().length - 2)))], 'Building Whisper');
+      if (!engineStatus()) throw new Error('The Whisper build did not produce whisper-cli');
+      try { fs.writeFileSync(backendFile(), backend) } catch { /* marcação opcional */ }
+    }
+    if (!modelStatus()) await download(MODEL_URL, model(), 'Downloading the 550 MB Whisper model', 'sha1', MODEL_SHA1);
+    progress(backendName() === 'cpu' ? 'Whisper is ready' : 'Whisper is ready · graphics card');
+    return status();
+  } catch (e) {
+    if (cancelled || (e as Error)?.message === 'Cancelled') throw new AvantikError('WHI-001', 'Setup cancelled');
+    const code = String((e as Error)?.message || '').includes('download') || String((e as Error)?.message || '').includes('checksum') ? 'WHI-003' : 'WHI-001';
+    throw AvantikError.from(e, code);
+  } finally { child = null; progress(''); }
+}
+
 async function setup() {
   if (WIN) return setupWin();
+  if (LINUX) return setupLinux();
   cancelled = false; fs.mkdirSync(home(), { recursive: true }); fs.mkdirSync(path.dirname(model()), { recursive: true });
   try {
     if (!engineStatus()) {

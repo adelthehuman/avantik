@@ -29,7 +29,7 @@ const STORES = (): [Store, string, string][] => [
   ['previews', 'Preview copies', 'Light copies, thumbnails, waveforms and extracted sound used to play the timeline. They are made again when you play.'],
   ['voice', 'Voice isolation', 'Separated voice and background sound. Made again when a clip with Voice on needs them.'],
   ['masks', 'Person masks', 'Background removal masks. Clips with Person turned on lose the cutout until you make the mask again.'],
-  ['flow', 'Optical flow', api.isWin() ? 'Interpolated 2× frames made by the local RIFE AI model for smooth slow motion. Made again when a clip needs them.' : 'Interpolated 2× frames made by Apple Vision for smooth slow motion. Made again when a clip needs them.'],
+  ['flow', 'Optical flow', !api.isMac() ? 'Interpolated 2× frames made by the local RIFE AI model for smooth slow motion. Made again when a clip needs them.' : 'Interpolated 2× frames made by Apple Vision for smooth slow motion. Made again when a clip needs them.'],
   ['reverses', 'Reversed clips', 'Cached reversed video and audio clips.'],
   ['upscales', 'Upscaled media', 'Cached 2× and 4× upscaled images and videos.'],
   ['packages', 'Unpacked packages', 'Media from .avntk packages opened in older versions. A package now becomes a regular project with its own folder.'],
@@ -41,8 +41,8 @@ const STORES = (): [Store, string, string][] => [
 ];
 const MODELS = (): [Store, string, string][] => [
   ['model', 'Whisper model', 'large-v3-turbo, used for Whisper captions. Downloaded again the next time you generate captions.'],
-  ['engine', 'Whisper engine', api.isWin() ? 'whisper.cpp engine for Windows. Downloaded again the next time you generate captions.' : 'whisper.cpp built for this Mac, and CMake if it was downloaded. Built again the next time you generate captions.'],
-  ...(api.isWin() ? [['aiModels', 'Local AI models', 'Offline ONNX models for person cutout, voice isolation, face/object tracking and optical flow. Downloaded again when needed.'] as [Store, string, string]] : []),
+  ['engine', 'Whisper engine', api.isWin() ? 'whisper.cpp engine for Windows. Downloaded again the next time you generate captions.' : api.isLinux() ? 'whisper.cpp built for this PC. Built again the next time you generate captions.' : 'whisper.cpp built for this Mac, and CMake if it was downloaded. Built again the next time you generate captions.'],
+  ...(!api.isMac() ? [['aiModels', 'Local AI models', 'Offline ONNX models for person cutout, voice isolation, face/object tracking and optical flow. Downloaded again when needed.'] as [Store, string, string]] : []),
 ];
 const CLEAR_ALL = 'This deletes everything listed under Storage. Preview copies, voice isolation and optical flow are made again when needed.';
 const CLEAR_LOST = 'This cannot be undone for recovery backups, extracted frames and person masks. Projects that use reversed clips, upscaled media or an open .avntk package will show missing media.';
@@ -95,7 +95,7 @@ export function openSettings(X: Ctx) {
   // onde os projetos novos são salvos: cada um ganha uma pasta com o nome dele ali dentro
   const locBox = el('div', 'stores'), locRow = el('div', 'store'), locTxt = el('div'), locAt = el('p', 'path'), locActs = el('div', 'acts sm'), locWarn = el('p', 'hint', 'This folder was not found. Connect the disk or choose another folder.');
   const locPick = el('button', '', 'Choose folder…') as HTMLButtonElement, locDef = el('button', '', 'Use default') as HTMLButtonElement; locAt.setAttribute('translate', 'no'); locWarn.hidden = true;
-  const showLoc = async () => { try { const r = await api.projectsLoc(); locAt.textContent = r.dir.replace(/^\/Users\/[^/]+/, '~'); locDef.hidden = !r.custom; locWarn.hidden = !r.gone } catch (e) { showError(e, 'APP-004') } };
+  const showLoc = async () => { try { const r = await api.projectsLoc(); locAt.textContent = r.dir.replace(/^\/(?:Users|home)\/[^/]+/, '~'); locDef.hidden = !r.custom; locWarn.hidden = !r.gone } catch (e) { showError(e, 'APP-004') } };
   locPick.onclick = async () => { try { if (await api.pickProjectsDir()) X.toast('New projects will be saved there') } catch (e) { showError(e, 'APP-004') } await showLoc() };
   locDef.onclick = async () => { try { await api.resetProjectsDir() } catch (e) { showError(e, 'APP-004') } await showLoc() };
   locActs.append(locPick, locDef); locTxt.append(el('b', '', 'Save projects in'), el('p', 'hint', 'Each new project gets its own folder here. Projects you already have stay where they are.'), locAt, locWarn, locActs); locRow.append(locTxt); locBox.append(locRow);
@@ -194,7 +194,7 @@ export function openSettings(X: Ctx) {
   };
 
   // ---------- atalhos de teclado personalizáveis ----------
-  const isWin = api.isWin();
+  const nonMac = !api.isMac();
   const kbWrap = el('div');
   const kbHint = el('p', 'hint', 'Click any shortcut and press a new key combination. Press Esc to cancel.');
   const kbList = el('div', 'kb-list');
@@ -231,7 +231,7 @@ export function openSettings(X: Ctx) {
       const lbl = el('span', 'kb-lbl', s.label);
       const isRec = recordingId === s.id;
       const custom = isCustomBinding(s.id);
-      const btn = el('button', `kb-key${custom ? ' custom' : ''}${isRec ? ' rec' : ''}`, isRec ? 'Press keys…' : formatCombo(getBinding(s.id), isWin)) as HTMLButtonElement;
+      const btn = el('button', `kb-key${custom ? ' custom' : ''}${isRec ? ' rec' : ''}`, isRec ? 'Press keys…' : formatCombo(getBinding(s.id), nonMac)) as HTMLButtonElement;
       btn.type = 'button';
       btn.title = isRec ? 'Press keys… (Esc to cancel)' : 'Click to change shortcut';
       btn.onclick = () => {
@@ -271,7 +271,7 @@ export function openSettings(X: Ctx) {
   roDet.className = 'kb-ro';
   const roSum = el('summary', '', 'System & mouse shortcuts');
   const roDl = el('dl', 'keys');
-  const mod = isWin ? 'Ctrl+' : '⌘', sh = isWin ? 'Shift+' : '⇧', al = isWin ? 'Alt+' : '⌥';
+  const mod = nonMac ? 'Ctrl+' : '⌘', sh = nonMac ? 'Shift+' : '⇧', al = nonMac ? 'Alt+' : '⌥';
   const fixed: [string, string][] = [
     [`${mod}Z / ${sh}${mod}Z`, 'Undo and redo'],
     [`${mod}C ${mod}X ${mod}V`, 'Copy, cut and paste clips at the playhead'],

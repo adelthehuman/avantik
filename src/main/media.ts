@@ -14,13 +14,16 @@ import { setFFmpeg } from './log';
 // O app traz o próprio ffmpeg (LGPL, feito por ffmpeg/build.sh); o do sistema fica de reserva.
 // AVANTIK_FFMPEG=sistema ou =embutido usa só um dos dois, para testes.
 const ONLY = process.env.AVANTIK_FFMPEG || '';
+const MAC = process.platform === 'darwin';
 const WIN = process.platform === 'win32';
+const LINUX = process.platform === 'linux';
 const exe = (name: string) => WIN && !name.endsWith('.exe') ? name + '.exe' : name;
 const hideWin = WIN ? { windowsHide: true as const } : {};
 const OURS = ONLY === 'sistema' ? [] : [path.join(process.resourcesPath || '', 'ffmpeg'), path.join(__dirname, '../ffmpeg/bin')];
 function systemDirs(): string[] {
   if (ONLY === 'embutido') return [];
-  if (!WIN) return ['/opt/homebrew/bin', '/usr/local/bin', '/usr/bin'];
+  if (MAC) return ['/opt/homebrew/bin', '/usr/local/bin', '/usr/bin'];
+  if (LINUX) return [...new Set([...(process.env.PATH || '').split(path.delimiter), '/usr/local/bin', '/usr/bin', '/bin', '/snap/bin'].filter(d => d && path.isAbsolute(d)))];
   const extra = [
     process.env.ProgramData && path.join(process.env.ProgramData, 'chocolatey', 'bin'),
     process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'Microsoft', 'WinGet', 'Links'),
@@ -43,66 +46,103 @@ export function softFFmpeg() {
   return soft;
 }
 type GpuVendor = 'amd' | 'nvidia' | 'intel' | 'other';
-type HwKind = 'amf' | 'nvenc' | 'qsv' | 'mf';
+type HwKind = 'amf' | 'nvenc' | 'qsv' | 'mf' | 'vaapi';
 let gpu: GpuVendor | undefined;
 export function gpuVendor(): GpuVendor {
   if (gpu) return gpu;
   gpu = 'other';
-  if (!WIN) return gpu;
-  try {
-    const names = execFileSync('powershell.exe', ['-NoProfile', '-Command', '(Get-CimInstance Win32_VideoController).Name'], { encoding: 'utf8', timeout: 15000, ...hideWin }).toLowerCase();
-    gpu = /radeon|\bamd\b/.test(names) ? 'amd' : /nvidia|geforce|quadro/.test(names) ? 'nvidia' : /\bintel\b|\barc\b|\buhd\b|\biris\b/.test(names) ? 'intel' : 'other';
-  } catch (e) { note(e, 'APP-003') }
+  if (WIN) {
+    try {
+      const names = execFileSync('powershell.exe', ['-NoProfile', '-Command', '(Get-CimInstance Win32_VideoController).Name'], { encoding: 'utf8', timeout: 15000, ...hideWin }).toLowerCase();
+      gpu = /radeon|\bamd\b/.test(names) ? 'amd' : /nvidia|geforce|quadro/.test(names) ? 'nvidia' : /\bintel\b|\barc\b|\buhd\b|\biris\b/.test(names) ? 'intel' : 'other';
+    } catch (e) { note(e, 'APP-003') }
+  } else if (LINUX) {
+    try {
+      const cards = fs.readdirSync('/sys/class/drm').filter(d => /^card\d+$/.test(d));
+      const vendors = new Set<string>();
+      for (const c of cards) {
+        try { vendors.add(fs.readFileSync(`/sys/class/drm/${c}/device/vendor`, 'utf8').trim().toLowerCase()) } catch { /* placa virtual sem arquivo vendor */ }
+      }
+      if (vendors.has('0x10de')) gpu = 'nvidia';
+      else if (vendors.has('0x1002')) gpu = 'amd';
+      else if (vendors.has('0x8086')) gpu = 'intel';
+    } catch { /* sem sysfs drm */ }
+  }
   return gpu;
 }
-const HW_ORDER: Record<GpuVendor, HwKind[]> = { amd: ['amf', 'qsv', 'nvenc', 'mf'], nvidia: ['nvenc', 'amf', 'qsv', 'mf'], intel: ['qsv', 'amf', 'nvenc', 'mf'], other: ['amf', 'qsv', 'nvenc', 'mf'] };
-const HW_NAME: Record<HwKind, (c: 'h264' | 'hevc') => string> = { amf: c => c + '_amf', nvenc: c => c + '_nvenc', qsv: c => c + '_qsv', mf: c => c + '_mf' };
+let vaDev: string | null | undefined;
+function vaapiDevice(): string | null {
+  if (vaDev !== undefined) return vaDev;
+  vaDev = null;
+  if (!LINUX) return null;
+  try {
+    const dev = fs.readdirSync('/dev/dri').filter(d => /^renderD\d+$/.test(d)).sort()[0];
+    if (dev) vaDev = path.join('/dev/dri', dev);
+  } catch { /* sem dispositivo DRM render */ }
+  return vaDev;
+}
+const HW_ORDER_WIN: Record<GpuVendor, HwKind[]> = { amd: ['amf', 'qsv', 'nvenc', 'mf'], nvidia: ['nvenc', 'amf', 'qsv', 'mf'], intel: ['qsv', 'amf', 'nvenc', 'mf'], other: ['amf', 'qsv', 'nvenc', 'mf'] };
+const HW_ORDER_LINUX: Record<GpuVendor, HwKind[]> = { nvidia: ['nvenc', 'vaapi'], amd: ['vaapi'], intel: ['vaapi', 'qsv'], other: ['nvenc', 'vaapi', 'qsv'] };
+const HW_NAME: Record<HwKind, (c: 'h264' | 'hevc') => string> = { amf: c => c + '_amf', nvenc: c => c + '_nvenc', qsv: c => c + '_qsv', mf: c => c + '_mf', vaapi: c => c + '_vaapi' };
 const WIN_CRF: Record<'h264' | 'hevc', Record<string, number>> = { h264: { baixa: 28, media: 23, alta: 18, maxima: 13 }, hevc: { baixa: 30, media: 26, alta: 21, maxima: 16 } };
 const MFQ: Record<string, number> = { baixa: 40, media: 55, alta: 68, maxima: 82 };
 const probedEnc = new Map<string, boolean>();
 function probeEnc(name: string): boolean {
   const hit = probedEnc.get(name); if (hit !== undefined) return hit;
   try {
-    execFileSync(FFMPEG, ['-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=black:s=256x256:r=30:d=0.1', '-frames:v', '2', '-c:v', name, '-b:v', '1M', '-f', 'null', '-'], { timeout: 30000, stdio: 'ignore', ...hideWin });
+    if (name.endsWith('_vaapi')) {
+      const dev = vaapiDevice();
+      if (!dev) { probedEnc.set(name, false); return false }
+      execFileSync(FFMPEG, ['-hide_banner', '-loglevel', 'error', '-vaapi_device', dev, '-f', 'lavfi', '-i', 'color=black:s=256x256:r=30:d=0.1', '-vf', 'format=nv12,hwupload', '-frames:v', '2', '-c:v', name, '-qp', '24', '-f', 'null', '-'], { timeout: 30000, stdio: 'ignore' });
+    } else {
+      execFileSync(FFMPEG, ['-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=black:s=256x256:r=30:d=0.1', '-frames:v', '2', '-c:v', name, '-b:v', '1M', '-f', 'null', '-'], { timeout: 30000, stdio: 'ignore', ...hideWin });
+    }
     probedEnc.set(name, true);
   } catch (e) { note(e, 'APP-003'); probedEnc.set(name, false) }
   return probedEnc.get(name)!;
 }
 function hwKind(codec: 'h264' | 'hevc'): HwKind | null {
-  if (!WIN) return null;
-  for (const k of HW_ORDER[gpuVendor()]) if (probeEnc(HW_NAME[k](codec))) return k;
+  if (MAC) return null;
+  const order = WIN ? HW_ORDER_WIN[gpuVendor()] : HW_ORDER_LINUX[gpuVendor()];
+  for (const k of order) if (probeEnc(HW_NAME[k](codec))) return k;
   return null;
 }
-export function codecArgs(codec: 'h264' | 'hevc', q: string, gop?: number): string[] | null {
+export interface EncCfg { args: string[]; bin: string; inArgs?: string[]; vfSuffix?: string }
+export function codecArgs(codec: 'h264' | 'hevc', q: string, gop?: number): { args: string[]; inArgs?: string[]; vfSuffix?: string } | null {
   const kind = hwKind(codec); if (!kind) return null;
   const Q = String(WIN_CRF[codec][q] ?? WIN_CRF[codec].alta), name = HW_NAME[kind](codec), g = gop != null ? ['-g', String(gop)] : [];
   if (kind === 'amf') {
     const qual = q === 'maxima' ? 'quality' : q === 'baixa' ? 'speed' : 'balanced';
-    return ['-c:v', name, '-usage', 'transcoding', '-quality', qual, '-rc', 'cqp', '-qp_i', Q, '-qp_p', Q, ...g];
+    return { args: ['-c:v', name, '-usage', 'transcoding', '-quality', qual, '-rc', 'cqp', '-qp_i', Q, '-qp_p', Q, ...g] };
   }
-  if (kind === 'nvenc') return ['-c:v', name, '-preset', 'p4', '-rc', 'vbr', '-cq', Q, '-b:v', '0', ...g];
-  if (kind === 'qsv') return ['-c:v', name, '-global_quality', Q, ...g];
-  return ['-c:v', name, '-rate_control', 'quality', '-quality', String(MFQ[q] ?? MFQ.alta), ...g];
+  if (kind === 'nvenc') return { args: ['-c:v', name, '-preset', 'p4', '-rc', 'vbr', '-cq', Q, '-b:v', '0', ...g] };
+  if (kind === 'qsv') return { args: ['-c:v', name, '-global_quality', Q, ...g] };
+  if (kind === 'vaapi') {
+    const dev = vaapiDevice();
+    if (!dev) return null;
+    return { inArgs: ['-vaapi_device', dev], vfSuffix: ',format=nv12,hwupload', args: ['-c:v', name, '-qp', Q, ...g] };
+  }
+  return { args: ['-c:v', name, '-rate_control', 'quality', '-quality', String(MFQ[q] ?? MFQ.alta), ...g] };
 }
-export function winVideoArgs(codec: 'h264' | 'hevc', q: string, hw: boolean): { args: string[]; bin: string } | null {
+export function winVideoArgs(codec: 'h264' | 'hevc', q: string, hw: boolean): EncCfg | null {
   const crf = String(WIN_CRF[codec][q] ?? WIN_CRF[codec].alta);
   const softArgs = ['-c:v', codec === 'hevc' ? 'libx265' : 'libx264', '-crf', crf, '-preset', q === 'maxima' ? 'slow' : 'medium', ...(codec === 'hevc' ? ['-x265-params', 'log-level=error', '-tag:v', 'hvc1'] : [])];
   if (hw) {
-    const args = codecArgs(codec, q);
-    if (args) { if (codec === 'hevc') args.push('-tag:v', 'hvc1'); return { args, bin: FFMPEG } }
+    const cfg = codecArgs(codec, q);
+    if (cfg) { if (codec === 'hevc') cfg.args.push('-tag:v', 'hvc1'); return { ...cfg, bin: FFMPEG } }
   }
   const bin = softFFmpeg();
   if (bin) return { args: softArgs, bin };
   if (!hw) {
-    const args = codecArgs(codec, q);
-    if (args) { if (codec === 'hevc') args.push('-tag:v', 'hvc1'); return { args, bin: FFMPEG } }
+    const cfg = codecArgs(codec, q);
+    if (cfg) { if (codec === 'hevc') cfg.args.push('-tag:v', 'hvc1'); return { ...cfg, bin: FFMPEG } }
   }
   return null;
 }
-export function proxyH264(q = 'alta', gop = 15): { args: string[]; bin: string } {
-  if (!WIN) return { args: ['-c:v', 'h264_videotoolbox', '-q:v', '62', ...(gop ? ['-g', String(gop)] : [])], bin: FFMPEG };
+export function proxyH264(q = 'alta', gop = 15): EncCfg {
+  if (MAC) return { args: ['-c:v', 'h264_videotoolbox', '-q:v', '62', ...(gop ? ['-g', String(gop)] : [])], bin: FFMPEG };
   const hw = codecArgs('h264', q, gop || undefined);
-  if (hw) return { args: hw, bin: FFMPEG };
+  if (hw) return { ...hw, bin: FFMPEG };
   return { args: ['-c:v', 'libx264', '-crf', '21', '-preset', 'veryfast', ...(gop ? ['-g', String(gop)] : [])], bin: softFFmpeg() || FFMPEG };
 }
 
@@ -215,13 +255,14 @@ export async function playable(file: string, tell: (pct: number) => void = () =>
 async function encode(file: string, i: Info, out: string, keep: boolean, tell: (n: number) => void) {
   const tmp = out.replace(/(\.\w+)$/, '.parcial$1'), k = Math.min(1, 1080 / Math.min(i.w, i.h)), ev = (v: number) => Math.max(2, Math.round(v * k / 2) * 2);
   const h264 = i.video && !i.alpha ? proxyH264('alta', 15) : null;
-  const vid = !i.video ? ['-vn'] : ['-map', '0:V:0', '-vf', `${toRGB(i, ev(i.w), ev(i.h), 'bilinear')},scale=out_color_matrix=bt709:out_range=tv,setsar=1,format=${i.alpha ? 'yuva420p' : 'yuv420p'},setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709` /* sem isto o proxy herda a etiqueta HDR e o Chromium converte de novo */,
+  const vfTail = !keep && h264?.vfSuffix ? h264.vfSuffix : '';
+  const vid = !i.video ? ['-vn'] : ['-map', '0:V:0', '-vf', `${toRGB(i, ev(i.w), ev(i.h), 'bilinear')},scale=out_color_matrix=bt709:out_range=tv,setsar=1,format=${i.alpha ? 'yuva420p' : 'yuv420p'},setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709${vfTail}` /* sem isto o proxy herda a etiqueta HDR e o Chromium converte de novo */,
     ...(i.alpha ? ['-c:v', 'libvpx-vp9', '-crf', '28', '-b:v', '0', '-row-mt', '1', '-deadline', 'realtime', '-cpu-used', '6', '-auto-alt-ref', '0'] : h264!.args),
     '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-color_range', 'tv', '-fps_mode', 'passthrough'];
-  const args = ['-y', '-v', 'error', '-nostats', '-progress', 'pipe:1', ...decIn(i), '-i', file, ...vid, '-map', '0:a:0?', ...(i.alpha ? ['-c:a', 'libopus'] : ['-c:a', 'aac', '-b:a', '192k']), ...(i.alpha ? [] : ['-movflags', '+faststart']), tmp];
+  const args = ['-y', '-v', 'error', '-nostats', '-progress', 'pipe:1', ...(!keep && h264?.inArgs ? h264.inArgs : []), ...decIn(i), '-i', file, ...vid, '-map', '0:a:0?', ...(i.alpha ? ['-c:a', 'libopus'] : ['-c:a', 'aac', '-b:a', '192k']), ...(i.alpha ? [] : ['-movflags', '+faststart']), tmp];
   let bin = h264?.bin || FFMPEG;
   await new Promise<void>((res, rej) => {
-    if (keep && !WIN) { // proxy HDR: H.265 de 10 bits, sem mexer na cor
+    if (keep && MAC) { // proxy HDR: H.265 de 10 bits, sem mexer na cor
       const a = args.indexOf('-vf'), b = args.indexOf('-colorspace');
       args.splice(a, b - a, '-vf', `scale=${ev(i.w)}:${ev(i.h)}:flags=bilinear,setsar=1,format=p010le`, '-c:v', 'hevc_videotoolbox', '-profile:v', 'main10', '-q:v', '60', '-g', '15', '-tag:v', 'hvc1');
       args[args.indexOf('-colorspace') + 1] = 'bt2020nc'; args[args.indexOf('-color_primaries') + 1] = 'bt2020'; args[args.indexOf('-color_trc') + 1] = i.hdr === 'pq' ? 'smpte2084' : 'arib-std-b67';
@@ -297,9 +338,9 @@ export async function image(file: string): Promise<string> {
   if (/\.(png|jpe?g|gif|webp|svg|avif|bmp)$/i.test(file)) return file;
   const out = path.join(cache(), createHash('sha1').update('img|' + stamp(file)).digest('hex').slice(0, 20) + '.png');
   if (!fs.existsSync(out)) {
-    const conv = WIN
-      ? run(FFMPEG, ['-y', '-v', 'error', '-i', file, '-frames:v', '1', out]).then(() => { if (!fs.existsSync(out)) throw new AvantikError('MED-008', 'ffmpeg made no file') }, asMedia('MED-008'))
-      : run('/usr/bin/sips', ['-s', 'format', 'png', '--matchTo', '/System/Library/ColorSync/Profiles/sRGB Profile.icc', file, '--out', out]).then(() => { if (!fs.existsSync(out)) throw new AvantikError('MED-008', 'sips made no file') }, asMedia('MED-008')); // o sips às vezes falha e sai com sucesso
+    const conv = MAC
+      ? run('/usr/bin/sips', ['-s', 'format', 'png', '--matchTo', '/System/Library/ColorSync/Profiles/sRGB Profile.icc', file, '--out', out]).then(() => { if (!fs.existsSync(out)) throw new AvantikError('MED-008', 'sips made no file') }, asMedia('MED-008')) // o sips às vezes falha e sai com sucesso
+      : run(FFMPEG, ['-y', '-v', 'error', '-i', file, '-frames:v', '1', out]).then(() => { if (!fs.existsSync(out)) throw new AvantikError('MED-008', 'ffmpeg made no file') }, asMedia('MED-008'));
     await conv;
   }
   else { const n = new Date(); fs.utimesSync(out, n, n) }

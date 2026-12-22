@@ -44,7 +44,7 @@ function full(p: string, dir: string | null) {
   const f = p.trim().replace(/^~(?=[/\\])/, app.getPath('home')); if (!f || f.includes('\0')) throw new Refuse('The path is empty.');
   if (path.isAbsolute(f)) return path.normalize(f); if (!dir || f.includes('/') || f.includes('\\')) throw new Refuse(`"${p}" is not an absolute path.`); return path.join(dir, f);
 }
-const real = (f: string) => { try { return fs.realpathSync(f).toLowerCase() } catch { return path.normalize(f).toLowerCase() } }; // ainda não existe: compara o caminho como veio
+const real = (f: string) => { const p = (() => { try { return fs.realpathSync(f) } catch { return path.normalize(f) } })(); return process.platform === 'linux' ? p : p.toLowerCase() }; // ainda não existe: compara o caminho como veio
 /** confere onde gravar: pasta que existe, extensão certa, e nada é substituído sem a pessoa ter concordado */
 function target(a: any, exts: string[], dir: string, stem: string, keep: string[]): string {
   if (!a.path) { for (let i = 1; i < 10000; i++) { const f = path.join(dir, `${stem}${i > 1 ? ` (${i - 1})` : ''}.${exts[0]}`); if (!fs.existsSync(f)) return f } throw new Refuse('Too many files with that name already exist in the folder.') }

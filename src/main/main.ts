@@ -37,6 +37,9 @@ import { clearSfxCache, ensureSfxFile, isAllowedSfxUrl, listOfflineSfx, readSfxC
 // num editor, com vídeo, 3D e motion blur em tela Retina, o limite acompanha a memória do Mac.
 app.commandLine.appendSwitch('force-gpu-mem-available-mb', String(Math.round(Math.min(4096, Math.max(1024, os.totalmem() / 2 ** 20 / 5)))));
 if (process.platform === 'win32') app.setAppUserModelId('local.avantik');
+// No Linux (especialmente VMs ou drivers sem aceleração 3D), o Chromium 137+ bloqueia o fallback SwiftShader do WebGL 2 sem esta flag;
+// em máquinas com GPU real, o hardware continua sendo usado normalmente.
+if (process.platform === 'linux') app.commandLine.appendSwitch('enable-unsafe-swiftshader');
 
 const DIST = __dirname;
 const ROOT = path.join(DIST, '..');
@@ -193,6 +196,11 @@ function sameApp(pid: number) {
       const name = /^"([^"]+)"/.exec(out.trim())?.[1] || '';
       return name.toLowerCase() === path.basename(process.execPath).toLowerCase();
     }
+    if (process.platform === 'linux') {
+      try { return path.basename(fs.readlinkSync(`/proc/${pid}/exe`)) === path.basename(process.execPath) } catch { /* fallback para ps */ }
+      const who = execFileSync('ps', ['-p', String(pid), '-o', 'comm='], { encoding: 'utf8', timeout: 8000 }).trim();
+      return path.basename(who) === path.basename(process.execPath);
+    }
     const who = execFileSync('/bin/ps', ['-p', String(pid), '-o', 'comm='], { encoding: 'utf8', timeout: 8000 }).trim();
     return path.basename(who) === path.basename(process.execPath);
   } catch { return false } // o processo não existe mais: foi queda
@@ -215,9 +223,9 @@ handle('readAutosave', 'PRJ-006', (_e, file: string | null) => { const f = autoF
 /** a pasta padrão: "projects" ao lado do app (ou do código); sem ela, Documentos */
 function defaultProjectsDir() {
   const exeDir = path.dirname(process.execPath);
-  const dirs = process.platform === 'win32'
-    ? [path.join(exeDir, 'Projetos'), path.join(exeDir, 'projects'), path.join(ROOT, 'projects')]
-    : [path.resolve(process.execPath, '../../../../projects'), path.join(ROOT, 'projects')];
+  const dirs = process.platform === 'darwin'
+    ? [path.resolve(process.execPath, '../../../../projects'), path.join(ROOT, 'projects')]
+    : [path.join(exeDir, 'Projetos'), path.join(exeDir, 'projects'), path.join(ROOT, 'projects')];
   for (const d of dirs) if (fs.existsSync(d)) return d;
   return app.getPath('documents');
 }
@@ -525,9 +533,10 @@ handle('reverseMedia', 'MED-003', async (_e, file: string, start: number, dur: n
     if (isAudioOnly || !info.video) {
       args.push('-vn', '-af', 'areverse', '-c:a', 'aac', '-b:a', '256k', tmp);
     } else {
-      const enc = process.platform === 'win32' ? proxyH264('alta', 0) : { args: ['-c:v', 'h264_videotoolbox', '-q:v', '70'], bin: FFMPEG };
+      const enc = process.platform === 'darwin' ? { args: ['-c:v', 'h264_videotoolbox', '-q:v', '70'], bin: FFMPEG } : proxyH264('alta', 0);
       bin = enc.bin;
-      args.push('-vf', 'reverse', ...enc.args, '-pix_fmt', 'yuv420p', '-movflags', '+faststart');
+      if (enc.inArgs?.length) args.splice(3, 0, ...enc.inArgs);
+      args.push('-vf', `reverse${enc.vfSuffix || ''}`, ...enc.args, ...(enc.vfSuffix ? [] : ['-pix_fmt', 'yuv420p']), '-movflags', '+faststart');
       if (info.audio) args.push('-af', 'areverse', '-c:a', 'aac', '-b:a', '256k'); else args.push('-an');
       args.push(tmp);
     }
@@ -554,10 +563,10 @@ handle('upscaleMedia', 'MED-003', async (_e, file: string, kind: 'image' | 'vide
     const lim = Math.min(1, maxDim / Math.max(rawW, rawH));
     const tw = Math.max(2, Math.round(rawW * lim / 2) * 2), th = Math.max(2, Math.round(rawH * lim / 2) * 2);
     const vf = `scale=${tw}:${th}:flags=lanczos+accurate_rnd+full_chroma_int,cas=0.32`;
-    const enc = kind === 'video' && process.platform === 'win32' ? proxyH264('alta', 0) : { args: ['-c:v', 'h264_videotoolbox', '-q:v', '74'], bin: FFMPEG };
+    const enc = kind === 'video' ? (process.platform === 'darwin' ? { args: ['-c:v', 'h264_videotoolbox', '-q:v', '74'], bin: FFMPEG } : proxyH264('alta', 0)) : { args: [], bin: FFMPEG };
     const args = kind === 'image'
       ? ['-y', '-v', 'error', '-i', file, '-vf', vf, '-frames:v', '1', tmp]
-      : ['-y', '-v', 'error', '-i', file, '-vf', vf, ...enc.args, '-pix_fmt', 'yuv420p', '-c:a', 'copy', '-movflags', '+faststart', tmp];
+      : ['-y', '-v', 'error', ...(enc.inArgs || []), '-i', file, '-vf', `${vf}${enc.vfSuffix || ''}`, ...enc.args, ...(enc.vfSuffix ? [] : ['-pix_fmt', 'yuv420p']), '-c:a', 'copy', '-movflags', '+faststart', tmp];
     await new Promise<void>((res, rej) => {
       const ff = spawn(kind === 'image' ? FFMPEG : enc.bin, args, { windowsHide: process.platform === 'win32' }); let err = '';
       ff.stderr.on('data', b => err += b); ff.on('error', rej);
@@ -597,7 +606,7 @@ handle('storage', 'APP-008', async () => {
     logs: await logsSize(),
     model: await du(W.model),
     engine: (await Promise.all(W.engine.map(du))).reduce((a, b) => a + b, 0),
-    aiModels: process.platform === 'win32' ? await du(modelsDir()) : 0,
+    aiModels: process.platform !== 'darwin' ? await du(modelsDir()) : 0,
   };
 }, true);
 /** limpa uma parte de cada vez (ou todos os caches de uma vez com 'all'). busy: uma exportação ou o Whisper está usando agora */
@@ -760,10 +769,14 @@ export async function renderVideo(json: string, out: string, opts: ExportOpts, p
     st.closed.catch(() => { }); return st; // quem espera por closed recebe o erro
   };
   let venc: string[];
+  let vencIn: string[] = [];
+  let vencVf = '';
   let encBin: string | null;
-  if (process.platform === 'win32' && !pro) {
+  if (process.platform !== 'darwin' && !pro) {
     const wv = winVideoArgs(codec as 'h264' | 'hevc', q, chip);
     venc = wv ? wv.args : [];
+    vencIn = wv?.inArgs || [];
+    vencVf = wv?.vfSuffix || '';
     encBin = wv ? wv.bin : null;
   } else {
     venc = pro ? ['-c:v', 'prores_ks', '-profile:v', codec === 'prores4444' ? '4444' : q === 'baixa' ? 'lt' : q === 'media' ? 'standard' : 'hq', '-vendor', 'apl0']
@@ -805,7 +818,7 @@ export async function renderVideo(json: string, out: string, opts: ExportOpts, p
       let R = readers.get(c.id); if (R) return R;
       R = (async () => {
         const orig = P.media[c.media].path;
-        const useFlow = (process.platform === 'darwin' || process.platform === 'win32') && c.type === 'video' && !!c.p?.optFlow && (rate(c) < 1 - 1e-3 || hasRamp(c));
+        const useFlow = (process.platform === 'darwin' || process.platform === 'win32' || process.platform === 'linux') && c.type === 'video' && !!c.p?.optFlow && (rate(c) < 1 - 1e-3 || hasRamp(c));
         const fl = useFlow ? await buildFlow(orig, c.srcIn || 0, srcAt(c, c.dur)) : null;
         const file = fl ? fl.path : orig, off = fl ? fl.t0 : 0;
         const info = await probe(file), mx = (p: string) => Math.max(c.p[p], ...(c.kf?.[p] || []).map((k: any) => k.v)), startF = firstOf(c), left = Math.max(1 / fps, Math.min(span(c)[1], b / fps) - startF / fps);
@@ -821,9 +834,9 @@ export async function renderVideo(json: string, out: string, opts: ExportOpts, p
       const fi = c.p.freeze ? 0 : R.ramped ? Math.max(0, Math.floor((Math.max(0, srcAt(c, holdLt(c, i / fps, fps)) - off) - R.src0) * R.srcFps + 1e-4)) : Math.max(0, i - firstOf(c));
       return { w: R.w, h: R.h, yuv: R.yuv && { matrix: I.matrix, full: I.full, rot: I.rot, deep: I.pix.includes('10') }, hdr: I.hdr, data: await R.get(fi) };
     });
-    const ff = opts.still ? { code: null as number | null, err: '', closed: Promise.resolve(0), write: async (_: Uint8Array) => { }, finish() { }, kill() { } } : new Pipe(['-y', '-v', 'error', '-f', 'rawvideo', '-pix_fmt', 'bgra', '-s', `${W}x${H}`, '-r', String(fps), '-i', '-',
+    const ff = opts.still ? { code: null as number | null, err: '', closed: Promise.resolve(0), write: async (_: Uint8Array) => { }, finish() { }, kill() { } } : new Pipe(['-y', '-v', 'error', ...vencIn, '-f', 'rawvideo', '-pix_fmt', 'bgra', '-s', `${W}x${H}`, '-r', String(fps), '-i', '-',
       // converte com a matriz BT.709 e etiqueta o arquivo, para as cores não mudarem de um player para outro
-      '-vf', `scale=out_color_matrix=bt709:out_range=tv,format=${pix},setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709`, ...venc, ...tags, '-video_track_timescale', String(Math.round(fps * 1000)), partFile(idx)], { bin: encBin! }); procs.add(ff);
+      '-vf', `scale=out_color_matrix=bt709:out_range=tv,format=${pix},setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709${vencVf}`, ...venc, ...tags, '-video_track_timescale', String(Math.round(fps * 1000)), partFile(idx)], { bin: encBin! }); procs.add(ff);
     let busy: Promise<void> = Promise.resolve();
     try {
       for (let i = w0; i < b; i++) {
@@ -947,7 +960,7 @@ if (ri >= 0) {
   }).catch(x => { const e = note(x, 'EXP-002', 'error'); console.log(`\n${e.code} ${e.title}${e.about ? ': ' + e.about : ''}\n${e.text} ${e.hint}${e.detail ? '\n' + e.detail : ''}`); app.exit(1) });
   app.on('window-all-closed', () => { });
 } else {
-  if (process.platform === 'win32' && !process.env.EDITOR_TEST) {
+  if (process.platform !== 'darwin' && !process.env.EDITOR_TEST) {
     const openedProj = (args: string[]) => {
       for (const a of args) {
         if (!a || a.startsWith('-') || !/\.(json|avntk)$/i.test(a) || /\.autosave\.json$/i.test(a)) continue;

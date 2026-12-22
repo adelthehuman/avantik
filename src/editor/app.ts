@@ -708,7 +708,7 @@ $('#ov').addEventListener('pointerdown', e => {
   }
   if (h) { const c = cur(); if (c && !lockMsg(c)) startXf(e, c, h, Pp); return }
   const hits = hitsAt(Pp[0], Pp[1]); let c = hits[0] || null;
-  if (c && (e.shiftKey || e.metaKey || (api.isWin() && e.ctrlKey))) return toggleSel(c);
+  if (c && (e.shiftKey || e.metaKey || (!api.isMac() && e.ctrlKey))) return toggleSel(c);
   // clipe já selecionado, mesmo embaixo de outro: o clique para mover não troca a seleção
   const kept = hits.find(q => isSel(q.id));
   if (kept) { c = kept; if (picks().length > 1) { const top = picks().filter(a => a !== c && isDesc(P, c, a)).pop(); if (top && t >= top.start && t < top.start + top.dur) c = top } }
@@ -1244,7 +1244,7 @@ $('#rows').addEventListener('pointerdown', e => {
   const cl = tg.closest('.tc') as HTMLElement | null;
   if (!cl) { const R = tg.closest('.row[data-tr] .lab')?.parentElement; if (R) dragTrack(e, !!R.dataset.au, +R.dataset.tr!); else if (tg.closest('.lane')) { if (nearPlayhead(e.clientX) || e.altKey) { e.preventDefault(); scrub(e) } else marquee(e) } return }
   e.preventDefault(); const c = byId(P, cl.dataset.id); if (!c) return;
-  if (e.shiftKey || e.metaKey || (api.isWin() && e.ctrlKey)) return toggleSel(c);
+  if (e.shiftKey || e.metaKey || (!api.isMac() && e.ctrlKey)) return toggleSel(c);
   if (isSel(c.id) && picks().length > 1 && !tg.dataset.e && !tg.closest('.kd')) sel = c.id; else select(c.id);
   if (playing) pause(); if (locked(c)) return;
   const kd = tg.closest('.kd') as HTMLElement | null; if (kd) return dragKey(e, c, +kd.dataset.kt!);
@@ -1299,7 +1299,7 @@ function dragTrack(e: PointerEvent, au: boolean, i: number) {
 /** clique no vazio leva o cursor; arrastar seleciona os clipes tocados pelo retângulo */
 function marquee(e: PointerEvent) {
   e.preventDefault(); (document.activeElement as HTMLElement)?.blur?.();
-  const O = () => $('#inner').getBoundingClientRect(), o = O(), x0 = e.clientX - o.left, y0 = e.clientY - o.top, box = $('#marq'), keep = e.shiftKey || e.metaKey || (api.isWin() && e.ctrlKey) ? picks().map(c => c.id) : [];
+  const O = () => $('#inner').getBoundingClientRect(), o = O(), x0 = e.clientX - o.left, y0 = e.clientY - o.top, box = $('#marq'), keep = e.shiftKey || e.metaKey || (!api.isMac() && e.ctrlKey) ? picks().map(c => c.id) : [];
   const T = $$('.tc').filter(q => !q.closest('.row.lk')).map(q => { const b = q.getBoundingClientRect(); return { id: q.dataset.id!, l: b.left - o.left, r: b.right - o.left, t: b.top - o.top, b: b.bottom - o.top } });
   let moved = false, was = '';
   dragLoop(e, ev => {
@@ -1659,7 +1659,7 @@ function renderInsp() {
     const flowHint = busyFlow ? `Generating optical flow… ${flowRun!.pct}%`
       : c.p.optFlow && readyFlow ? 'Optical flow ready (2× frames). Preview and export use the same smooth frames.'
       : c.p.optFlow ? 'Optical flow enabled. Click Build optical flow if the clip was trimmed.'
-      : api.isWin() ? 'Uses a local RIFE AI model to synthesize intermediate frames for smooth 0.5x slow motion.'
+      : !api.isMac() ? 'Uses a local RIFE AI model to synthesize intermediate frames for smooth 0.5x slow motion.'
       : 'Uses Apple Vision to synthesize intermediate frames for smooth 0.5x slow motion.';
     h += speedHTML([c]) + (rate(c) !== 1 || hasRamp(c) ? chk('vari', 'Change pitch') : '')
       + (flowOn ? `<label class="f w"><span>Optical flow (0.5x)</span><input type="checkbox" id="optflow"${c.p.optFlow ? ' checked' : ''}></label>`
@@ -1714,7 +1714,7 @@ function renderInsp() {
   if ((c.type === 'video' || c.type === 'image') && api.hasLocalAi()) h += sec('Person', `<div class="f w"><label for="cutq">Quality</label><select id="cutq">${opt({ fast: 'Fast', balanced: 'Balanced', accurate: 'Accurate' }, c.p.cutQ || 'balanced')}</select></div>
     <div class="acts sm"><button id="cutgo" title="Click again to cancel">Make mask</button></div>
     <label class="f w"><span>Show only the person</span><input type="checkbox" id="cuton" disabled></label>
-    <p class="hint">${api.isWin()
+    <p class="hint">${!api.isMac()
       ? (c.type === 'image' ? 'Offline AI model. Pick a quality, then make one mask for this picture. Lengthening the clip does not build it again. Avantik stores a small mask, not a second picture. Fast is the quickest. Accurate keeps more hair and is slower. Preview and export use the same mask.' : 'Offline AI model. Pick a quality, then make the mask for the part of the file this clip uses. Extending the clip builds the new part. Avantik stores a small mask, not a second video. Fast is the quickest. Accurate keeps more hair and is slower. Preview and export use the same mask.')
       : (c.type === 'image' ? 'Uses Apple Vision. Pick a quality, then make one mask for this picture. Lengthening the clip does not build it again. Avantik stores a small mask, not a second picture. Fast is the quickest. Accurate keeps more hair and is slower. Preview and export use the same mask.' : 'Uses Apple Vision. Pick a quality, then make the mask for the part of the file this clip uses. Extending the clip builds the new part. Avantik stores a small mask, not a second video. Fast is the quickest. Accurate keeps more hair and is slower. Preview and export use the same mask.')}</p>`, openSecs.has('Person'));
   if (!au && !nu) {
@@ -2023,7 +2023,7 @@ function renderProject() {
     <div class="tbl"><table><thead><tr>${D.cols.map(c => `<th>${esc(c)}</th>`).join('')}</tr></thead><tbody>${D.rows.slice(0, 200).map((r, i) => `<tr data-row="${i}"${i === D.row ? ' class="on"' : ''}>${D.cols.map((_, j) => `<td>${esc(r[j] ?? '')}</td>`).join('')}</tr>`).join('')}</tbody></table></div>
     <p class="hint">Click a row to see it in the preview. Export video can make one video per row.</p><div class="acts"><button id="pcsv">Replace spreadsheet</button><button id="pcsvx">Remove</button></div>`
     : `<p class="hint">Import a spreadsheet and use {{column}} in text clips to make versions in bulk, like data-driven After Effects.</p><div class="acts"><button id="pcsv">Import CSV</button></div>`, openSecs.has('Data (CSV)'))}
-  ${sec('Fonts', `<p class="hint">${api.isWin() ? 'Fonts installed on this PC, plus 12 from Google, are already in the Font field of any text clip. Import .ttf, .otf or .woff files here when they are not installed.' : 'Fonts installed on this Mac, plus 12 from Google, are already in the Font field of any text clip. Import .ttf, .otf or .woff files here when they are not installed.'}</p>
+  ${sec('Fonts', `<p class="hint">${!api.isMac() ? 'Fonts installed on this PC, plus 12 from Google, are already in the Font field of any text clip. Import .ttf, .otf or .woff files here when they are not installed.' : 'Fonts installed on this Mac, plus 12 from Google, are already in the Font field of any text clip. Import .ttf, .otf or .woff files here when they are not installed.'}</p>
     ${(P.fonts || []).map((f, i) => `<div class="f w"><label>${esc(f.family)}</label><button data-rmfont="${i}">Remove</button></div>`).join('')}
     <div class="acts"><button id="pfont">Import font</button></div>`, openSecs.has('Fonts'))}
   ${sec('Project CSS', `<textarea class="code" id="pcss" placeholder=".clip { }  /* rules for the whole composition */">${esc(P.css || '')}</textarea>`, openSecs.has('Project CSS'))}
@@ -2491,9 +2491,9 @@ api.onVoiceProgress((file: string, n: number) => { for (const id of Object.keys(
 /** a linha de estado da seção Voice */
 function voiceHint() {
   const H = $('#vstat') as HTMLElement | null, c = cur(); if (!H || !c) return;
-  const id = c.media || '', s = id in voicePct ? (api.isWin() ? `Separating the voice locally… ${Math.round(voicePct[id] * 100)}%` : `Separating the voice on this Mac… ${Math.round(voicePct[id] * 100)}%`)
+  const id = c.media || '', s = id in voicePct ? (!api.isMac() ? `Separating the voice locally… ${Math.round(voicePct[id] * 100)}%` : `Separating the voice on this Mac… ${Math.round(voicePct[id] * 100)}%`)
     : voiceFail.has(id) && voiceOn(c) ? 'The voice could not be separated. The clip plays with its original sound.'
-    : api.isWin() ? 'Separated locally on this PC by an offline AI model, the first time it is used on a file. Captions from Whisper hear only the voice when Isolate voice is on.'
+    : !api.isMac() ? 'Separated locally on this PC by an offline AI model, the first time it is used on a file. Captions from Whisper hear only the voice when Isolate voice is on.'
     : 'Separated on this Mac by Apple voice isolation, the first time it is used on a file. Captions from Whisper hear only the voice when Isolate voice is on.';
   const T = tr(s); if (H.textContent !== T) H.textContent = T; // já na língua da tela: comparar com o inglês reescreveria a cada vez
 }
@@ -3207,8 +3207,8 @@ $('#bscript').onclick = () => flipSide('script'); $('#scrc').onclick = () => fli
 $('#bsfx').onclick = () => showSfx(); $('#sfxc').onclick = () => showSfx(false);
 /** atualiza dicas de atalho dos botões da barra com base nos atalhos atuais */
 function updShortcutTips() {
-  const isWin = api.isWin();
-  const fmt = (id: Parameters<typeof getBinding>[0]) => formatCombo(getBinding(id), isWin);
+  const nonMac = !api.isMac();
+  const fmt = (id: Parameters<typeof getBinding>[0]) => formatCombo(getBinding(id), nonMac);
   const bf = $('#bfind'); if (bf) bf.title = `${tr('Search assets')} (${fmt('search')})`;
   const bs = $('#bselect'); if (bs) bs.title = `${tr('Selection tool')} (${fmt('toolSelect')})`;
   const bb = $('#bblade'); if (bb) bb.title = `${tr('Blade tool')} (${fmt('toolBlade')})`;
@@ -3647,7 +3647,7 @@ async function whisperCaptions() {
   const form = document.createElement('div'); form.className = 'f w';
   const l1 = document.createElement('label'); l1.textContent = 'Source'; form.append(l1, sourceSel);
   const l2 = document.createElement('label'); l2.textContent = 'Spoken language'; form.append(l2, language);
-  const privacy = document.createElement('p'); privacy.className = 'hint'; privacy.textContent = api.isWin() ? 'Audio is transcribed locally on this PC and is never uploaded. Entire project skips muted tracks/clips and transcribes each source file only once. The first time, the app downloads a roughly 550 MB model.' : 'Audio is transcribed on this Mac and is never uploaded. Entire project skips muted tracks/clips and transcribes each source file only once. The first time, the app downloads a roughly 550 MB model.';
+  const privacy = document.createElement('p'); privacy.className = 'hint'; privacy.textContent = !api.isMac() ? 'Audio is transcribed locally on this PC and is never uploaded. Entire project skips muted tracks/clips and transcribes each source file only once. The first time, the app downloads a roughly 550 MB model.' : 'Audio is transcribed on this Mac and is never uploaded. Entire project skips muted tracks/clips and transcribes each source file only once. The first time, the app downloads a roughly 550 MB model.';
   dialog('Generate captions', [form, privacy], [['Cancel', closeDlg], ['Continue', () => {
     const target = sourceSel.value === 'all' ? projClips : [all[+sourceSel.value]];
     const lang = language.value;
@@ -3677,7 +3677,9 @@ async function runWhisper(targets: Clip[], lang: string, then: (T: Clip[], lang:
     if (!s.ready) {
       const info = document.createElement('p'); info.textContent = api.isWin()
         ? `${s.modelName}. The audio stays on this PC. ${s.engine ? 'Setup downloads the model once.' : 'Setup downloads whisper.cpp (with GPU acceleration when available) and the model once.'}`
-        : `${s.modelName}. The audio stays on this Mac. ${s.engine ? 'Setup downloads the model once.' : 'Setup builds whisper.cpp with Metal acceleration, then downloads the model once.'}`;
+        : api.isLinux()
+          ? `${s.modelName}. The audio stays on this PC. ${s.engine ? 'Setup downloads the model once.' : 'Setup builds whisper.cpp locally (with GPU acceleration when available), then downloads the model once.'}`
+          : `${s.modelName}. The audio stays on this Mac. ${s.engine ? 'Setup downloads the model once.' : 'Setup builds whisper.cpp with Metal acceleration, then downloads the model once.'}`;
       dialog('Set up local Whisper?', [info], [['Cancel', closeDlg], ['Set up Whisper', () => {
         const done = whisperProgressDialog('Setting up Whisper', 'Preparing the local engine…');
         void api.whisperSetup().then(async () => { done(); await then(targets, lang) }).catch(e => { done(); if (!whisperWasCancelled(e)) showError(e, 'WHI-001') });
@@ -3829,7 +3831,7 @@ async function exportVideo() {
   ${fld('x_fps', 'Frames/s', `<select id="x_fps"><option value="0">Same as project (${R.fps})</option>${[24, 25, 30, 50, 60].filter(n => n !== R.fps).map(n => `<option${n === o.fps ? ' selected' : ''}>${n}</option>`).join('')}</select>`)}
   ${fld('x_codec', 'Format', `<select id="x_codec">${opt(Object.fromEntries(Object.entries(CODECS).map(([k, v]) => [k, v[0]])), o.codec)}</select>`)}
   ${fld('x_q', 'Quality', `<select id="x_q">${opt(QUAL, o.quality)}</select>`)}
-  <label class="opt" id="x_hwl"><input type="checkbox" id="x_hw"${o.hw ? ' checked' : ''}> ${api.isWin() ? 'Encode with the graphics card (much faster; turn off for the finest quality)' : "Encode with the Mac's chip (much faster; turn off for the finest quality)"}</label>
+  <label class="opt" id="x_hwl"><input type="checkbox" id="x_hw"${o.hw ? ' checked' : ''}> ${!api.isMac() ? 'Encode with the graphics card (much faster; turn off for the finest quality)' : "Encode with the Mac's chip (much faster; turn off for the finest quality)"}</label>
   ${D ? `<label class="opt"><input type="checkbox" id="xrows"> One video for each spreadsheet row (${D.rows.length})</label>` : ''}${nst.depth() ? '<p class="hint">The whole project is exported, not only the open nest.</p>' : ''}<p id="x_info"></p>`;
   const V = (id: string) => ($('#' + id) as HTMLSelectElement).value;
   /** bytes estimados. H.264 em bits por pixel; ProRes a partir de 1080p a 24 quadros/s. Sem vídeo nem áudio, o som conta zero */
@@ -3852,7 +3854,7 @@ async function exportVideo() {
     const perRow = !!($('#xrows') as HTMLInputElement | null)?.checked, out = await api.chooseOut(CODECS[o.codec][1], perRow, projectStem(), projectDir()); if (!out) return;
     const rows = perRow ? D!.rows.map((_, i) => i) : undefined, J = runExport(o, out, rows); await J.end;
     if (J.state === 'failed') return showError(J.e, 'EXP-002'); if (J.state === 'canceled') return toast('Export canceled');
-    dialog('Video ready', [`<p>${esc(rows && rows.length > 1 ? `${rows.length} videos in ${out}` : J.out)}</p><p>${J.info}</p>`], [[api.isWin() ? 'Show in Explorer' : 'Show in Finder', () => { api.reveal(J.out); closeDlg() }], ['Close', closeDlg, true]]);
+    dialog('Video ready', [`<p>${esc(rows && rows.length > 1 ? `${rows.length} videos in ${out}` : J.out)}</p><p>${J.info}</p>`], [[api.isWin() ? 'Show in Explorer' : api.isMac() ? 'Show in Finder' : 'Show in Files', () => { api.reveal(J.out); closeDlg() }], ['Close', closeDlg, true]]);
     for (const n of J.warn) showError('the image did not decode', 'EXP-010', n);
   }, true]]);
   for (const id of ['x_res', 'x_fps', 'x_codec', 'x_q', 'x_hw']) $('#' + id).onchange = upd; const xr = $('#xrows'); if (xr) xr.onchange = upd; upd();
@@ -4074,7 +4076,7 @@ function openMenu(x: number, y: number, items: MenuItem[]) {
   for (const it of items) {
     if (it === 'sep') { M.insertAdjacentHTML('beforeend', '<hr>'); continue }
     const b = document.createElement('button'); b.type = 'button'; b.setAttribute('role', 'menuitem');
-    const kbd = it.kbd && api.isWin() ? it.kbd.replace(/⇧⌘/g, 'Ctrl+Shift+').replace(/⌘/g, 'Ctrl+').replace(/⇧⌥/g, 'Alt+Shift+').replace(/⌥/g, 'Alt+').replace(/⇧/g, 'Shift+') : it.kbd;
+    const kbd = it.kbd && !api.isMac() ? it.kbd.replace(/⇧⌘/g, 'Ctrl+Shift+').replace(/⌘/g, 'Ctrl+').replace(/⇧⌥/g, 'Alt+Shift+').replace(/⌥/g, 'Alt+').replace(/⇧/g, 'Shift+') : it.kbd;
     b.innerHTML = `${esc(it.label)}${kbd ? `<kbd>${esc(kbd)}</kbd>` : ''}`;
     b.onclick = () => { closeMenu(); it.run() }; M.append(b);
   }
@@ -4101,7 +4103,7 @@ function clipMenu(e: MouseEvent, c: Clip) {
     { label: 'Duplicate forward', kbd: '⌘D', run: () => dup('forward') },
     { label: 'Duplicate to layer', kbd: '⇧⌘D', run: () => dup('layer') },
     'sep',
-    ...(inside ? [{ label: 'Split at playhead', kbd: formatCombo(getBinding('split'), api.isWin()), run: () => split() } as MenuItem] : []),
+    ...(inside ? [{ label: 'Split at playhead', kbd: formatCombo(getBinding('split'), !api.isMac()), run: () => split() } as MenuItem] : []),
     { label: 'Delete', kbd: 'Delete', run: () => del(false) },
     { label: 'Ripple delete', kbd: '⇧Delete', run: () => del(true) },
     ...(c.type === 'video' ? [(c.p.mute
@@ -4166,7 +4168,7 @@ function mediaMenu(e: MouseEvent, id: string) {
     { label: `Remove ${ids.length} items from media bin`, run: () => rmMedia(ids) },
   ] : [
     { label: 'Add to timeline', kbd: 'Enter', run: () => { void useMedia(id) } },
-    ...(m.path ? [{ label: api.isWin() ? 'Reveal in Explorer' : 'Reveal in Finder', run: () => api.reveal(m.path!) } as MenuItem] : []),
+    ...(m.path ? [{ label: api.isWin() ? 'Reveal in Explorer' : api.isMac() ? 'Reveal in Finder' : 'Reveal in Files', run: () => api.reveal(m.path!) } as MenuItem] : []),
     ...(m.path && (m.kind === 'image' || m.kind === 'video' || m.kind === 'audio') ? [{ label: 'Add to Favorites', run: () => { void lib.addDropped([m.path!]) } } as MenuItem] : []),
     { label: 'Rename', run: () => { void renameMedia(id) } },
     { label: 'Show media information', run: () => { void mediaInfo(id) } },
