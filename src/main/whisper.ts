@@ -52,9 +52,9 @@ let child: ChildProcess | null = null;
 let cancelled = false;
 const progress = (s: string) => { const w = win(); if (w && !w.isDestroyed()) w.webContents.send('whisperProgress', s) };
 
-function run(bin: string, args: string[], stage: string): Promise<void> {
+function run(bin: string, args: string[], stage: string, cwd?: string): Promise<void> {
   return new Promise((resolve, reject) => {
-    const p = spawn(bin, args, { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: WIN }); child = p; let tail = '';
+    const p = spawn(bin, args, { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: WIN, ...(cwd ? { cwd } : {}) }); child = p; let tail = '';
     p.stderr.on('data', d => {
       const s = String(d); tail = (tail + s).slice(-5000);
       const pct = /(?:^|\s)(\d{1,3})%/.exec(s)?.[1]; progress(pct ? `${stage} · ${pct}%` : stage);
@@ -136,15 +136,34 @@ function findExe(dir: string): string | null {
   }
   return null;
 }
+const WIN_RT_DLLS = ['vcomp140.dll', 'msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll'];
+const WIN_VULKAN = { url: VULKAN_URL, sha: VULKAN_SHA256, backend: 'vulkan', label: 'graphics card' };
+const WIN_CPU = { url: CPU_URL, sha: CPU_SHA256, backend: 'cpu', label: 'CPU' };
 const hasVulkan = () => fs.existsSync(path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'vulkan-1.dll'));
-function cliOk(): Promise<boolean> {
+/** copia runtimes VC++/OpenMP embutidos no app para o bin/ do Whisper quando faltarem (CPU oficial usa VCOMP140) */
+function ensureWinRuntime(dest: string) {
+  const srcDir = path.join(process.resourcesPath || '', 'vcrt');
+  if (!fs.existsSync(srcDir) || !fs.existsSync(dest)) return;
+  const have = new Set(fs.readdirSync(dest).map(n => n.toLowerCase()));
+  for (const dll of WIN_RT_DLLS) {
+    if (have.has(dll)) continue;
+    const src = path.join(srcDir, dll);
+    if (fs.existsSync(src)) try { fs.copyFileSync(src, path.join(dest, dll)) } catch { /* sem permissão para copiar runtime */ }
+  }
+}
+function cliOk(backend?: string): Promise<boolean> {
   return new Promise(resolve => {
-    const p = spawn(cli(), ['-h'], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    const p = spawn(cli(), ['-h'], { cwd: path.dirname(cli()), windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
     let out = '';
     p.stdout.on('data', d => out += d);
     p.stderr.on('data', d => out += d);
     p.on('error', () => resolve(false));
-    p.on('close', () => resolve(/-dtw/.test(out) && /-ojf/.test(out) && /-nfa/.test(out)));
+    p.on('close', code => {
+      if (code !== 0 || !/-dtw/.test(out) || !/-ojf/.test(out) || !/-nfa/.test(out)) return resolve(false);
+      // Vulkan só quando o dispositivo padrão (0) é placa dedicada (uma: 0): o pacote Vulkan embute ggml-cpu com AVX-VNNI e falha em iGPUs antigas (uma: 1)
+      if (backend === 'vulkan') return resolve(/ggml_vulkan:\s*0\s*=.*\|\s*uma:\s*0\b/i.test(out));
+      resolve(true);
+    });
   });
 }
 async function installWinZip(zip: string, backend: string) {
@@ -154,13 +173,25 @@ async function installWinZip(zip: string, backend: string) {
     const exe = findExe(tmp);
     if (!exe) throw new Error('The Whisper download did not contain whisper-cli');
     const dest = path.join(home(), 'bin');
+    fs.rmSync(dest, { recursive: true, force: true });
     fs.mkdirSync(dest, { recursive: true });
     for (const n of fs.readdirSync(path.dirname(exe))) {
       const p = path.join(path.dirname(exe), n);
       if (fs.statSync(p).isFile() && /\.(exe|dll)$/i.test(n)) fs.copyFileSync(p, path.join(dest, n));
     }
+    ensureWinRuntime(dest);
     fs.writeFileSync(path.join(dest, 'backend.txt'), backend);
   } finally { fs.rmSync(tmp, { recursive: true, force: true }) }
+}
+async function installWinBackend(o: { url: string; sha: string; backend: string; label: string }) {
+  const zip = path.join(os.tmpdir(), `avantik-whisper-${o.backend}.zip`);
+  try {
+    await download(o.url, zip, `Downloading Whisper · ${o.label}`, 'sha256', o.sha);
+    await installWinZip(zip, o.backend);
+    if (await cliOk(o.backend)) return;
+    fs.rmSync(path.join(home(), 'bin'), { recursive: true, force: true });
+    throw new Error('The Whisper program did not start');
+  } finally { fs.rmSync(zip, { force: true }) }
 }
 async function setupWin() {
   cancelled = false;
@@ -168,20 +199,17 @@ async function setupWin() {
   fs.mkdirSync(path.join(folder, 'models'), { recursive: true });
   try {
     if (!engineStatus()) {
-      const choices = [...(hasVulkan() ? [{ url: VULKAN_URL, sha: VULKAN_SHA256, backend: 'vulkan', label: 'graphics card' }] : []), { url: CPU_URL, sha: CPU_SHA256, backend: 'cpu', label: 'CPU' }];
+      const choices = [...(hasVulkan() ? [WIN_VULKAN] : []), WIN_CPU];
       let lastErr: unknown = null;
       for (const o of choices) {
-        const zip = path.join(os.tmpdir(), `avantik-whisper-${o.backend}.zip`);
         try {
-          await download(o.url, zip, `Downloading Whisper · ${o.label}`, 'sha256', o.sha);
-          await installWinZip(zip, o.backend);
-          if (await cliOk()) { lastErr = null; break }
-          fs.rmSync(path.join(folder, 'bin'), { recursive: true, force: true });
-          lastErr = new Error('The Whisper program did not start');
+          await installWinBackend(o);
+          lastErr = null;
+          break;
         } catch (e) {
           lastErr = e;
-          if (o.backend === 'cpu') throw e;
-        } finally { fs.rmSync(zip, { force: true }) }
+          if (cancelled || (e as Error)?.message === 'Cancelled' || o.backend === 'cpu') throw e;
+        }
       }
       if (!engineStatus()) throw lastErr || new Error('The Whisper program did not install');
     }
@@ -237,7 +265,22 @@ async function transcribe(file: string, language: string) {
     progress('Preparing audio…');
     await run(FFMPEG, ['-nostdin', '-v', 'error', '-i', file, '-vn', '-ac', '1', '-ar', '16000', '-c:a', 'pcm_s16le', wav], 'Preparing audio');
     const args = ['-m', model(), '-f', wav, '-l', language || 'auto', '-t', String(Math.max(4, Math.min(8, os.cpus().length - 2))), '-ml', '1', '-ojf', '-of', output, '-pp', '-dtw', DTW_PRESET, '-nfa']; // o DTW não funciona com flash attention
-    await run(cli(), args, 'Transcribing locally');
+    if (WIN && !OURS) {
+      if (backendName() === 'cpu') ensureWinRuntime(path.dirname(cli()));
+      else if (backendName() === 'vulkan' && !(await cliOk('vulkan'))) {
+        progress('Switching Whisper to CPU…');
+        await installWinBackend(WIN_CPU);
+      }
+    }
+    try {
+      await run(cli(), args, 'Transcribing locally', path.dirname(cli()));
+    } catch (e) {
+      if (cancelled || !WIN || OURS || backendName() === 'cpu') throw e;
+      // se o Vulkan falhar na placa de vídeo (driver antigo, memória ou CPU sem AVX-VNNI), troca para o motor CPU oficial
+      progress('Switching Whisper to CPU…');
+      await installWinBackend(WIN_CPU);
+      await run(cli(), args, 'Transcribing locally', path.dirname(cli()));
+    }
     const jsonFile = output + '.json';
     if (!fs.existsSync(jsonFile)) throw new Error('Whisper did not create its word-timing output');
     const j = JSON.parse(fs.readFileSync(jsonFile, 'utf8'));
