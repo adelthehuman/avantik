@@ -4,12 +4,13 @@ import { Painter, parseCube, Cube, isGraded, gradeAt } from '../engine/grade';
 import { bake } from '../engine/audio';
 import { flat, holdLt, normProject, Project, srcAt } from '../engine/model';
 import { punchMatte } from '../engine/matte';
+import { drawSteady, stabAt } from '../engine/stab';
 import { AvantikError, bridge, note, setSink } from '../errors';
 
 const api = bridge((window as any).api); setSink((e, l) => { api.log(e.toFault(), l, []) }); // os nomes do projeto o processo principal já conhece
 /** o executeJavaScript só devolve a mensagem de um erro: aqui ele volta como dado, com código */
 const safe = (f: (...a: any[]) => any) => async (...a: any[]) => { try { return await f(...a) } catch (e) { return { fault: AvantikError.from(e, 'EXP-002').toFault() } } };
-let mark: HTMLElement, eng: Engine, P: Project, painter: Painter | null = null;
+let mark: HTMLElement, eng: Engine, P: Project, painter: Painter | null = null, flat2: OffscreenCanvas | null = null;
 const cubes: Record<string, Cube> = {};
 const hdrCube = async (k: string) => cubes['hdr:' + k] ||= parseCube(await api.hdrLut(k));
 const raf2 = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
@@ -51,7 +52,11 @@ const personMask = (c: { type: string; p: any; media: string | null }, t: number
     const f = F[k], Y = f?.yuv, side = Y && Y.rot % 2 === 1, w = img ? img.naturalWidth : side ? f.h : f.w, h = img ? img.naturalHeight : side ? f.w : f.h;
     if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h }
     const x = cv.getContext('2d', c.p.cut ? { willReadFrequently: true } : undefined)!; // leitura CPU só quando há recorte de pessoa
-    const punch = () => { const m = M[k]; if (m?.data) punchMatte(x, w, h, m.data, m.w, m.h) };
+    const punch = () => {
+      const m = M[k]; if (m?.data) punchMatte(x, w, h, m.data, m.w, m.h);
+      const F = img ? null : stabAt(P.media[c.media || ''], c, f.at); if (!F) return; // por último: a máscara de pessoa anda junto com a imagem
+      flat2 ||= new OffscreenCanvas(w, h); if (flat2.width !== w || flat2.height !== h) { flat2.width = w; flat2.height = h } const q = flat2.getContext('2d')!; q.globalCompositeOperation = 'copy'; q.drawImage(cv, 0, 0); drawSteady(x, flat2, w, h, F);
+    };
     if (!img && !isGraded(c) && !Y) { x.putImageData(new ImageData(new Uint8ClampedArray(f.data.buffer, f.data.byteOffset, w * h * 4), w, h), 0, 0); punch(); eng.painted(c.id); return }
     // o mesmo shader da prévia converte o quadro do decodificador e aplica HDR, ajustes e LUT
     const hdr = f?.hdr || '', hdrLut = hdr ? cubes['hdr:' + hdr] : null; painter ||= new Painter();

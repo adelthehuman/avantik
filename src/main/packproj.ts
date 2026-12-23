@@ -225,13 +225,19 @@ export const isInsideDir = (file: string, dir: string) => {
   return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel);
 };
 
-/** verifica se uma pasta contém algum projeto Avantik (.avntk ou .json com clips+media+fps) */
+const real = (p: string) => { try { return fs.realpathSync(p) } catch { return path.resolve(p) } /* não existe neste computador: vale o caminho escrito */ };
+
+const isSharedDir = (dir: string, shared: string[]) => {
+  const at = real(dir);
+  return at === path.dirname(at) || shared.some(s => { const r = real(s); return r === at || isInsideDir(r, at) });
+};
+
+/** verifica se uma pasta contém algum projeto Avantik (.json com clips+media/fps; pacotes .avntk são ZIPs fechados sem mídia solta ao lado) */
 function dirHasAvantikProject(dir: string): boolean {
   try {
     for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
       if (!ent.isFile()) continue;
       const low = ent.name.toLowerCase();
-      if (low.endsWith('.avntk')) return true;
       if (low.endsWith('.json') && !low.endsWith('.autosave.json')) {
         const full = path.join(dir, ent.name);
         try {
@@ -248,21 +254,28 @@ function dirHasAvantikProject(dir: string): boolean {
 }
 
 /** confere se o arquivo já pertence à pasta de outro projeto Avantik ou às pastas internas do app */
-export function isInAnotherProjectFolder(filePath: string, currentProjFile: string, appDataDir: string, recentProjFiles: string[] = []): boolean {
-  const abs = path.resolve(filePath);
-  const curDir = path.dirname(path.resolve(currentProjFile));
+export function isInAnotherProjectFolder(
+  filePath: string,
+  currentProjFile: string,
+  appDataDir: string,
+  recentProjFiles: string[] = [],
+  sharedDirs: string[] = [],
+): boolean {
+  const abs = real(filePath);
+  const curDir = real(path.dirname(path.resolve(currentProjFile)));
   if (isInsideDir(abs, curDir)) return false;
-  if (appDataDir && isInsideDir(abs, appDataDir)) return true;
+  if (appDataDir && isInsideDir(abs, real(appDataDir))) return true;
+  const common = [os.homedir(), ...sharedDirs];
   for (const rp of recentProjFiles) {
-    if (!rp) continue;
-    const rDir = path.dirname(path.resolve(rp));
-    if (rDir !== curDir && isInsideDir(abs, rDir)) return true;
+    if (!rp || isAvntk(rp) || !fs.existsSync(rp)) continue;
+    const rDir = real(path.dirname(path.resolve(rp)));
+    if (rDir === curDir || isSharedDir(rDir, common)) continue;
+    if (isInsideDir(abs, rDir)) return true;
   }
   // checa a pasta do arquivo e a pasta pai (ex.: outro-projeto/media/arquivo.mp4)
-  const home = path.resolve(os.homedir());
   let dir = path.dirname(abs);
   for (let up = 0; up < 2; up++) {
-    if (!dir || dir === curDir || dir === home || dir === path.dirname(dir)) break;
+    if (!dir || dir === curDir || isSharedDir(dir, common)) break;
     if (dirHasAvantikProject(dir)) return true;
     dir = path.dirname(dir);
   }
@@ -275,13 +288,14 @@ export function moveMediaToProjectFolder(
   currentProjFile: string | null,
   appDataDir: string,
   recentProjFiles: string[] = [],
+  sharedDirs: string[] = [],
 ): { path: string; moved: boolean; skipped?: 'unsaved' | 'missing' | 'same' | 'other-project' } {
   if (!currentProjFile || isAvntk(currentProjFile)) return { path: filePath, moved: false, skipped: 'unsaved' };
   const src = path.resolve(filePath);
   if (!fs.existsSync(src)) return { path: filePath, moved: false, skipped: 'missing' };
   const projDir = path.dirname(path.resolve(currentProjFile));
-  if (isInsideDir(src, projDir)) return { path: src, moved: false, skipped: 'same' };
-  if (isInAnotherProjectFolder(src, currentProjFile, appDataDir, recentProjFiles)) {
+  if (isInsideDir(real(src), real(projDir))) return { path: src, moved: false, skipped: 'same' };
+  if (isInAnotherProjectFolder(src, currentProjFile, appDataDir, recentProjFiles, sharedDirs)) {
     return { path: src, moved: false, skipped: 'other-project' };
   }
   const mediaDir = path.join(projDir, 'media');
@@ -312,9 +326,8 @@ const stemOf = (f: string) => path.basename(f).replace(/((\.anim)?(\.autosave)?\
  *  é um lugar comum (`shared`: Documentos, a pasta de projetos…), contém um desses, ou guarda outro projeto (`others`).
  *  Uma cópia com o mesmo nome, numa subpasta, é do próprio projeto. */
 export function projectFolder(file: string, shared: string[]): { dir: string | null; files: number; bytes: number; others: string[] } {
-  const real = (p: string) => { try { return fs.realpathSync(p) } catch { return path.resolve(p) } /* não existe neste computador: vale o caminho escrito */ };
-  const dir = path.dirname(path.resolve(file)), at = real(dir), no = { dir: null, files: 1, bytes: fs.statSync(file).size, others: [] as string[] };
-  if (at === path.dirname(at) || fs.lstatSync(dir).isSymbolicLink() || shared.some(s => { const r = real(s); return r === at || isInsideDir(r, at) })) return no;
+  const dir = path.dirname(path.resolve(file)), no = { dir: null, files: 1, bytes: fs.statSync(file).size, others: [] as string[] };
+  if (isSharedDir(dir, shared) || fs.lstatSync(dir).isSymbolicLink()) return no;
   const mine = stemOf(file), others: string[] = []; let files = 0, bytes = 0;
   const walk = (d: string) => {
     for (const e of fs.readdirSync(d, { withFileTypes: true })) {

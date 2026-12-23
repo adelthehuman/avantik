@@ -1,5 +1,6 @@
 // Corte de um trecho em todas as pistas, com o espaço fechado. Usado pela conexão com o Claude (mcp.ts) e pelo painel Transcript. Q e W só aparam (trimTo, em app.ts).
 import { Clip, hasRamp, isA, Key, onFrame, Project, sliceRamp, srcAt, uid } from '../engine/model';
+import { cutMarks } from '../engine/marks';
 import { captionClipName } from '../engine/textanim';
 
 const E = 1e-4, r6 = (v: number) => +v.toFixed(6), clone = <T,>(o: T): T => JSON.parse(JSON.stringify(o));
@@ -35,7 +36,7 @@ export function cutRange(P: Project, a: number, b: number, o: Opts): CutReport {
     if (s < a - E) for (const k in c.kf) { const K = new Map<number, Key>(); for (const q of c.kf[k]) { const v = r6(map(s + q.t) - s); K.set(v, { ...q, t: v }) } c.kf[k] = [...K.values()] }
     c.start = at(ns); c.dur = r6(at(ne) - c.start); short.push(c.id);
   }
-  const out = P.clips.filter(c => gone.has(c.id));
+  cutMarks(P, a, b); const out = P.clips.filter(c => gone.has(c.id));
   for (const ch of P.clips.filter(c => c.parent && gone.has(c.parent) && !gone.has(c.id))) o.reparent(ch, null);
   P.clips = P.clips.filter(c => !gone.has(c.id)).concat(add);
   for (const v of covers) for (const c of P.clips) if (c !== v && !isA(c) && c.track === v.track && c.start < v.dur - E) { c.dur = r6(c.start + c.dur - v.dur); c.start = v.dur } // a capa continua no primeiro quadro

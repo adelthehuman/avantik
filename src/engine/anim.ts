@@ -92,13 +92,21 @@ export class Node {
 /** as animações de um clipe */
 export class Reel {
   private T = new Map<Node, Map<string, Track>>(); private F: ((t: number) => void)[] = []; private a = Infinity; private b = -Infinity; private last = NaN;
+  /** passos no tempo de verdade, que não esperam a animação em menos quadros */
+  private live = { F: [] as ((t: number) => void)[], a: Infinity, b: -Infinity, last: NaN };
   add(n: Node, k: string, v0: Val, v1: Val, at: number, d: number, f: Ease) {
     let M = this.T.get(n); if (!M) this.T.set(n, M = new Map()); let q = M.get(k); if (!q) M.set(k, q = new Track(n.v[k]));
     q.add(v0, v1, at, d, f); this.a = Math.min(this.a, q.a); this.b = Math.max(this.b, q.b);
   }
   /** passo livre, chamado enquanto t passa pelo trecho [a, b] */
   step(a: number, b: number, f: (t: number) => void) { this.F.push(f); this.a = Math.min(this.a, rd(a)); this.b = Math.max(this.b, rd(b)) }
-  seek(t0: number) {
+  /** o mesmo, mas chamado sempre com o tempo real (visibilidade, e tremor que vem de outra camada) */
+  stepLive(a: number, b: number, f: (t: number) => void) { const L = this.live; L.F.push(f); L.a = Math.min(L.a, rd(a)); L.b = Math.max(L.b, rd(b)) }
+  /** t0: instante da animação; real: o da timeline. Só diferem num clipe que anima em menos quadros */
+  seek(t0: number, real = t0) {
+    this.pose(t0); const L = this.live, t = rd(real), l = L.last; if (l === t || (l < L.a && t < L.a) || (l >= L.b && t >= L.b)) return; L.last = t; for (const f of L.F) f(t);
+  }
+  private pose(t0: number) {
     const t = rd(t0), l = this.last; if (l === t || (l < this.a && t < this.a) || (l >= this.b && t >= this.b)) return; this.last = t; // parado: antes de tudo ou depois de tudo
     for (const [n, M] of this.T) { let on = false; for (const [k, q] of M) { n.put(k, q.at(t)); if (!on && TF.has(k)) on = q.busy(t) } n.moving(on); n.flush() }
     for (const f of this.F) f(t);

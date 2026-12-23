@@ -12,6 +12,7 @@ export interface CapHost {
   /** divide em `at` (segundos da timeline) e devolve o clipe novo, já no projeto */ cut: (c: Clip, at: number) => Clip;
   /** apaga o clipe, como o Delete da timeline */ remove: (c: Clip) => void;
   /** depois de dividir: reconstrói e redesenha tudo */ rebuilt: (focus: Clip) => void;
+  /** a pista passa a ser de legenda, e vai para a frente das outras */ makeCap: (track: number) => void;
   /** maiúsculas em todas as legendas da pista */ upper: (track: number, on: boolean) => void;
 }
 
@@ -20,6 +21,7 @@ const mmss = (s: number) => `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStar
 
 export function makeCaptions(X: CapHost) {
   const box = document.getElementById('caps')!, list = document.getElementById('capl')!, pick = document.getElementById('capt') as HTMLSelectElement, up = document.getElementById('capu') as HTMLButtonElement;
+  const plain = document.getElementById('capn')!;
   let track = -1, sig = '', active = '';
   const texts = (P: Project) => P.clips.filter(c => c.type === 'text' && c.track >= 0 && !(c.p.num));
   /** pistas que têm texto, a mais cheia primeiro */
@@ -29,21 +31,24 @@ export function makeCaptions(X: CapHost) {
   }
   const rows = () => texts(X.P()).filter(c => c.track === track).sort((a, b) => a.start - b.start);
   const byId = (id: string) => X.P().clips.find(c => c.id === id);
+  // a pista muda de lugar: a lista continua na mesma, seguindo um texto dela
+  plain.querySelector('button')!.onclick = () => { const id = rows()[0]?.id; X.makeCap(track); track = byId(id)?.track ?? track; render(true) };
 
   /** o que a lista mostra; igual ao anterior, nada é redesenhado (e quem está digitando não perde o cursor) */
-  const sigOf = (T: number[], L: Clip[]) => JSON.stringify([track, T, X.P().vt.map(m => m?.name), L.map(c => [c.id, c.p.text, c.start, c.dur, X.locked(c), !!c.p.upper])]);
+  const sigOf = (T: number[], L: Clip[]) => JSON.stringify([track, T, X.P().vt.map(m => [m?.name, m?.cap]), L.map(c => [c.id, c.p.text, c.start, c.dur, X.locked(c), !!c.p.upper])]);
   function render(force = false) {
     if (box.offsetParent === null) return; // painel fechado
     const T = tracks(); if (!T.includes(track)) track = T[0] ?? -1;
     const P = X.P(), L = rows(), s = sigOf(T, L);
     if (!force && s === sig) return sync(); sig = s;
+    plain.hidden = !L.some(c => c.words?.length) || !!P.vt[track]?.cap;
     pick.hidden = T.length < 2; up.hidden = !L.length; up.setAttribute('aria-pressed', String(!!L.length && L.every(c => c.p.upper)));
     pick.innerHTML = T.map(k => `<option value="${k}"${k === track ? ' selected' : ''}>${X.esc(P.vt[k]?.name || 'V' + (k + 1))}</option>`).join('');
     const ed = document.activeElement?.closest?.('[data-cap]') as HTMLElement | null, keep = ed?.dataset.cap;
     list.innerHTML = L.map((c, i) => `<div class="cap${X.locked(c) ? ' lk' : ''}" data-cap="${c.id}"><span class="cn">${i + 1}</span><span class="ct">${mmss(c.start)}</span>`
       + `<div class="cx" translate="no" contenteditable="${X.locked(c) ? 'false' : 'plaintext-only'}" spellcheck="false">${X.esc(String(c.p.text))}</div>`
       + `<button class="cd ib" data-del title="Delete caption" aria-label="Delete caption">${TRASH}</button></div>`).join('')
-      || '<p class="hint">No captions yet. Use Whisper captions, or add text clips to a track.</p>';
+      || '<p class="hint">No captions yet. Use Generate captions, or add text clips to a track.</p>';
     if (keep) (list.querySelector(`[data-cap="${keep}"] .cx`) as HTMLElement | null)?.focus();
     active = ''; sync();
   }

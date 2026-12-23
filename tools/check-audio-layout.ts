@@ -889,6 +889,47 @@ async function checkSfx() {
       fs.writeFileSync(extDup, 'ext-video-2');
       const rDup = moveMediaToProjectFolder(extDup, projAFile, appDir, []);
       ok(rDup.moved && rDup.path === path.join(projA, 'media', 'shot (1).mp4') && fs.existsSync(rDup.path), 'colisão de nome gera shot (1).mp4 sem sobrescrever');
+
+      // pacote .avntk em Downloads (no disco ou só na lista de recentes) não transforma Downloads em pasta de projeto
+      const dlPkg = path.join(dlDir, 'shared.avntk');
+      const dlGonePkg = path.join(dlDir, 'deleted.avntk');
+      fs.writeFileSync(dlPkg, 'zip-bytes');
+      const dlVid = path.join(dlDir, 'clip.mov');
+      fs.writeFileSync(dlVid, 'mov-bytes');
+      ok(!isInAnotherProjectFolder(dlVid, projAFile, appDir, [dlPkg, dlGonePkg], [dlDir]), 'pacote .avntk em Downloads não bloqueia mover mídia');
+      const rFromDlPkg = moveMediaToProjectFolder(dlVid, projAFile, appDir, [dlPkg, dlGonePkg], [dlDir]);
+      ok(rFromDlPkg.moved && rFromDlPkg.path === path.join(projA, 'media', 'clip.mov') && fs.existsSync(rFromDlPkg.path), 'move mídia de Downloads mesmo com .avntk lá e nos recentes');
+
+      // .avntk solto em uma pasta comum qualquer (fora de sharedDirs) também não transforma a pasta em projeto
+      const miscDir = path.join(mvRoot, 'Dailies');
+      fs.mkdirSync(miscDir, { recursive: true });
+      const miscPkg = path.join(miscDir, 'export.avntk');
+      const miscVid = path.join(miscDir, 'raw.mp4');
+      fs.writeFileSync(miscPkg, 'zip-bytes');
+      fs.writeFileSync(miscVid, 'raw-bytes');
+      ok(!isInAnotherProjectFolder(miscVid, projAFile, appDir, [miscPkg], [dlDir]), 'pacote .avntk em pasta comum não impede mover mídia');
+
+      // projeto .json solto em pasta compartilhada (ex.: Downloads) não bloqueia outras mídias de Downloads, mas subpasta própria dentro de Downloads continua protegida
+      const looseProj = path.join(dlDir, 'solto.json');
+      fs.writeFileSync(looseProj, JSON.stringify({ W: 1920, H: 1080, fps: 30, clips: [] }));
+      const dlOther = path.join(dlDir, 'fresh.mp4');
+      fs.writeFileSync(dlOther, 'fresh-bytes');
+      const dlSubProj = path.join(dlDir, 'projC');
+      fs.mkdirSync(path.join(dlSubProj, 'media'), { recursive: true });
+      const dlSubProjFile = path.join(dlSubProj, 'c.json');
+      const dlSubMedia = path.join(dlSubProj, 'media', 'keep.mp4');
+      fs.writeFileSync(dlSubProjFile, JSON.stringify({ W: 1920, H: 1080, fps: 30, clips: [] }));
+      fs.writeFileSync(dlSubMedia, 'keep-bytes');
+      ok(!isInAnotherProjectFolder(dlOther, projAFile, appDir, [looseProj], [dlDir]), 'json solto em pasta compartilhada não transforma Downloads em pasta de projeto');
+      ok(isInAnotherProjectFolder(dlSubMedia, projAFile, appDir, [dlSubProjFile], [dlDir]), 'subpasta dedicada de outro projeto dentro de Downloads continua protegida');
+
+      // projeto apagado que ainda está na lista de recentes não bloqueia a pasta antiga
+      const oldDir = path.join(mvRoot, 'oldProj');
+      fs.mkdirSync(oldDir, { recursive: true });
+      const goneProj = path.join(oldDir, 'gone.json');
+      const oldVid = path.join(oldDir, 'reuse.mp4');
+      fs.writeFileSync(oldVid, 'reuse-bytes');
+      ok(!isInAnotherProjectFolder(oldVid, projAFile, appDir, [goneProj], [dlDir]), 'projeto inexistente nos recentes não bloqueia mover mídia');
     } finally {
       fs.rmSync(mvRoot, { recursive: true, force: true });
     }

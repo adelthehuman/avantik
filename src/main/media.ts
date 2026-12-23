@@ -16,7 +16,7 @@ import { setFFmpeg } from './log';
 const ONLY = process.env.AVANTIK_FFMPEG || '';
 const WIN = process.platform === 'win32';
 const exe = (name: string) => WIN && !name.endsWith('.exe') ? name + '.exe' : name;
-const hideWin = WIN ? { windowsHide: true as const } : {};
+export const hideWin = WIN ? { windowsHide: true as const } : {};
 const OURS = ONLY === 'sistema' ? [] : [path.join(process.resourcesPath || '', 'ffmpeg'), path.join(__dirname, '../ffmpeg/bin')];
 function systemDirs(): string[] {
   if (ONLY === 'embutido') return [];
@@ -189,7 +189,7 @@ export const decIn = (i: Info) => i.alpha && (i.codec === 'vp9' || i.codec === '
 let active = 0; const queue: (() => void)[] = [];
 async function slot<T>(f: () => Promise<T>): Promise<T> { if (active >= 2) await new Promise<void>(r => queue.push(r)); active++; try { return await f() } finally { active--; queue.shift()?.() } }
 const jobs = new Map<string, { p: Promise<string>; tell: Set<(n: number) => void> }>();
-const procs = new Set<ChildProcess>();
+export const procs = new Set<ChildProcess>();
 app.on('will-quit', () => { for (const p of procs) p.kill('SIGKILL') });
 
 /** o Chromium toca este arquivo como está? */
@@ -348,8 +348,13 @@ export async function loudness(file: string, at: number, dur: number): Promise<L
   const start = Math.max(0, at || 0), len = Math.max(0.01, dur || Math.max(0.01, (i.dur || 0) - start));
   const ss = i.acodec === 'mp3' ? 0 : Math.max(0, start - .5);
   const af = `atrim=start=${(start - ss).toFixed(6)}:duration=${len.toFixed(6)},asetpts=PTS-STARTPTS,${stereo(i)},ebur128=peak=true`;
+  return ebur([...(ss ? ['-ss', ss.toFixed(6)] : []), '-i', file, '-map', '0:a:0', '-vn', '-af', af]);
+}
+/** o mesmo, de um som bruto (f32, estéreo, 48 kHz) */
+export const loudnessRaw = (file: string) => ebur(['-f', 'f32le', '-ar', '48000', '-ac', '2', '-i', file, '-af', 'ebur128=peak=true']);
+function ebur(args: string[]): Promise<Loudness> {
   return new Promise<Loudness>((res, rej) => {
-    const ff = spawn(FFMPEG, ['-nostdin', '-hide_banner', ...(ss ? ['-ss', ss.toFixed(6)] : []), '-i', file, '-map', '0:a:0', '-vn', '-af', af, '-f', 'null', '-'], { ...hideWin });
+    const ff = spawn(FFMPEG, ['-nostdin', '-hide_banner', ...args, '-f', 'null', '-'], { ...hideWin });
     procs.add(ff); let err = '';
     ff.stderr.on('data', d => { err = (err + d).slice(-8192) });
     ff.on('error', (e: any) => { procs.delete(ff); rej(e.code === 'ENOENT' ? new AvantikError('APP-003', e.message) : e) });

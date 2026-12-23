@@ -7,8 +7,12 @@ import { barsClips, staticClip } from './generate';
 import { aimCounter, canShake, counterProof, countText, thouMark } from '../engine/count';
 import { captionClipName, TEXT_ONLY_PRESETS } from '../engine/textanim';
 import { checkExpr, EXPR_PROPS, normProc, PROC_KINDS } from '../engine/proc';
+import { MASTER_DEF } from '../engine/master';
+import type { Lock, Stab } from '../engine/stab';
 import { ALIAS, checkProp, GROUPS, QUALITY, Refuse, rulesFor } from '../mcp/spec';
 import { boxOn } from '../engine/track';
+import { addMark, clipBeats, dropMarks, MARK_COLORS } from '../engine/marks';
+import type { Beats, Marker } from '../engine/model';
 import { applyBatch, applyEffects, planCurve, readBez, writeCurve } from '../mcp/curves';
 import { adoptPreset, nestDepth, packNest } from '../library/place';
 import { normPath, parsePath, Sub } from '../engine/path';
@@ -20,7 +24,9 @@ import { cutPieces } from './cut';
 import { talkTracks } from './transcript';
 import type { Kit, KitItem } from '../library/brand';
 import { fillers, lineUp, paragraphs, PAUSE_KEEP, PAUSE_MIN, pauses, repeats, tidyRanges, type Heard, type Piece } from '../engine/speech';
-import { followersIn, isV1 } from './link';
+import { followersIn, followersOf, isV1 } from './link';
+import { beside, roll, rollRange, slide, slideRange, slip, slipRange, type Reel } from './trims';
+import { camOf, switchCam } from '../engine/cams';
 import { canSpeed, setSpeed, speedPlan } from './speed';
 import { api, showError } from './faults';
 
@@ -37,6 +43,8 @@ interface Ctx {
   /** muda o tamanho do quadro, levando as posições junto; separa o som de um vídeo num clipe de áudio */ rescale(W: number, H: number): void; splitAudio(c: Clip): Clip; /** pista de legenda livre para estes clipes, criada se preciso */ capTrack(L: Clip[]): number;
   /** fala: clipes com som de uma pista, o que já se transcreveu do arquivo, e transcrever o que falta */ talkers(track: string): Clip[]; heardNow(c: Clip): Promise<Heard | null>; listen(L: Clip[], lang: string): Promise<void>;
   /** kits de marca: aplicar é um passo do desfazer */ brandKits(): Promise<Kit[]>; brandRun(k: Kit, on: Set<string>): Promise<string>; brandHas(i: KitItem): boolean;
+  /** batidas de um arquivo de som, sem pôr no projeto (null: sem ritmo firme), e cortar clipes nelas (texto: o motivo de não dar) */ hearBeats(media: string): Promise<Beats | null>; cutToBeat(L: Clip[], every: number): number | string;
+  /** cortes de cena de um clipe, em instantes da timeline, e dividir neles; multicâmera a partir de clipes (texto: o motivo) */ findScenes(c: Clip, sens: string): Promise<number[]>; stabilize(c: Clip): Promise<Stab | null | string>; lockOn(c: Clip, box: { x: number; y: number; width: number; height: number }, at: number): Promise<Lock | null | string>; splitScenes(c: Clip, T: number[]): Clip[]; multicam(L: Clip[], sound: string): Clip[] | string; cutClip(c: Clip, at: number): Clip; reel(): Reel;
   speedOpts: Parameters<typeof setSpeed>[3]; measure(f: { path: string; name: string; kind: string }): Promise<any>; lut(path: string): Promise<void>; loadMedia(id: string): void; clearMediaCache(id: string): void; saveTo(path: string): Promise<boolean>; captions(): { name: string; n: number; txt: string; srt: string }[]; job(): Job | null; startExport(o: Partial<ExpOpts>, out: string): Promise<Job>;
   /** modos da janela, não do arquivo: a ligação e o encaixe sem buracos */ linkOn(): boolean; packOn(): boolean;
   /** a V1 aceita encaixe: não está travada e só tem mídia */ v1Open(): boolean; /** põe o clipe na V1 antes de ele entrar na lista */ placeOnV1(c: Clip): void; closeGaps(): void;
@@ -140,6 +148,7 @@ export function makeMcp(X: Ctx) {
   /** rastreamentos pedidos pelo MCP, por clipe, com o pedido que os começou */ const tracks = new Map<string, { ask: string; end: boolean; job: Promise<string> }>();
   /** transcrições pedidas pelo MCP, por clipe */ const hears = new Map<string, { end: boolean; job: Promise<string> }>(); let listening: Promise<string> | null = null;
   /** trabalho longo: responde quando acaba ou quando a espera passa; o trabalho segue sozinho */
+  const beating = new Map<string, Promise<string>>();
   async function follow(job: Promise<string>, wait: number | undefined, pending: () => string, code: Code): Promise<string> {
     const done = await Promise.race([job.then(s => ({ s }), (x: unknown) => ({ x })), sleep(Math.min(45, Math.max(0, wait ?? 40))).then(() => null)]);
     if (!done) return pending();
@@ -203,7 +212,7 @@ export function makeMcp(X: Ctx) {
 
   // ---------- leitura ----------
   const speedTag = (c: Clip) => hasRamp(c) ? ` ramp ${rampRange(c.ramp!).map(f3).join('–')}x` : rate(c) !== 1 ? ` at ${f3(rate(c))}x` : '';
-  const extras = (c: Clip) => [c.type !== 'text' && SHAPES.has(c.type) ? c.p.fill : '', isClock(c) ? `timer ${c.p.nBack ? 'down' : 'up'} from ${clockText(c.p.nBase * 1000, { ms: c.p.nMs })}` : c.type === 'text' && c.p.num ? `counter ${c.p.n0}→${c.p.n1}` : '', c.type === 'text' && c.p.tPath ? `path ${c.p.tPath}` : '', SHAPES.has(c.type) && (+c.p.repN || 1) > 1 ? `repeat ×${c.p.repN}` : '', c.p.skOn && canShake(c.type) ? `shake ${c.p.skI}px` : '', c.proc?.length ? `proc ${c.proc.map(i => i.kind).join(',')}` : '', c.expr && Object.keys(c.expr).length ? `expr ${Object.keys(c.expr).join(',')}` : '', c.p.mask ? `mask ${c.p.mask}${c.p.mInv ? ' inverted' : ''}` : '', c.p.tmTrack >= 0 && c.p.tmMode ? `matte ${c.p.tmMode}:V${c.p.tmTrack + 1}` : '', c.p.freeze ? `frozen@${f3(c.p.freezeT)}s` : '', c.media ? `media ${c.media}${c.srcIn ? ` from ${f3(c.srcIn)}s` : ''}${speedTag(c)}` : '', Object.keys(c.kf).filter(k => c.kf[k]?.length).length ? 'keyframes: ' + Object.keys(c.kf).filter(k => c.kf[k]?.length).join(',') : '', c.inA.k !== 'none' ? 'in: ' + c.inA.k : '', c.outA.k !== 'none' ? 'out: ' + c.outA.k : '', c.trans ? 'transition: ' + c.trans.k : '', c.parent ? 'parent ' + c.parent : '', c.p.mute ? 'muted' : '', c.nest ? `nest of ${many(P().nests[c.nest]?.clips.length || 0)}, ${f3(X.span(c))} s${c.srcIn ? `, from ${f3(c.srcIn)}s` : ''}${X.shared(c) > 1 ? `, shared by ${X.shared(c)} clips` : ''}` : ''].filter(Boolean).join('; ');
+  const extras = (c: Clip) => [camOf(P(), c) ? `camera ${c.cam!.k + 1} of ${P().cams![c.cam!.id].angles.length}` : '', c.type !== 'text' && SHAPES.has(c.type) ? c.p.fill : '', isClock(c) ? `timer ${c.p.nBack ? 'down' : 'up'} from ${clockText(c.p.nBase * 1000, { ms: c.p.nMs })}` : c.type === 'text' && c.p.num ? `counter ${c.p.n0}→${c.p.n1}` : '', c.type === 'text' && c.p.tPath ? `path ${c.p.tPath}` : '', SHAPES.has(c.type) && (+c.p.repN || 1) > 1 ? `repeat ×${c.p.repN}` : '', c.p.skOn && canShake(c.type) ? `shake ${c.p.skI}px` : '', c.proc?.length ? `proc ${c.proc.map(i => i.kind).join(',')}` : '', c.expr && Object.keys(c.expr).length ? `expr ${Object.keys(c.expr).join(',')}` : '', c.p.mask ? `mask ${c.p.mask}${c.p.mInv ? ' inverted' : ''}` : '', c.p.tmTrack >= 0 && c.p.tmMode ? `matte ${c.p.tmMode}:V${c.p.tmTrack + 1}` : '', c.p.freeze ? `frozen@${f3(c.p.freezeT)}s` : '', c.media ? `media ${c.media}${c.srcIn ? ` from ${f3(c.srcIn)}s` : ''}${speedTag(c)}` : '', Object.keys(c.kf).filter(k => c.kf[k]?.length).length ? 'keyframes: ' + Object.keys(c.kf).filter(k => c.kf[k]?.length).join(',') : '', c.inA.k !== 'none' ? 'in: ' + c.inA.k : '', c.outA.k !== 'none' ? 'out: ' + c.outA.k : '', c.trans ? 'transition: ' + c.trans.k : '', c.parent ? 'parent ' + c.parent : '', c.p.mute ? 'muted' : '', c.nest ? `nest of ${many(P().nests[c.nest]?.clips.length || 0)}, ${f3(X.span(c))} s${c.srcIn ? `, from ${f3(c.srcIn)}s` : ''}${X.shared(c) > 1 ? `, shared by ${X.shared(c)} clips` : ''}` : ''].filter(Boolean).join('; ');
   const line = (c: Clip) => [c.id, tname(c), `${f3(c.start)}-${f3(c.start + c.dur)}`, c.type, JSON.stringify(short(c.type === 'text' ? c.p.text : c.name)), extras(c)].filter(Boolean).join(' | ');
   const differ = ['x', 'y', 'w', 'h', 'rot', 'scale', 'op', 'text', 'fill', 'font', 'size', 'vol'];
   /** vista curta de um clipe: sem caminhos, e só as propriedades pedidas quando há uma lista */
@@ -244,6 +253,7 @@ export function makeMcp(X: Ctx) {
     return o;
   }
   const curveCtx = () => ({ clip, open, fps: P().fps, no, lutOk: (id: string) => !!P().luts[id] });
+  const markLine = (m: Marker) => `${m.id} | ${f3(m.t)} | ${JSON.stringify(m.name)}${m.color !== 'yellow' ? ` | ${m.color}` : ''}`;
   const READ: Record<string, (a: any) => any> = {
     async get_project() {
       const p = P(), rows = (au: boolean) => Array.from({ length: count(au) }, (_, i) => { const L = p.clips.filter(c => isA(c) === au && c.track === i), m = meta(au, i); return `${au ? 'A' : 'V'}${i + 1}${m.name ? ` "${m.name}"` : ''}: ${many(L.length)}${[m.cap && 'caption track, always in front', m.lock && 'locked', m.off && 'hidden', m.mute && 'muted', m.view === 'film' && 'thumbnails', m.view === 'wave' && 'waveform'].filter(Boolean).map(s => ', ' + s).join('')}` });
@@ -255,9 +265,10 @@ export function makeMcp(X: Ctx) {
       const missIds = M.filter(([, m]) => m.path && missSet.has(m.path)).map(([id]) => id);
       return [`Project: ${X.projName()}${X.dirty() ? ' (not saved)' : ''}`, ...(O.length ? [`Open timeline: ${O.map(c => JSON.stringify(c.name)).join(' > ')}, a nest. Everything below is about it. open_nest with null goes back to the main timeline.`] : []), `Frame: ${p.W}x${p.H}, ${p.fps} fps, background ${p.bg}`, `Duration: ${f3(total(p))} s, ${many(p.clips.length)}`, `Playhead: ${f3(X.t())} s. Selected: ${X.sel().slice(0, 20).join(', ') || 'nothing'}`, modes(),
         ...(missIds.length ? [`Missing media (${missIds.length}): ${missIds.join(', ')}. Use clip_action action="relink" to locate files or scan a folder.`] : []),
+        ...(p.io ? [`Marked range: ${f3(p.io.a ?? 0)} to ${f3(p.io.b ?? total(p))} s.`] : []), ...(p.marks?.length ? ['Markers (id | time | name):', ...p.marks.slice(0, 100).map(markLine), ...(p.marks.length > 100 ? [`and ${p.marks.length - 100} more`] : [])] : []),
         `Tracks, front to back:`, ...T.filter(s => !/: 0 clips(,|$)/.test(s)), ...(empty ? [`(${empty} empty video tracks)`] : []), ...rows(true),
         ...(p.bins?.length ? ['Folders:', ...p.bins.map(b => `${b.id} | ${JSON.stringify(b.name)}${b.parent ? ` | inside ${JSON.stringify((p.bins || []).find(x => x.id === b.parent)?.name || b.parent)}` : ''}`)] : []),
-        M.length ? 'Media:' : 'Media: none. import_media adds files.', ...M.slice(0, 200).map(([id, m]) => `${id} | ${m.kind} | ${JSON.stringify(m.name)}${m.path && missSet.has(m.path) ? ' | MISSING' : ''}${m.dur && m.kind !== 'image' ? ` | ${f3(m.dur)} s` : ''}${m.w && m.kind !== 'audio' ? ` | ${m.w}x${m.h}` : ''}${folder(m.bin)}${m.lib ? ' | from a preset' : ''}`), ...(M.length > 200 ? [`and ${M.length - 200} more`] : []),
+        M.length ? 'Media:' : 'Media: none. import_media adds files.', ...M.slice(0, 200).map(([id, m]) => `${id} | ${m.kind} | ${JSON.stringify(m.name)}${m.path && missSet.has(m.path) ? ' | MISSING' : ''}${m.dur && m.kind !== 'image' ? ` | ${f3(m.dur)} s` : ''}${m.w && m.kind !== 'audio' ? ` | ${m.w}x${m.h}` : ''}${folder(m.bin)}${m.beats ? ` | beats found, ${m.beats.bpm} BPM` : ''}${m.lib ? ' | from a preset' : ''}`), ...(M.length > 200 ? [`and ${M.length - 200} more`] : []),
         ...(L.length ? ['LUTs: ' + L.map(([id, l]) => `${id} = ${JSON.stringify(l.name)}`).join(', ')] : []), ...(p.fonts.length ? ['Project fonts: ' + p.fonts.map(f => f.family).join(', ')] : []), ...(p.data ? [`Spreadsheet: ${p.data.rows.length} rows, columns ${p.data.cols.join(', ')}. Use {{column}} in texts.`] : [])].join('\n');
     },
     list_clips(a) {
@@ -294,7 +305,7 @@ export function makeMcp(X: Ctx) {
       const p = P(), lim = Math.min(500, Math.max(1, Math.floor(a.limit || 200))), opt = { props: a.props, keys: !!a.keys, sample: !!a.sample };
       const row = (au: boolean) => Array.from({ length: count(au) }, (_, i) => {
         const m = meta(au, i), n = p.clips.filter(c => isA(c) === au && c.track === i).length;
-        return { name: (au ? 'A' : 'V') + (i + 1), ...(m.name ? { label: m.name } : {}), ...(m.lock ? { locked: true } : {}), ...(m.cap ? { caption: true } : {}), ...(m.off ? { hidden: true } : {}), ...(m.mute ? { muted: true } : {}), clips: n };
+        return { name: (au ? 'A' : 'V') + (i + 1), ...(m.name ? { label: m.name } : {}), ...(m.lock ? { locked: true } : {}), ...(m.cap ? { caption: true } : {}), ...(m.off ? { hidden: true } : {}), ...(m.mute ? { muted: true } : {}), ...(m.solo ? { solo: true } : {}), clips: n };
       });
       const nests = Object.entries(p.nests || {}).map(([id, q]) => ({
         id, clips: q.clips.length,
@@ -303,7 +314,7 @@ export function makeMcp(X: Ctx) {
       const clips = [...p.clips].sort((x, y) => x.start - y.start || x.track - y.track).slice(0, lim).map(c => viewClip(c, opt));
       return JSON.stringify({
         name: X.projName(), saved: !X.dirty(), frame: { w: p.W, h: p.H, fps: p.fps, bg: p.bg }, duration: f3(total(p)), playhead: f3(X.t()),
-        modes: { link: X.linkOn(), noGaps: X.packOn() },
+        modes: { link: X.linkOn(), noGaps: X.packOn() }, ...(p.io ? { range: { from: f3(p.io.a ?? 0), to: f3(p.io.b ?? total(p)) } } : {}), ...(p.marks ? { markers: p.marks.slice(0, 200).map(m => ({ id: m.id, time: f3(m.t), name: m.name, color: m.color })) } : {}),
         open: X.trail().map(c => ({ id: c.id, name: c.name })), tracks: { video: row(false), audio: row(true) }, clips,
         ...(p.clips.length > lim ? { more: p.clips.length - lim } : {}), nests,
         ...(p.bins?.length ? { bins: p.bins.map(b => ({ id: b.id, name: b.name, parent: b.parent })) } : {}),
@@ -361,7 +372,37 @@ export function makeMcp(X: Ctx) {
       }, ids => `changed ${many(new Set(ids).size)}`);
     },
     async clip_action(a) {
-      const act = a.action as 'freeze' | 'extend' | 'reverse' | 'upscale' | 'relink';
+      const act = a.action as 'freeze' | 'extend' | 'reverse' | 'upscale' | 'relink' | 'slip' | 'slide' | 'roll' | 'scenes' | 'multicam' | 'camera' | 'stabilize' | 'lock', it = () => open(clip(a.id || no(`${act} needs a clip id.`)));
+      const need = <T,>(v: T | string): T => typeof v === 'string' ? no(v + '.') : v;
+      if (act === 'slip' || act === 'slide' || act === 'roll') {
+        await calm(); const c = it(), d = typeof a.by === 'number' && isFinite(a.by) && a.by ? snap(a.by) : no(`${act} needs by: how many seconds, negative for left.`), R = X.reel(), N = beside(P().clips, c, P().fps); let L = [c], r: [number, number];
+        if (act === 'slip') r = need(slipRange(c, R)); else if (act === 'slide') { if (tname(c) === 'V1' && X.packOn() && !(N.cutA && N.cutB)) no('With No gaps on, slide needs a clip on both sides.'); r = need(slideRange(P().clips, c, R)); L = [c, ...(N.cutA ? [N.prev!] : []), ...(N.cutB ? [N.next!] : [])] }
+        else { if (!N.cutB) return no(`No clip touches the end of ${c.id}. Pass the clip on the left of the cut.`); L = [c, open(N.next!)]; r = rollRange(c, N.next!, R) }
+        L.forEach(open); if (d < r[0] - E || d > r[1] + E) no(`by must be from ${f3(r[0])} to ${f3(r[1])} here: the files or the neighbors do not reach further.`);
+        const s = await edit(() => { if (act === 'slip') slip(c, d); else if (act === 'slide') { const F = X.linkOn() && tname(c) === 'V1' ? followersOf(P().clips, c).filter(f => !meta(isA(f), f.track).lock && !L.includes(f)) : []; slide(P().clips, c, d, P().fps); for (const f of F) f.start = onFrame(Math.max(0, f.start + d), P().fps); if (F.length) X.relieve(new Set(F.map(f => f.id))) } else roll(c, N.next!, d, P().fps); X.closeGaps(); return L.map(q => q.id) }, () => `${act} by ${f3(d)} s`);
+        return s + '\n' + L.map(line).join('\n');
+      }
+      if (act === 'lock') {
+        await calm(); const c = it(), mid = c.media, at = a.at === undefined ? X.t() : time(a.at, 'at'); if (c.type !== 'video' || !mid || !P().media[mid]?.path || c.p.freeze) no(`Clip ${c.id} is not a video with a file.`); if (at < c.start || at >= c.start + c.dur) no(`at must be inside clip ${c.id}.`);
+        if (!(a.box?.width > 0 && a.box?.height > 0)) no('lock needs box: the center and size of the subject in frame pixels at the moment at.'); const r = await X.lockOn(c, a.box, at); if (typeof r === 'string') no(r + '.'); if (!r) no('The person stopped it.');
+        const s = await edit(() => { const q = it(); if (q.media !== mid) no('The clip changed meanwhile. Try again.'); q.lockOn = r as Lock; return [q.id] }, () => 'locked the subject in place'); return s + '\nTune with lkMid (center), lkRot, lkSize, lkZ (zoom limit) and lkEdge.';
+      }
+      if (act === 'stabilize') {
+        await calm(); const c = it(), mid = c.media; if (c.type !== 'video' || !mid || !P().media[mid]?.path) no(`Clip ${c.id} is not a video with a file.`); const r = await X.stabilize(c); if (typeof r === 'string') no(r + '.'); if (!r) no('The person stopped the analysis.');
+        const s = await edit(() => { const q = it(); if (q.media !== mid) no('The clip changed meanwhile. Try again.'); P().media[mid!].stab = r as Stab; if (!(q.p.stab > 0)) q.p.stab = .5; return [q.id] }, () => 'stabilized a video'); return s + '\n' + line(it()) + '\nTune with stab (smoothness), stabFix and stabZ.';
+      }
+      if (act === 'scenes') {
+        await calm(); const c = it(); if (c.type !== 'video' || c.p.freeze || !c.media || !P().media[c.media]?.path) no(`Clip ${c.id} is not a video with a file.`); const was = [c.start, c.dur, c.srcIn, c.media].join(), T = await X.findScenes(c, a.sensitivity || 'medium'); if (!T.length) return 'No scene cuts were found. Nothing changed.'; let L: Clip[] = [];
+        const s = await edit(() => { const q = it(); if ([q.start, q.dur, q.srcIn, q.media].join() !== was) no('The clip changed meanwhile. Try again.'); L = X.splitScenes(q, T); return L.map(o => o.id) }, () => `split at ${many(T.length, 'scene cut')}`); return s + '\n' + L.slice(0, 200).map(line).join('\n');
+      }
+      if (act === 'multicam') {
+        await calm(); const L = ((a.ids || []) as string[]).map(q => open(clip(q))); if (a.sound && !L.some(c => c.id === a.sound)) L.push(open(clip(a.sound))); let R: Clip[] = [];
+        const s = await edit(() => { R = need(X.multicam(L, a.sound || '')); return R.map(c => c.id) }, () => `made a multicam from ${many(L.length)}`); return s + '\n' + R.map(line).join('\n');
+      }
+      if (act === 'camera') {
+        await calm(); const c = it(), k = Math.round(+a.camera) - 1; if (!(k >= 0)) no('camera is a number from 1.'); if (a.at !== undefined && (a.at < c.start || a.at >= c.start + c.dur)) no(`at must be inside clip ${c.id}.`); let r = c;
+        const s = await edit(() => { r = need(switchCam(P(), c, k, a.at === undefined ? null : time(a.at, 'at'), X.cutClip)); return [r.id] }, () => `switched to camera ${k + 1}`); return s + '\n' + line(r);
+      }
       if (act === 'freeze' || act === 'extend') {
         const c = open(clip(a.id || no(`${act} needs a video clip id.`)));
         if (c.type !== 'video') no(`Clip ${c.id} is a ${c.type}. ${act} applies to video clips.`);
@@ -524,6 +565,32 @@ export function makeMcp(X: Ctx) {
       const list = (h: string, Q: Clip[]) => Q.length ? `\n${h}\n${Q.slice(0, 60).map(line).join('\n')}${Q.length > 60 ? `\nand ${Q.length - 60} more` : ''}` : '';
       return s + (r.moved ? ` The other tracks moved along. The timeline now has ${f3(total(P()))} s.` : ' Nothing else moved.') + list('Changed:', r.done) + list('Same file, over the changed clips, still at their own speed:', r.loose) + list('Deleted, too short to show:', r.gone);
     },
+    async set_markers(a) {
+      if (!a.set?.length && !a.delete?.length) no('Pass set or delete.'); const out: Marker[] = [];
+      const has = (id: string) => P().marks?.find(m => m.id === id) || no(`There is no marker "${id}". get_project lists them.`), when = (t: number) => t >= 0 && t <= 86400 ? snap(t) : no('time is in seconds, from 0.');
+      for (const q of a.set || []) { if (q.color !== undefined && !Object.hasOwn(MARK_COLORS, q.color)) no(`color must be one of: ${Object.keys(MARK_COLORS).join(', ')}.`); if (!q.id && q.time === undefined) no('A new marker needs time.') }
+      const s = await edit(() => {
+        for (const id of a.delete || []) { has(id); dropMarks(P(), [id]) }
+        for (const q of a.set || []) {
+          const m = q.id ? has(q.id) : null, t = q.time === undefined ? m!.t : when(q.time), hit = P().marks?.find(o => o !== m && Math.abs(o.t - t) < .5 / P().fps); if (hit) no(`There is already a marker at ${f3(t)} s (${hit.id}).`);
+          if (!m) { out.push(addMark(P(), t, q).mark); continue } m.t = t; if (q.name !== undefined) m.name = q.name.slice(0, 200); if (q.color) m.color = q.color; out.push(m);
+        }
+        P().marks?.sort((x, y) => x.t - y.t); return X.sel();
+      }, () => 'updated the markers'); return s + (out.length ? '\n' + out.map(markLine).join('\n') : '');
+    },
+    async beats(a) {
+      if (a.every !== undefined && ![1, 2, 4, 8].includes(a.every)) no('every must be 1, 2, 4 or 8 beats.');
+      await calm(); const c = clip(a.id); if (c.type !== 'audio' && c.type !== 'video') no(`Clip ${c.id} is a ${c.type} clip. Beats come from the sound of an audio or video clip.`); const id = c.media; if (!id || !P().media[id]?.path) return no(`Clip ${c.id} has no media file.`);
+      const L = ((a.cut || []) as string[]).map(q => open(clip(q))), bad = L.find(q => !isMedia(q)); if (bad) no(`Clip ${bad.id} is a ${bad.type}. Only photos and videos can be cut to the beat.`);
+      const tell = () => { const q = byId(P(), c.id), b = P().media[id]?.beats; if (!q || !b) return ''; const T = clipBeats(q, b).map(l => f3(q.start + l)); return `\nAbout ${b.bpm} BPM. Beats of clip ${q.id} on the timeline, in seconds:\n${T.slice(0, 600).join(', ')}${T.length > 600 ? `, and ${T.length - 600} more` : ''}` };
+      let r = 'The beats of this file were already found.';
+      if (!P().media[id].beats) {
+        let job = beating.get(id); if (!job) { job = X.hearBeats(id).then(b => { if (!b) return no('No steady beat was found in this sound.'); return edit(() => { const m = P().media[id]; if (!m) return no('That file left the project.'); m.beats = b; return X.sel() }, () => `found ${many(b.t.length, 'beat')}`) }); beating.set(id, job); const off = () => { beating.delete(id) }; job.then(off, off) }
+        r = await follow(job, a.wait, () => 'Still finding the beats. Call beats with the same arguments to follow it.', 'AUD-009'); if (!P().media[id]?.beats) return r;
+      }
+      if (!L.length) return r + tell(); let on = 0; const K = L.map(q => open(clip(q.id)));
+      const s = await edit(() => { const n = X.cutToBeat(K, a.every ?? 2); if (typeof n === 'string') return no(n + '.'); on = n; check(K); return K.map(q => q.id) }, () => `cut ${on} of ${many(K.length)} to the beat`); return s + '\n' + K.map(q => line(clip(q.id))).join('\n');
+    },
     async make_person_mask(a) {
       await calm(); if (!X.mac()) no('Person cutout is not supported on this platform.');
       const c = open(clip(a.id)); if (c.type !== 'video' && c.type !== 'image') no(`Clip ${c.id} is a ${c.type} clip. The person cutout works on video and image clips.`);
@@ -605,7 +672,9 @@ export function makeMcp(X: Ctx) {
           if (!L) return no('The transcription was stopped. Call transcribe_captions again to start over.');
           if (!L.length) return no(`No speech was found in clip ${id}.`);
           return edit(() => {
-            grow([tr]); const k = tr ? track(tr, false) : X.capTrack(L);
+            grow([tr]); let k = tr ? track(tr, false) : X.capTrack(L);
+            // legenda do Whisper fica sempre em pista de legenda: a vazia vira uma, e a que já tem outras coisas não é usada
+            if (!meta(false, k).cap) { if (P().clips.some(q => !isA(q) && q.track === k)) k = X.capTrack(L); else { while (P().vt.length <= k) P().vt.push({}); P().vt[k].cap = true } }
             for (const q of L) { if (style) { const words = q.words, text = q.p.text; Object.assign(q.p, clone(style.p)); for (const p in style.kf) if (style.kf[p]?.length) q.p[p] = kv(style, p, style.dur / 2); q.p.text = text; q.words = words; q.inA = clone(style.inA); q.outA = clone(style.outA) } q.track = k; P().clips.push(q) }
             check(L); return L.map(q => q.id);
           }, ids => `added ${many(ids.length, 'caption')} from clip ${id} on ${ids.length ? tname(clip(ids[0])) : ''}`).then(s => s + '\nCheck the words against the audio, and fix names with update_clips:\n' + mineIds.map(q => line(clip(q))).join('\n'));
@@ -660,7 +729,11 @@ export function makeMcp(X: Ctx) {
         if (a.fps !== undefined) { if (![24, 25, 30, 50, 60].includes(a.fps)) no('fps is 24, 25, 30, 50 or 60.'); P().fps = a.fps; said.push(`${a.fps} fps`) }
         if (a.background !== undefined) { if (!/^#[0-9a-f]{6}$/i.test(a.background)) no('background must be a color like "#101014".'); P().bg = a.background.toLowerCase(); said.push('background ' + P().bg) }
         if (a.data_row !== undefined) { const D = P().data; if (!D) no('The project has no spreadsheet. import_media adds a .csv file.'); if (!Number.isInteger(a.data_row) || a.data_row < 1 || a.data_row > D!.rows.length) no(`data_row is 1 to ${D!.rows.length}.`); D!.row = a.data_row - 1; said.push(`spreadsheet row ${a.data_row}`) }
-        if (!said.length) no('Nothing to change: pass width, height, fps, background or data_row.');
+        if (a.loudness !== undefined || a.peak !== undefined) {
+          const m = { ...(P().master || MASTER_DEF) }; if (a.loudness !== undefined && a.loudness !== 0 && !(a.loudness >= -40 && a.loudness <= -5)) no('loudness is from -40 to -5 LUFS, or 0 to turn the limiter off.'); if (a.peak !== undefined && !(a.peak >= -12 && a.peak <= 0)) no('peak is from -12 to 0 dB.');
+          if (a.loudness !== undefined) { m.on = a.loudness !== 0; if (m.on && m.target !== a.loudness) { m.target = a.loudness; m.gain = 0 } } if (a.peak !== undefined) m.ceil = a.peak; P().master = m; said.push(m.on ? `mix ${m.target === null ? '' : `at ${m.target} LUFS, `}peaks under ${m.ceil} dB (the export measures and applies it)` : 'mix limiter off');
+        }
+        if (!said.length) no('Nothing to change: pass width, height, fps, background, data_row, loudness or peak.');
         return [];
       }, () => 'set ' + said.join(', '));
     },
@@ -672,8 +745,8 @@ export function makeMcp(X: Ctx) {
           if (m.lock) no(`Track ${o.track.toUpperCase()} is locked by the person. Ask them to unlock it.`);
           if (o.name !== undefined) { const n = String(o.name).trim(); if (n.length > 60) no('A track name has at most 60 characters.'); if (n) m.name = n; else delete m.name }
           if (o.hidden !== undefined) { if (au) no('Audio tracks are not hidden: use muted.'); m.off = !!o.hidden }
-          if (o.muted !== undefined) m.mute = !!o.muted;
-          if (o.caption !== undefined) { if (au) no('Only video tracks can be caption tracks.'); if (o.caption) m.cap = true; else delete m.cap }
+          if (o.muted !== undefined) m.mute = !!o.muted; if (o.solo !== undefined) { if (o.solo) m.solo = true; else delete m.solo }
+          if (o.caption !== undefined) { if (au) no('Only video tracks can be caption tracks.'); m.cap = !!o.caption }
         }
         return [];
       }, () => `changed ${many(a.tracks.length, 'track')}`);
@@ -874,6 +947,7 @@ export function makeMcp(X: Ctx) {
           add.push(() => { if (P().media[id]?.lib) { delete P().media[id].lib; P().media[id].added = Date.now() } if (!P().media[id]) { m.added = Date.now(); if (bin) m.bin = bin; P().media[id] = m; fresh.push(id) } return `${id} | ${m.kind} | ${q}${m.dur && m.kind !== 'image' ? ` | ${f3(m.dur)} s` : ''}${m.w && m.kind !== 'audio' ? ` | ${m.w}x${m.h}` : ''}${m.bin ? ` | folder ${JSON.stringify((P().bins || []).find(b => b.id === m.bin)?.name || m.bin)}` : ''}` });
         } else if (f.kind === 'lut') { await X.lut(f.path).catch(e => no(`${q}: ${AvantikError.from(e, 'IMP-001').text}`)); add.push(() => { const id = Object.keys(P().luts).find(k => P().luts[k].path === f.path) || uid(); P().luts[id] = { name: f.name.replace(/\.cube$/i, ''), path: f.path }; return `${id} | LUT | ${q}` }) }
         else if (f.kind === 'csv') { if (sheets++) no('A project uses one spreadsheet. Import a single .csv file.'); const R = parseCSV(await api.readText(f.path).catch((e: unknown) => bad(f.name, e))); if (!R.length) no(`${q} has no rows.`); add.push(() => { P().data = { cols: R[0].map(s => s.trim()), rows: R.slice(1), row: 0, name: f.name }; return `spreadsheet | ${q} | ${R.length - 1} rows | columns ${R[0].join(', ')}` }) }
+        else if (f.kind === 'subs') no(`${q} is a caption file. Read it and use add_captions, or ask the person to use File > Import Captions.`);
         else add.push(() => { const family = f.name.replace(/\.(ttf|otf|woff2?)$/i, '').replace(/[-_]+/g, ' '); if (!P().fonts.some(x => x.path === f.path)) P().fonts.push({ family, path: f.path, url: api.fileUrl(f.path) }); return `font | ${JSON.stringify(family)}` });
       }
       let out: string[] = []; const s = await edit(() => { out = add.map(g => g()); return X.sel() }, () => `imported ${many(F.length, 'file')}`); for (const id of fresh) X.loadMedia(id); return s + '\n' + [...new Set(out)].join('\n');
@@ -911,7 +985,9 @@ export function makeMcp(X: Ctx) {
     async save_project(a) { await calm(); await X.saveTo(a.path); return `${/\.avntk$/i.test(a.path) ? 'Packaged' : 'Saved'} as ${a.path.split(/[\\/]/).pop()}.` },
     async export_video(a) {
       await calm(); if (!X.whole().clips.length) no('The project has no clips to export.'); if (X.job()?.state === 'running') no('Another export is running. Follow it with export_status.');
-      const J = await X.startExport({ codec: a.codec || 'h264', quality: QUALITY[a.quality || 'high'], size: a.size || 0, fps: a.fps || 0 }, a.path);
+      const end = total(X.whole()), part: [number, number] | null = a.from === undefined && a.to === undefined ? null : [a.from ?? 0, Math.min(a.to ?? end, end)];
+      if (part && !(part[0] >= 0 && part[1] - part[0] >= .5 / X.whole().fps)) no(`from and to are seconds of the main timeline, with from before to. It has ${f3(end)} s.`);
+      const J = await X.startExport({ codec: a.codec || 'h264', quality: QUALITY[a.quality || 'high'], size: a.size || 0, fps: a.fps || 0, ...(part ? { range: part } : {}) }, a.path);
       J.end.then(() => X.toast(J.state === 'done' ? `Claude exported ${J.out.split(/[\\/]/).pop()}` : J.state === 'canceled' ? 'Export canceled' : 'The export did not finish')); await Promise.race([J.end, sleep(25)]); return jobText(J);
     },
     async export_status(a) {

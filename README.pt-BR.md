@@ -45,16 +45,27 @@ A codificação por placa de vídeo (AMD AMF, NVIDIA NVENC, Intel QSV, MediaFoun
 
 **Timeline**
 - Timeline com várias pistas, divisão, ímã e até 200 passos de desfazer
-- Pistas com nome, que dá para reordenar, esconder, silenciar e trancar, em três alturas, com miniaturas, forma de onda ou as duas. As que ficam vazias saem sozinhas
+- Pistas com nome, que dá para reordenar, esconder, silenciar, ouvir em solo e trancar, em três alturas, com miniaturas, forma de onda ou as duas. Três de vídeo e três de áudio estão sempre lá; as extras que ficam vazias saem sozinhas
 - Apagar fechando o espaço, e seleção de vários clipes arrastando uma caixa
 - Q apara o começo do clipe e W apara o fim, e o buraco fica. Na primeira pista de vídeo, o Q também apaga os clipes das outras pistas que começam no trecho que saiu
 - Lâmina que divide só o clipe clicado, ⇧ clique com a lâmina para dividir todas as pistas na posição clicada, e ⇧C para dividir todas as pistas na playhead
 - Dois modos de duplicação: à frente na mesma pista (⌘D) ou em outra camada no mesmo instante (⇧⌘D), além de Z para separar ou restaurar o áudio do vídeo sem apagar o áudio extraído
 - **Ligação** faz as outras pistas seguirem a primeira de vídeo, e **Sem espaços** mantém essa pista sem buracos. Soltar um clipe, arrastar de outra pista ou duplicar à frente na V1 empurra os clipes seguintes sem sobrepor
 - Velocidade do clipe de 0,25x a 4x com **Fluxo óptico (0,5x)** offline (Apple Vision no Mac, RIFE 4.9 ONNX com DirectML no Windows — sintetizando quadros intermediários em 2× para prévia e exportação), **Congelar quadro / Estender quadro**, **Reverter** vídeo e áudio e **Rampas de velocidade** com curvas Bézier (0,1x–10x), presets prontos, ajuste automático de duração e sincronia entre prévia e exportação (com áudio preservando o tom ou variando o tom)
+- **Marcadores** com nome e cor, em que os clipes grudam, e um trecho de começo e fim para exportar só uma parte
+- Ferramentas **Slip, slide e roll**, para refinar um corte sem mexer no resto
+- **Estabilização** de vídeo tremido, com modo tripé, calculada localmente no Mac e no Windows
+- **Lock on**: desenhe uma caixa em volta de um rosto ou objeto e ele fica preso num ponto enquanto o mundo se mexe em volta
+- **Caminho do movimento**: veja na prévia por onde um clipe animado passa e arraste os keyframes
+- **Multicâmera**: alinhe até 9 câmeras pelo som, na timeline ou direto da janela de mídias (várias tomadas viram várias multicâmeras), e corte entre elas com um clique ou com as teclas de número, até durante a reprodução
+- **Gravação de narração** no cursor, com contagem
+- **Detecção de cenas**, no próprio computador: divide um vídeo pronto nos cortes secos
+- Transições mostradas sobre o corte na timeline, com bordas que você arrasta para mudar a duração
+- **Detecção de batidas**, no próprio computador: os cortes grudam na música, e **Cortar na batida** encaixa uma seleção inteira de fotos e vídeos
 - Timelines aninhadas, com até 3 níveis, que podem virar presets reutilizáveis
 - Atalhos de teclado familiares para quem vem do CapCut, e copiar e colar de clipes e da aparência deles
 - Os atalhos de edição podem ser trocados nos Ajustes. J, K e L tocam e andam, ↑ e ↓ pulam entre os cortes, e o som pode tocar enquanto você arrasta o cursor
+- **Áreas seguras** na prévia para Reels, TikTok e Shorts, com aviso quando um texto fica embaixo dos botões do app
 - Prévia em tela cheia, e prévia que pode ficar no topo ou na lateral
 - Projetos na horizontal, na vertical, quadrados, 4:5 e 4K, ou em qualquer proporção ou tamanho, ajustando a proporção pela primeira mídia colocada numa timeline vazia e trocando automaticamente a prévia entre o topo e a lateral quando a orientação muda
 
@@ -68,6 +79,7 @@ A codificação por placa de vídeo (AMD AMF, NVIDIA NVENC, Intel QSV, MediaFoun
 - Keyframes, animações prontas, **Animação procedural** (comportamentos empilháveis como Flutuar, Órbita, Pêndulo, Quicar, Girar, Pulsar, Oscilação orgânica, Piscar e Deslizamento, além de expressões matemáticas seguras por propriedade), vínculos (um clipe pode seguir outro), nulos e 3D com câmera e extrusão 3D real em WebGL2 com chanfro (texto, formas e mídia — com botão para igualar à cor do preenchimento)
 - Editor de curvas dos keyframes, com suavização Bézier personalizada
 - Contador numérico animado no texto, e tremor em qualquer clipe ou como camada de efeito
+- **FPS da animação** por clipe, aninhado ou camada de efeito: movimento "em twos" (15 fps num projeto de 30), com cortes, som e vídeo filmado no ritmo normal
 - **Cronômetro**: um relógio com o visual de qualquer texto. Conta segundos de verdade, para a frente ou para trás, do zero ou de um tempo escolhido, com ou sem milésimos
 - **Barras de cor e tom de 1 kHz** (SMPTE HD, SMPTE, EBU 75%, tela cheia) e **chuvisco de TV** com ruído branco, num clique
 - Formas com **Repetidor** configurável (deslocamento, rotação, escala, queda de opacidade e ordem Atrás / Na frente), caneta, importação de SVG, e texto com qualquer fonte instalada no computador, importada de um arquivo ou do Google Fonts — com **Texto em caminho personalizado** (arco, círculo, onda ou curvas Bézier editáveis com deslocamento animável), animações de entrada/saída por letra ou palavra, loops contínuos e animações por palavra (sincronizadas com legendas Whisper ou pela duração do clipe) com presets prontos
@@ -88,6 +100,7 @@ A codificação por placa de vídeo (AMD AMF, NVIDIA NVENC, Intel QSV, MediaFoun
 **Som**
 - **Sincronizar clipes por áudio**: selecione dois ou mais clipes de vídeo ou áudio, como câmeras e um microfone à parte, e o Avantik os alinha pelo som, mesmo em velocidades diferentes. Roda no seu computador
 - Keyframes de volume, fade de entrada e de saída
+- **Som da mixagem**: volume alvo (LUFS) e limitador de pico para a mixagem inteira, ouvido na prévia e aplicado na exportação
 - Normalização de áudio de um clipe ou de uma pista inteira (alvos em LUFS e pico, com proteção contra distorção), **seletor de canais** (Estéreo, Colapsar para mono E+D, Esquerdo como mono, Direito como mono), micro-crossfade automático sem cliques quando dois clipes de áudio se encostam e crossfade real de potência constante quando se sobrepõem na mesma pista
 - Equalizador, compressor (com presets de voz, podcast, música, impacto e limitador), reverberação e distorção, idênticos na prévia e na exportação, com medidor de nível da mix
 - Isolamento de voz local (Apple no Mac, HTDemucs ONNX no Windows): deixa só a voz, ou tira a voz e mantém a música e o ambiente
@@ -98,7 +111,8 @@ A codificação por placa de vídeo (AMD AMF, NVIDIA NVENC, Intel QSV, MediaFoun
 - **Edição pelo texto**: leia a fala como texto, apague palavras para cortar o vídeo em todas as pistas, e ache e tire pausas, hesitações e palavras repetidas, tudo no seu computador
 - Lista de legendas que acompanha a timeline: edição ali mesmo, ⌘Enter para a segunda linha, Enter para dividir a legenda na palavra que o Whisper ouviu
 - Pistas de legenda que ficam sempre na frente de todas as outras, um botão que dá a todas as legendas a posição e a escala da que você ajustou, e um botão de TUDO MAIÚSCULO que guarda o texto original
-- Exportação das legendas em `.srt` ou `.txt`
+- Importação de legendas `.srt` e `.vtt` como textos editáveis
+- Exportação das legendas em `.srt` ou `.txt`, ou cópia como texto simples
 
 **O app**
 - Painel de abertura com os projetos mais recentes e as miniaturas deles: abrir, duplicar, renderizar, empacotar ou apagar
@@ -169,8 +183,8 @@ O app também aceita estes, com limites:
 
 ## O que vem por aí
 
-- 🤝 Painel da IA coeditora dentro do app, com marcadores de foco e predefinições compartilhadas
-- 🎙️ Mais ferramentas locais, sem gastar tokens, como detecção de batidas
+- 🤝 Painel da IA coeditora dentro do app, com predefinições compartilhadas
+- 🎙️ Mais ferramentas locais, sem gastar tokens
 - 🐧 Versões para Linux
 
 ## Seus arquivos são seus
@@ -206,7 +220,7 @@ Para conectar o Claude, abra **File › Claude Connection…**, ligue e copie o 
 
 ## Legendas locais pelo Whisper
 
-Clique em **Whisper captions**, ou escolha **File › Generate Captions with Whisper…**, para transcrever um clipe de vídeo da timeline. O Avantik junta os tempos de cada palavra em frases curtas e põe um texto editável por frase numa pista de legenda, seguindo o ponto de entrada e a velocidade do clipe. Se o clipe estiver com **Isolate voice**, o Whisper ouve só a voz. A lista **Captions**, na barra da esquerda, mostra as legendas na ordem da timeline para editar, dividir ou apagar. **Export captions** salva em SRT.
+Clique em **Generate captions**, ou escolha **File › Generate Captions…**, para transcrever um clipe de vídeo da timeline. O Avantik junta os tempos de cada palavra em frases curtas e põe um texto editável por frase numa pista de legenda, seguindo o ponto de entrada e a velocidade do clipe. Se o clipe estiver com **Isolate voice**, o Whisper ouve só a voz. A lista **Captions**, na barra da esquerda, mostra as legendas na ordem da timeline para editar, dividir ou apagar. A mesma janela copia como texto simples ou salva em `.srt` ou `.txt`.
 
 Na primeira vez, o Avantik baixa o modelo multilíngue `large-v3-turbo-q5_0` (cerca de 550 MB) e confere o hash. No macOS, o [whisper.cpp](https://github.com/ggml-org/whisper.cpp) v1.9.6 com Metal vai dentro do app (ou é compilado no primeiro uso sem o `whisper/build.sh`, precisando do Git e das ferramentas do Xcode); no Windows, o motor pré-compilado Vulkan/CPU é baixado junto com o modelo. Tudo fica em `~/Library/Application Support/Avantik/Whisper` (macOS) ou `%APPDATA%\Avantik\Whisper` (Windows), e o áudio não sai do seu computador. O tempo de cada palavra vem do alinhamento DTW do whisper.cpp, que se mantém estável com música de fundo. Revise as legendas antes de entregar: o modelo ainda pode ouvir uma palavra errado.
 

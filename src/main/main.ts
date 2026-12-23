@@ -1,5 +1,5 @@
 // Processo principal do Electron: janela, menus, diálogos de arquivo e exportação de vídeo.
-import { app, BrowserWindow, Menu, clipboard, dialog, shell, NativeImage } from 'electron';
+import { app, BrowserWindow, Menu, clipboard, dialog, shell, systemPreferences, NativeImage } from 'electron';
 import { createHash } from 'node:crypto';
 import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -15,6 +15,9 @@ import { voices, heard, cleanVoices, emptyVoices, voiceDir } from './voice';
 import { initLibrary } from './library';
 import { FFMPEG, ffError, softFFmpeg, proxyH264, winVideoArgs, probe, playable, poster, thumbs, image, cleanCache, emptyCache, Frames, Pipe, pcm, syncPcm, loudness, stereo, tempo, track, sound, readAt, hdrLut } from './media';
 import { emptyModels, modelsDir } from './models';
+import { cancelStab, lockVideo, stabVideo } from './stab';
+import { masterFile, Mastered } from './master';
+import { masterOn } from '../engine/master';
 import { cancelTrack, trackVideo, TrackAsk } from './track';
 import { buildMatte, cancelMatte, cleanMattes, emptyMattes, matteFrame, matteInfo, carryMattes } from './matte';
 import { findUses, rescue, stuck, type OpenNow } from './shared';
@@ -28,6 +31,8 @@ import { dropVersion, favVersion, keepVersion, listVersions, moveVersions, readV
 import { avntkReady, isAvntk, moveMediaToProjectFolder, packageAvntk, projectFolder, projectHome, readAvntk, unpackProject, walkFolderForNames } from './packproj';
 import { makeBars } from './bars';
 import { makeStatic } from './static';
+import { scanScenes } from './scenes';
+import { recEnd, recStart, recWrite } from './record';
 import { clearSfxCache, ensureSfxFile, isAllowedSfxUrl, listOfflineSfx, readSfxConfig, removeOfflineSfx, searchSfx, sfxCacheDir, SfxItem, SfxSearchOpts, writeSfxConfig } from './sfx';
 
 // O decodificador do macOS clareia os meios-tons dos vídeos (gama 1.96 da Apple) e o arquivo exportado
@@ -73,6 +78,7 @@ const send = (cmd: string) => win?.webContents.send('menu', cmd);
 const NAME = 'Avantik';
 /** língua da interface, que a janela avisa ao abrir e quando muda no Settings */
 let lang = 'en';
+handle('appVersion', 'APP-004', () => app.getVersion());
 handle('setLang', 'APP-004', (_e, l: string) => { lang = l === 'pt-BR' ? 'pt-BR' : 'en'; buildMenu() }, true);
 /** troca os rótulos do menu pelo dicionário da interface. Os que levam o nome do app vêm por padrão */
 function localize(items: Electron.MenuItemConstructorOptions[]): Electron.MenuItemConstructorOptions[] {
@@ -108,15 +114,16 @@ function buildMenu() {
     { type: 'separator' },
     { label: 'Export Video…', accelerator: 'CmdOrCtrl+E', click: () => send('exportVideo') },
     { label: 'Extract Current Frame', click: () => send('extractFrame') },
+    { label: 'Import Captions (.srt, .vtt)…', click: () => send('importCaptions') },
     { label: 'Export Captions (.txt, .srt)…', click: () => send('exportCaptions') },
-    { label: 'Generate Captions with Whisper…', click: () => send('whisper') },
+    { label: 'Generate Captions…', click: () => send('whisper') },
     { type: 'separator' },
     { label: 'Claude Connection…', click: () => send('mcp') },
     { type: 'separator' },
     { label: 'Example: Watch, Laptop and Controller', click: () => send('demo') },
   ];
   const T: Electron.MenuItemConstructorOptions[] = [
-    ...(mac ? [{ label: NAME, submenu: [{ role: 'about', label: 'About ' + NAME }, { type: 'separator' }, { label: 'Settings…', accelerator: 'CmdOrCtrl+,', click: () => send('settings') }, { type: 'separator' }, { role: 'services', label: 'Services' }, { type: 'separator' }, { role: 'hide', label: 'Hide ' + NAME }, { role: 'hideOthers', label: 'Hide Others' }, { role: 'unhide', label: 'Show All' }, { type: 'separator' }, { role: 'quit', label: 'Quit ' + NAME }] as Electron.MenuItemConstructorOptions[] }] : []),
+    ...(mac ? [{ label: NAME, submenu: [{ label: 'About ' + NAME, click: () => send('about') }, { type: 'separator' }, { label: 'Settings…', accelerator: 'CmdOrCtrl+,', click: () => send('settings') }, { type: 'separator' }, { role: 'services', label: 'Services' }, { type: 'separator' }, { role: 'hide', label: 'Hide ' + NAME }, { role: 'hideOthers', label: 'Hide Others' }, { role: 'unhide', label: 'Show All' }, { type: 'separator' }, { role: 'quit', label: 'Quit ' + NAME }] as Electron.MenuItemConstructorOptions[] }] : []),
     { label: 'File', submenu: mac ? fileItems : [...fileItems, { type: 'separator' }, { label: 'Settings…', accelerator: 'CmdOrCtrl+,', click: () => send('settings') }, { role: 'quit', label: 'Quit ' + NAME }] },
     { label: 'Edit', submenu: [
       { label: 'Undo', accelerator: 'CmdOrCtrl+Z', click: () => send('undo') },
@@ -127,12 +134,17 @@ function buildMenu() {
       { label: 'Paste Attributes', accelerator: 'CmdOrCtrl+Shift+V', click: () => send('pasteAttrs') },
       { label: 'Duplicate Forward', accelerator: 'CmdOrCtrl+D', click: () => send('dup') },
       { label: 'Duplicate to Layer', accelerator: 'CmdOrCtrl+Shift+D', click: () => send('dupLayer') },
+      { label: 'Add Marker', click: () => send('addMarker') },
+      { label: 'Cut to the Beat…', click: () => send('cutBeat') },
+      { label: 'Find Scene Cuts…', click: () => send('scenes') },
+      { label: 'Create Multicam…', click: () => send('multicam') },
+      { label: 'Record a Voiceover…', click: () => send('voiceover') },
       { label: 'Nest Clips', accelerator: 'Alt+G', click: () => send('nest') },
       { label: 'Unnest', accelerator: 'Alt+Shift+G', click: () => send('unnest') },
     ] },
-    { label: 'View', submenu: [{ label: 'Captions', accelerator: 'Shift+CmdOrCtrl+T', click: () => send('captions') }, { label: 'Transcript', click: () => send('transcript') }, { label: 'Sound Effects', click: () => send('sfx') }, { label: 'Brand Kits', click: () => send('brand') }, { label: 'Video Scopes', click: () => send('scopes') }, { type: 'separator' }, { role: 'reload' }, { role: 'toggleDevTools' }, { type: 'separator' }, { role: 'togglefullscreen' }] },
+    { label: 'View', submenu: [{ label: 'Multicam', click: () => send('camsView') }, { label: 'Motion Path', click: () => send('motionPath') }, { label: 'Captions', accelerator: 'Shift+CmdOrCtrl+T', click: () => send('captions') }, { label: 'Transcript', click: () => send('transcript') }, { label: 'Sound Effects', click: () => send('sfx') }, { label: 'Brand Kits', click: () => send('brand') }, { label: 'Video Scopes', click: () => send('scopes') }, { type: 'separator' }, { role: 'reload' }, { role: 'toggleDevTools' }, { type: 'separator' }, { role: 'togglefullscreen' }] },
     mac ? { role: 'windowMenu', submenu: [{ role: 'minimize' }, { role: 'zoom' }, { type: 'separator' }, { role: 'front' }] } : { label: 'Window', submenu: [{ role: 'minimize' }, { role: 'close' }] },
-    { role: 'help', label: 'Help', submenu: [...(mac ? [] : [{ role: 'about', label: 'About ' + NAME } as Electron.MenuItemConstructorOptions, { type: 'separator' } as Electron.MenuItemConstructorOptions]), { label: 'Report a Bug…', click: () => send('report') }, { label: 'Show Log Files', click: () => showLogs().catch(e => note(e, 'APP-007')) }] },
+    { role: 'help', label: 'Help', submenu: [...(mac ? [] : [{ label: 'About ' + NAME, click: () => send('about') } as Electron.MenuItemConstructorOptions, { type: 'separator' } as Electron.MenuItemConstructorOptions]), { label: 'Report a Bug…', click: () => send('report') }, { label: 'Show Log Files', click: () => showLogs().catch(e => note(e, 'APP-007')) }] },
   ];
   Menu.setApplicationMenu(Menu.buildFromTemplate(localize(T)));
 }
@@ -319,7 +331,7 @@ handle('findProject', 'PRJ-003', (_e, p: string) => fs.existsSync(p) ? p : proje
 const beside = (file: string, p: string) => fs.existsSync(p) ? '' : [path.join(path.dirname(file), path.basename(p)), path.join(path.dirname(file), 'media', path.basename(p))].find(f => fs.existsSync(f)) || '';
 handle('relink', 'PRJ-003', (_e, file: string | null, paths: string[]) => { const o: Record<string, string> = {}; if (file) for (const p of paths) { const n = beside(file, p); if (n) o[p] = n } return o });
 handle('moveMediaToProject', 'MED-003', (_e, filePath: string, projFile: string | null) =>
-  moveMediaToProjectFolder(filePath, projFile, app.getPath('userData'), recList().map(r => r.path)),
+  moveMediaToProjectFolder(filePath, projFile, app.getPath('userData'), recList().map(r => r.path), sharedDirs()),
 );
 /** devolve quais caminhos da lista não existem no disco */
 handle('checkMissing', 'PRJ-003', (_e, paths: string[]) => (paths || []).filter(p => typeof p === 'string' && !!p && !fs.existsSync(p)));
@@ -453,7 +465,7 @@ handle('importMedia', 'MED-003', async () => {
 handle('classify', 'MED-003', (_e, paths: string[]) => Promise.all(paths.map(kindOf)));
 async function kindOf(p: string) {
   const ext = path.extname(p).slice(1).toLowerCase();
-  let kind: string | null = IMAGE.includes(ext) ? 'image' : (ext === 'json' || ext === 'avntk') ? 'project' : ext === 'csv' ? 'csv' : ext === 'cube' ? 'lut' : ['ttf', 'otf', 'woff', 'woff2'].includes(ext) ? 'font' : null;
+  let kind: string | null = IMAGE.includes(ext) ? 'image' : (ext === 'json' || ext === 'avntk') ? 'project' : ext === 'csv' ? 'csv' : ext === 'srt' || ext === 'vtt' ? 'subs' : ext === 'cube' ? 'lut' : ['ttf', 'otf', 'woff', 'woff2'].includes(ext) ? 'font' : null;
   // para o resto quem decide é o conteúdo, não a extensão (um .mp4 pode ser só som)
   if (!kind) try { const i = await probe(p); kind = i.video ? 'video' : i.audio ? 'audio' : null } catch (x) {
     hide([p]); const e = AvantikError.from(x, 'MED-003', path.basename(p)); if (e.code !== 'MED-003') { note(e, 'MED-003', 'error'); return { path: p, name: path.basename(p), kind, fault_: e.toFault() } } // sumiu ou sem permissão; o resto é formato desconhecido
@@ -467,6 +479,13 @@ handle('openCSV', 'IMP-007', async () => {
 });
 /** LUT: quem falta ou não abre tem código próprio */
 handle('readLUT', 'IMP-001', (_e, p: string) => fs.readFileSync(p, 'utf8'));
+/** legendas: UTF-8, UTF-16 com marca de ordem ou, se o UTF-8 não fechar, Windows-1252, comum em .srt antigo */
+const subsText = (p: string) => { const b = fs.readFileSync(p); if (b[0] === 0xff && b[1] === 0xfe) return new TextDecoder('utf-16le').decode(b); if (b[0] === 0xfe && b[1] === 0xff) return new TextDecoder('utf-16be').decode(b); try { return new TextDecoder('utf-8', { fatal: true }).decode(b) } catch { return new TextDecoder('windows-1252').decode(b) } };
+handle('readSubs', 'IMP-007', (_e, p: string) => subsText(p));
+handle('openSubs', 'IMP-007', async () => {
+  const r = await dialog.showOpenDialog(win!, { properties: ['openFile'], filters: [{ name: 'Captions', extensions: ['srt', 'vtt'] }] });
+  return r.canceled || !r.filePaths[0] ? null : { name: path.basename(r.filePaths[0]), text: subsText(r.filePaths[0]) };
+});
 handle('readText', 'IMP-007', (_e, p: string) => fs.readFileSync(p, 'utf8'));
 handle('importFont', 'IMP-006', async () => {
   const r = await dialog.showOpenDialog(win!, { properties: ['openFile', 'multiSelections'], filters: [{ name: 'Fonts', extensions: ['ttf', 'otf', 'woff', 'woff2'] }] });
@@ -505,6 +524,9 @@ handle('prepare', 'MED-005', (e, file: string, o: any = {}) => playable(file, p 
 /** máscara de pessoa. O andamento volta para a janela que pediu; um pedido novo cancela o anterior */
 handle('matteBuild', 'MED-010', (e, file: string, q: string, spans: { a: number; b: number }[]) => buildMatte(file, q, spans, p => { if (!e.sender.isDestroyed()) e.sender.send('matteProgress', p, file) }));
 handle('trackMask', 'MED-011', (e, file: string, ask: TrackAsk) => trackVideo(file, ask, p => { if (!e.sender.isDestroyed()) e.sender.send('trackProgress', p) }));
+handle('stabilize', 'MED-015', (e, file: string, a: number, b: number) => stabVideo(file, a, b, p => { if (!e.sender.isDestroyed()) e.sender.send('stabProgress', p) }));
+handle('lockOn', 'MED-016', (e, file: string, media: string, a: number, b: number, at: number, box: any) => lockVideo(file, media, a, b, at, box, p => { if (!e.sender.isDestroyed()) e.sender.send('stabProgress', p) }));
+handle('stabStop', 'MED-015', () => { cancelStab(); return true }, true);
 handle('trackMaskStop', 'MED-011', () => { cancelTrack(); return true }, true);
 handle('matteCancel', 'MED-010', () => { cancelMatte(); return true }, true);
 handle('matteInfo', 'MED-010', (_e, file: string, q: string) => matteInfo(file, q), true);
@@ -635,6 +657,12 @@ handle('softEncode', 'APP-003', () => !!softFFmpeg());
 handle('track', 'MED-006', (_e, file: string) => track(file));
 handle('sound', 'AUD-001', (_e, file: string) => sound(file));
 handle('loudness', 'AUD-007', (_e, file: string, at: number, dur: number) => loudness(file, at, dur));
+handle('scanScenes', 'MED-014', (e, file: string, at: number, dur: number) => scanScenes(file, at, dur, p => { if (!e.sender.isDestroyed()) e.sender.send('scenesProgress', p) }));
+/** narração: o macOS pergunta uma vez se o app pode usar o microfone */
+handle('micAccess', 'AUD-010', async () => process.platform !== 'darwin' || app.commandLine.hasSwitch('use-fake-device-for-media-stream') || systemPreferences.getMediaAccessStatus('microphone') === 'granted' || systemPreferences.askForMediaAccess('microphone'));
+handle('recStart', 'AUD-011', (_e, rate: number) => recStart(app.getPath('userData'), rate));
+handle('recWrite', 'AUD-011', (_e, id: string, b: Uint8Array) => recWrite(id, b), true);
+handle('recEnd', 'AUD-011', (_e, id: string, keep: boolean) => recEnd(id, keep));
 handle('makeBars', 'MED-013', (_e, o: Parameters<typeof makeBars>[1]) => makeBars(app.getPath('userData'), o || {}));
 handle('makeStatic', 'MED-013', (_e, o: Parameters<typeof makeStatic>[1]) => makeStatic(app.getPath('userData'), o || {} as any));
 handle('sfxSearch', 'AUD-008', (_e, opts: SfxSearchOpts) => searchSfx(app.getPath('userData'), opts || {}));
@@ -683,6 +711,7 @@ handle('exportVideo', 'EXP-002', async (e, json: string, out: string, opts: Expo
   cancelExport = false;
   return renderVideo(json, out, opts, (f, n) => e.sender.send('exportProgress', f, n));
 });
+handle('measureMix', 'AUD-012', (_e, json: string) => { cancelExport = false; return renderVideo(json, '', { mixOnly: true, jobs: 1 }, () => { }) });
 handle('extractFrame', 'EXP-003', async (_e, json: string, at: number, projFile: string | null) => extractFramePng(json, at, projFile));
 
 // ---------- renderização quadro a quadro ----------
@@ -696,6 +725,7 @@ export interface ExportOpts {
   hw?: boolean;
   /** só um trecho, em segundos */ range?: [number, number];
   /** só um quadro (o primeiro do trecho), sem som nem arquivo: recebe a imagem */ still?: (im: NativeImage) => void;
+  /** só mixa e mede o som, sem desenhar */ mixOnly?: boolean;
   /** janelas desenhando ao mesmo tempo; vazio = automático */ jobs?: number;
 }
 const clampN = (v: number, m: number) => Math.max(0, Math.min(m, v));
@@ -726,7 +756,7 @@ let exportN = 0;
 export async function renderVideo(json: string, out: string, opts: ExportOpts, progress: (f: number, n: number) => void) {
   let J: any; try { J = JSON.parse(json); if (!Array.isArray((J?.proj || J)?.clips)) throw new Error('no clips list') } catch (e) { throw AvantikError.from(e, 'PRJ-002') }
   const src = J.proj ? { ...J.proj, media: { ...(J.media || {}), ...(J.proj.media || {}) } } : { ...J, media: J.media || {} }; alignAll(src as any); const P: any = flat(src as any); // a página recebe o original e abre os aninhados do mesmo jeito
-  hide(privateWords(src)); hide([out]); if (!opts.still) try { fs.accessSync(path.dirname(out), fs.constants.W_OK) } catch (e) { throw AvantikError.from(e, 'EXP-005', path.dirname(out)) } // melhor saber agora do que depois de desenhar tudo
+  hide(privateWords(src)); hide([out]); if (!opts.still && !opts.mixOnly) try { fs.accessSync(path.dirname(out), fs.constants.W_OK) } catch (e) { throw AvantikError.from(e, 'EXP-005', path.dirname(out)) } // melhor saber agora do que depois de desenhar tudo
   const exists = (m: any) => !!m?.path && fs.existsSync(m.path);
   const missing = [...new Set(P.clips.filter((c: any) => c.media && !exists(P.media[c.media]) && P.media[c.media]?.path).map((c: any) => P.media[c.media].path))];
   for (const c of P.clips) if (c.p.lut) { const L = P.luts?.[c.p.lut]; if (L && !fs.existsSync(L.path)) { if (opts.still) c.p.lut = ''; else if (!missing.includes(L.path)) missing.push(L.path) } }
@@ -750,7 +780,7 @@ export async function renderVideo(json: string, out: string, opts: ExportOpts, p
 
   const dir = path.join(app.getPath('temp'), `export-${process.pid}-${++exportN}`); fs.mkdirSync(dir, { recursive: true });
   const procs = new Set<{ kill: (s?: any) => any }>(), wins: BrowserWindow[] = [];
-  let stop = false, done = 0, sent = 0;
+  let stop = false, done = 0, sent = 0, mastered: Mastered | undefined;
   const halted = () => stop || (cancelExport && !opts.still);
   const chip = !!opts.hw || !softFFmpeg(); // sem x264 e x265 por perto, o chip faz o trabalho
   const ffmpeg = (args: string[], code: 'EXP-005' | 'AUD-005') => {
@@ -819,7 +849,9 @@ export async function renderVideo(json: string, out: string, opts: ExportOpts, p
     sessions.set(wcId, async (id, i) => {
       const c = byId.get(id), { R, I, fl } = await open(c), off = fl ? fl.t0 : 0;
       const fi = c.p.freeze ? 0 : R.ramped ? Math.max(0, Math.floor((Math.max(0, srcAt(c, holdLt(c, i / fps, fps)) - off) - R.src0) * R.srcFps + 1e-4)) : Math.max(0, i - firstOf(c));
-      return { w: R.w, h: R.h, yuv: R.yuv && { matrix: I.matrix, full: I.full, rot: I.rot, deep: I.pix.includes('10') }, hdr: I.hdr, data: await R.get(fi) };
+      // quadro do arquivo que a leitura entrega aqui, para a estabilização usar a correção dele
+      const lt = Math.min(c.dur, Math.max(0, (R.ramped ? holdLt(c, i / fps, fps) : (firstOf(c) + fi) / fps - c.start))), src = c.p.freeze ? Math.max(0, +c.p.freezeT || 0) : srcAt(c, lt), ff = I.fps || fps, at = Math.floor((src - off) * ff + 2e-2) / ff + off;
+      return { at, w: R.w, h: R.h, yuv: R.yuv && { matrix: I.matrix, full: I.full, rot: I.rot, deep: I.pix.includes('10') }, hdr: I.hdr, data: await R.get(fi) };
     });
     const ff = opts.still ? { code: null as number | null, err: '', closed: Promise.resolve(0), write: async (_: Uint8Array) => { }, finish() { }, kill() { } } : new Pipe(['-y', '-v', 'error', '-f', 'rawvideo', '-pix_fmt', 'bgra', '-s', `${W}x${H}`, '-r', String(fps), '-i', '-',
       // converte com a matriz BT.709 e etiqueta o arquivo, para as cores não mudarem de um player para outro
@@ -880,11 +912,13 @@ export async function renderVideo(json: string, out: string, opts: ExportOpts, p
       fil.push(`[${i}:a:0]atrim=start=${(at - ss).toFixed(6)}:duration=${src.toFixed(6)},asetpts=PTS-STARTPTS,${stereo(info)}${channelPanFilter(c.p.chMode)}${tempo(sp, !!c.p.vari)}${sp === 1 ? '' : `,atrim=duration=${c.dur}`},volume=${v}${fi ? `,afade=t=in:st=0:d=${fi}` : ''}${fo ? `,afade=t=out:st=${Math.max(0, c.dur - fo)}:d=${fo}` : ''}${cfIn}${cfOut},${cut}adelay=${ms}|${ms}[a${i}]`);
     }
     fil.push(`${aud.map((_, i) => `[a${i}]`).join('')}amix=inputs=${aud.length}:normalize=0:duration=longest${n0 ? `,atrim=start=${n0 / fps},asetpts=PTS-STARTPTS` : ''}[aout]`);
-    const f = path.join(dir, 'som.wav'); await ffmpeg([...args, '-filter_complex', fil.join(';'), '-map', '[aout]', '-c:a', 'pcm_f32le', '-t', String(total / fps), f], 'AUD-005').closed; return f;
+    const f = path.join(dir, 'som.f32'); await ffmpeg([...args, '-filter_complex', fil.join(';'), '-map', '[aout]', '-f', 'f32le', '-ar', '48000', '-ac', '2', '-t', String(total / fps), f], 'AUD-005').closed;
+    if (halted() || !masterOn(P)) return f; const r = await masterFile(f, P.master, halted); mastered = r.info; return r.file;
   };
   try {
-    if (!opts.still && !encBin) throw new AvantikError('EXP-002', 'no video encoder');
+    if (!opts.still && !opts.mixOnly && !encBin) throw new AvantikError('EXP-002', 'no video encoder');
     if (opts.still) { await renderPart(await openStage(), 0); return { ok: true } }
+    if (opts.mixOnly) { await mixSound((await openStage()).webContents).catch(e => { throw AvantikError.from(e, 'AUD-005') }); return cancelExport ? { ok: false, canceled: true } : { ok: true, master: mastered } }
     const first = await openStage(), sound = mixSound(first.webContents).catch(e => { throw AvantikError.from(e, 'AUD-005') }); sound.catch(() => { }); // o erro aparece no await lá embaixo
     // quem tem som tratado espera a janela: o grafo de áudio usa a mesma página
     if (P.clips.some((c: any) => (c.type === 'audio' || c.type === 'video') && (needsFx(c) || upGain(c) || hasRamp(c)))) await sound;
@@ -897,11 +931,11 @@ export async function renderVideo(json: string, out: string, opts: ExportOpts, p
     const wav = await sound, list = path.join(dir, 'list.txt'), mov = pro || out.toLowerCase().endsWith('.mov');
     if (cancelExport) return { ok: false, canceled: true };
     fs.writeFileSync(list, parts.map((_, i) => `file 'p${i}${ext}'\n`).join(''));
-    await ffmpeg(['-f', 'concat', '-safe', '0', '-i', list, ...(wav ? ['-i', wav, '-map', '0:v', '-map', '1:a', ...(pro ? ['-c:a', 'pcm_s16le'] : ['-c:a', 'aac', '-b:a', ABR[q]])] : ['-map', '0:v']),
+    await ffmpeg(['-f', 'concat', '-safe', '0', '-i', list, ...(wav ? ['-f', 'f32le', '-ar', '48000', '-ac', '2', '-i', wav, '-map', '0:v', '-map', '1:a', ...(pro ? ['-c:a', 'pcm_s16le'] : ['-c:a', 'aac', '-b:a', ABR[q]])] : ['-map', '0:v']),
       '-c:v', 'copy', ...(codec === 'hevc' ? ['-tag:v', 'hvc1'] : []), ...tags, '-video_track_timescale', String(Math.round(fps * 1000)), '-t', String(total / fps), ...(mov ? [] : ['-movflags', '+faststart']), out], 'EXP-005').closed;
     if (cancelExport) { fs.rmSync(out, { force: true }); return { ok: false, canceled: true } }
     progress(total, total);
-    return { ok: true, out, W, H, fps, bytes: fs.statSync(out).size, warn };
+    return { ok: true, out, W, H, fps, bytes: fs.statSync(out).size, warn, master: mastered };
   } finally { stop = true; for (const p of procs) p.kill('SIGKILL'); for (const w of wins) { if (!w.isDestroyed()) { sinks.delete(w.webContents.id); w.destroy() } } fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 }) }
 }
 

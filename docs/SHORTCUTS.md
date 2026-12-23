@@ -21,6 +21,9 @@ Single-key shortcuts don't work while you are typing in a field. On some keyboar
 |---|---|
 | V | Selection tool. The normal pointer: select and move clips |
 | C | Blade tool. Click a clip to split only that clip, at that time |
+| Y | Slip tool. Drag a clip to change the part it shows |
+| U | Slide tool. Drag a clip and its neighbors adjust |
+| R | Roll tool. Drag near a cut to move it |
 | S | Split the selected clips at the playhead |
 | ⇧C | Split all unlocked clips at the playhead |
 | Q | Trim from the start of the clip to the playhead. The gap stays |
@@ -29,9 +32,31 @@ Single-key shortcuts don't work while you are typing in a field. On some keyboar
 | ⇧Delete | Delete and close the gap on the same track |
 | Z | Detach the audio of the selected video |
 
-Q and W only trim: nothing else moves. With No gaps on, the first video track closes the gap after either one.
+Q and W only trim: nothing else moves. With No gaps on, the first video track closes the gap after either one, and making a clip longer pushes the next ones forward.
 
 On the first video track, Q also deletes every clip on the other tracks that starts inside the part that was removed. A locked track stays. W, and dragging a clip edge, do not delete any other clip.
+
+## Dropdown menus
+
+| Shortcut | Action |
+|---|---|
+| ↑ / ↓ | With a dropdown in focus, pick the previous or next option right away, without opening it |
+
+## Recording and multicam
+
+| Shortcut | Action |
+|---|---|
+| ⇧R | Record a voiceover at the playhead. Space or Esc stops |
+| 1 to 9 | With the Multicam window open, cut to that camera at the playhead |
+| ⌥1 to ⌥9 | With the Multicam window open, change the camera of the whole clip |
+
+## Markers and range
+
+| Shortcut | Action |
+|---|---|
+| M | Add a marker at the playhead, or edit the one that is there |
+| I / O | Start / end of the range to export |
+| ⌥X | Clear the range |
 
 ## Selecting
 

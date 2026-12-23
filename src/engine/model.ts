@@ -3,6 +3,10 @@
 
 import { Sub, pathD, parsePath, mapPath, normPath, roundRect } from './path';
 import { normExpr, normProc, type ProcItem } from './proc';
+import { normBeats, normIo, normMarks } from './marks';
+import { normCams } from './cams';
+import { Master, normMaster } from './master';
+import { Lock, LOCK_DEF, normLock, normStab, STAB_DEF, type Stab } from './stab';
 
 /** alças de uma Bézier cúbica, no estilo CSS: x entre 0 e 1, y pode passar de 0 e 1 */
 export type Bez = [number, number, number, number];
@@ -19,16 +23,26 @@ export interface Clip {
   /** legenda do Whisper: cada palavra e quando ela é dita, em segundos desde o início do clipe. Só serve para dividir a legenda na palavra certa */ words?: [string, number, number][];
   /** animação procedural empilhável (proc.ts) */ proc?: ProcItem[];
   /** expressões matemáticas por propriedade (proc.ts) */ expr?: Record<string, string>;
+  /** assunto preso no lugar da tela, o Lock on (stab.ts) */ lockOn?: Lock;
   /** par Fit & blur: fbBg aponta para o fundo desfocado; fbFg aponta para a imagem principal */ fbBg?: string; fbFg?: string;
+  /** pedaço de uma multicâmera: qual (P.cams) e a câmera que aparece (cams.ts) */ cam?: { id: string; k: number; /** entrou sozinho, porque a câmera escolhida não gravou aqui: segue a próxima escolha */ f?: boolean };
   /** só em flat(), nunca no projeto salvo: o aninhado que contém o clipe, o quadro e a pista dele */ up?: Clip; fr?: [number, number]; tm?: TrackMeta;
 }
 /** conteúdo de um aninhado: uma timeline própria. Pode aparecer em mais de um clipe */
-export interface Seq { W: number; H: number; tracks: number; atracks: number; vt: TrackMeta[]; at: TrackMeta[]; clips: Clip[] }
+export interface Seq { W: number; H: number; tracks: number; atracks: number; vt: TrackMeta[]; at: TrackMeta[]; clips: Clip[]; marks?: Marker[]; io?: { a?: number; b?: number } }
+/** multicâmera: `off` é o instante da mídia de cada câmera no tempo zero do grupo, e `p` a aparência dela ao montar (cams.ts) */
+export interface Cam { name: string; angles: { media: string; name: string; off: number; p: Record<string, any> }[] }
+/** marcador da timeline (marks.ts). A cor é uma chave de MARK_COLORS */
+export interface Marker { id: string; t: number; name: string; color: string }
+/** batidas de um arquivo de som (beats.ts), em segundos do arquivo: cortar, mover ou mudar a velocidade do clipe não as tira do lugar */
+export interface Beats { bpm: number; t: number[] }
 export interface Media {
   kind: 'image' | 'video' | 'audio'; name: string; path?: string | null; url?: string | null; dur?: number; w?: number; h?: number;
   /** pasta da janela de mídias deste projeto */ bin?: string;
   /** quando entrou no projeto, em ms. Ausente nos projetos antigos: a ordem da lista vale */
   added?: number;
+  beats?: Beats;
+  /** movimento da câmera quadro a quadro, para estabilizar (stab.ts) */ stab?: Stab;
   /** veio junto de um preset: o projeto usa, mas a janela de mídias não mostra. Importar o mesmo arquivo tira a marca */ lib?: boolean;
 }
 /** pasta da janela de mídias. parent nulo é a raiz */
@@ -36,7 +50,7 @@ export interface Bin { id: string; name: string; parent: string | null }
 export interface FontRef { family: string; path?: string; url?: string }
 export interface DataSet { cols: string[]; rows: string[][]; row: number; name?: string }
 /** estado de uma pista: nome, visuais ocultos, som mudo, travada, e como a pista de vídeo aparece na timeline */
-export interface TrackMeta { name?: string; off?: boolean; mute?: boolean; lock?: boolean; view?: 'film' | 'wave'; /** pista de legenda: fica sempre acima das outras pistas de imagem (capsUp) */ cap?: boolean; /** pista vazia criada de propósito: não some até receber o primeiro clipe */ keep?: boolean }
+export interface TrackMeta { name?: string; off?: boolean; mute?: boolean; /** solo: só se ouvem as pistas desta timeline com solo. A imagem não muda */ solo?: boolean; lock?: boolean; view?: 'film' | 'wave'; /** pista de legenda: fica sempre acima das outras pistas de imagem (capsUp) */ cap?: boolean; /** pista vazia criada de propósito: não some até receber o primeiro clipe */ keep?: boolean }
 export interface Project {
   /** tracks/vt: pistas de vídeo (a de índice maior fica na frente). atracks/at: pistas de áudio, com numeração própria. */
   atracks: number; vt: TrackMeta[]; at: TrackMeta[];
@@ -47,6 +61,9 @@ export interface Project {
   /** caminho do aninhado aberto no editor (clipe e sequência). Vai no histórico e na sessão, não no arquivo */ open?: { c: string; n: string }[];
   /** pastas da janela de mídias. Ausente enquanto não houver nenhuma, para o JSON antigo não mudar */
   bins?: Bin[];
+  /** marcadores e trecho marcado (in e out, em segundos) desta timeline. Ausentes enquanto não houver nenhum */ marks?: Marker[]; io?: { a?: number; b?: number };
+  /** limitador e volume da mixagem inteira (master.ts) */ master?: Master;
+  /** multicâmeras, comuns a todas as timelines do projeto */ cams?: Record<string, Cam>;
   /** kit de marca aplicado: as legendas novas nascem no estilo dele */ brand?: string;
 }
 
@@ -196,10 +213,11 @@ export const BASE: Record<string, any> = {
   blur: 0, bright: 1, contrast: 1, sat: 1, hue: 0, gray: 0, sepia: 0, invert: 0, blend: 'normal',
   shX: 0, shY: 12, shB: 30, shC: '#000000', shA: 0, shN: 1, css: '', fit: 'cover',
   /** recorte da mídia: fração cortada de cada lado (0 a 0,9). Não é keyframe */ crL: 0, crT: 0, crR: 0, crB: 0,
-  /** recorte de pessoa, em vídeo ou foto: ligado, e a qualidade da máscara já gerada. Não é keyframe */ cut: false, cutQ: '',
+  /** recorte de pessoa, em vídeo ou foto: ligado, e a qualidade da máscara já gerada. Não é keyframe */ cut: false, cutQ: '', ...STAB_DEF, ...LOCK_DEF,
   vol: 1, fi: 0, fo: 0, mute: false, /** modo de canais: '' (estéreo), 'mono' (L+R), 'left' (E em mono), 'right' (D em mono) */ chMode: '', /** quadro congelado: segura o instante freezeT da mídia (sem som, duração livre) */ freeze: false, freezeT: 0, /** o tom muda junto com a velocidade */ vari: false, /** fluxo óptico (Apple Vision, 2× quadros) para câmera lenta fluida */ optFlow: false,
   /** voz separada pelo Mac: '' deixa o som como está, 'isolate' fica só a voz, 'remove' tira a voz. Não é keyframe */ voice: '', ...FX_DEF, ...GRADE_DEF, ...WHEELS_DEF, ...CHROMA_DEF, ...LAYER_DEF, ...PIN_DEF, ...TM_DEF, ital: false, /** texto em maiúsculas só na tela: o texto guardado não muda */ upper: false, ...MASK_DEF,
   /** motion blur: ligado, e o obturador (1 = 180°) */ mb: false, mbA: 1,
+  /** quadros por segundo da animação (0 = os do projeto). Num aninhado, vale para tudo o que se move dentro. Não é keyframe */ afps: 0,
   /** tremor: no clipe, soma na posição e na rotação; na camada de efeito, vai para os elementos das pistas de baixo. skI, skS, skX, skY e skR aceitam keyframe */
   skOn: false, skI: 0, skS: 8, skX: 1, skY: 1, skR: 0, skSeed: 1, skSm: 0, skMb: false,
   // 3D: inclinação, giro, profundidade, perspectiva, ponto de fuga (objeto ou tela), espessura e chanfro
@@ -452,6 +470,7 @@ function normLook(p: any) {
   p.skX = clamp(numOr(p.skX, 1), 0, 2); p.skY = clamp(numOr(p.skY, 1), 0, 2); p.skR = clamp(Math.max(0, numOr(p.skR, 0)), 0, 180);
   const seed = Math.round(numOr(p.skSeed, 1)); p.skSeed = seed >= 1 && seed <= 1e9 ? seed : 1;
   p.skSm = clamp(numOr(p.skSm, 0), 0, 1); p.skMb = !!p.skMb;
+  p.afps = clamp(Math.round(numOr(p.afps, 0)), 0, 60);
   p.flk = clamp(numOr(p.flk, 0), 0, 1); p.flkS = clamp(Math.max(0, numOr(p.flkS, 12)), 0, 60);
   p.ckOn = !!p.ckOn;
   if (typeof p.ckCol !== 'string' || !/^#[0-9a-f]{6}$/i.test(p.ckCol)) p.ckCol = '#00b140';
@@ -501,6 +520,7 @@ const normClips = (L: any[]): Clip[] => (L || []).map((c: any) => {
   if (!ex) delete o.expr;
   o.p.cut = !!o.p.cut; if (!(CUT_Q as readonly string[]).includes(o.p.cutQ)) o.p.cutQ = '';
   normLook(o.p);
+  if (o.lockOn) { const k = normLock(o.lockOn); if (k) o.lockOn = k; else delete o.lockOn }
   if (tr) o.trans = tr; else delete o.trans; return o;
 });
 /** completa campos que projetos antigos não têm */
@@ -513,7 +533,30 @@ export function capsUp(S: { tracks: number; vt: TrackMeta[]; clips: Clip[] }): b
   const order = [...Array(n).keys()].filter(i => !cap(i)).concat([...Array(n).keys()].filter(cap)), to = new Map(order.map((from, i) => [from, i]));
   const old = M.slice(); for (let i = 0; i < n; i++) M[i] = old[order[i]] || {}; M.length = Math.min(M.length, n);
   for (const c of S.clips) if (!isA(c)) c.track = to.get(c.track) ?? c.track;
-  return true;
+  moveMattes(S.clips, i => to.get(i) ?? -1); return true;
+}
+const CAP_BOX = ['rect', 'ellipse', 'image', 'video', 'text'];
+/** faixa vertical que um clipe parado ocupa na tela. null: ele se mexe, gira ou é de um tipo que muda o que está embaixo */
+function band(c: Clip): [number, number] | null {
+  const p = c.p; if (!CAP_BOX.includes(c.type) || c.parent || c.proc || c.expr || p.rot || p.rx || p.ry || p.z || p.tmMode || ['x', 'y', 'w', 'h', 'scale', 'rot', 'rx', 'ry', 'z', 'size'].some(k => c.kf[k]?.length)) return null;
+  const h = (c.type === 'text' ? p.size * ((p.lh || 1.2) * String(p.text).split('\n').length + .2) : p.h) * Math.abs(p.scale) / 2; return [p.y - h, p.y + h];
+}
+/**
+ * Marca como pista de legenda as do Whisper (textos com o tempo das palavras) que ficaram sem a marca, por virem do MCP ou de versões
+ * antigas. Pista só de textos, com qualquer nome, é pista de vídeo comum. Só quando ir para a frente não muda a imagem; nas outras, quem decide é a pessoa, no painel Captions.
+ * `cap: false` é a escolha de deixar a pista comum
+ */
+export function findCaps(S: { tracks: number; vt: TrackMeta[]; clips: Clip[] }): boolean {
+  let any = false; const V = S.clips.filter(c => !isA(c));
+  for (let i = 0; i < S.tracks; i++) {
+    const m = S.vt[i] || {}, L = V.filter(c => c.track === i); if (m.cap !== undefined || m.lock || !L.length || L.some(c => c.type !== 'text' || c.p.num)) continue;
+    if (L.filter(c => c.words?.length).length * 2 <= L.length) continue;
+    if (V.some(c => c.p.tmMode && c.p.tmTrack === i)) continue;
+    const up = V.filter(c => c.track > i && !S.vt[c.track]?.cap);
+    if (L.some(c => up.some(o => { if (o.start >= c.start + c.dur - 1e-6 || c.start >= o.start + o.dur - 1e-6) return false; const a = band(c), b = band(o); return !a || !b || (a[0] < b[1] && b[0] < a[1]) }))) continue;
+    while (S.vt.length <= i) S.vt.push({}); S.vt[i].cap = true; any = true;
+  }
+  return any;
 }
 /** pastas válidas, sem ciclo. Tira bin e added que não prestam. Vazio fica de fora do projeto. */
 function normBins(raw: any, media: Record<string, Media>): Bin[] | undefined {
@@ -542,14 +585,15 @@ export function normProject(raw: any): Project {
   const pr = raw.proj ? raw.proj : raw;
   const media = { ...(raw.media || {}), ...(pr.media || {}) };
   const bins = normBins(pr.bins, media);
+  const cams = normCams(pr.cams), master = normMaster(pr.master), extras = (q: any) => { const marks = normMarks(q.marks), io = normIo(q.io); return { ...(marks ? { marks } : {}), ...(io ? { io } : {}) } };
   const P: Project = {
     W: pr.W || 1920, H: pr.H || 1080, fps: pr.fps || 30, bg: pr.bg || '#101014', tracks: pr.tracks || 3,
     clips: normClips(pr.clips),
     atracks: pr.atracks || 1, vt: pr.vt || [], at: pr.at || [],
     media, fonts: pr.fonts || [], css: pr.css || '', data: pr.data || null, luts: pr.luts || {}, nests: {},
-    ...(bins ? { bins } : {}), ...(typeof pr.brand === 'string' && pr.brand ? { brand: pr.brand } : {}),
+    ...extras(pr), ...(cams ? { cams } : {}), ...(master ? { master } : {}), ...(bins ? { bins } : {}), ...(typeof pr.brand === 'string' && pr.brand ? { brand: pr.brand } : {}),
   };
-  for (const [id, q] of Object.entries<any>(pr.nests || {})) P.nests[id] = { W: q.W || P.W, H: q.H || P.H, tracks: q.tracks || 1, atracks: q.atracks || 1, vt: q.vt || [], at: q.at || [], clips: normClips(q.clips) };
+  for (const [id, q] of Object.entries<any>(pr.nests || {})) P.nests[id] = { W: q.W || P.W, H: q.H || P.H, tracks: q.tracks || 1, atracks: q.atracks || 1, vt: q.vt || [], at: q.at || [], clips: normClips(q.clips), ...extras(q) };
   if (pr.open?.length) P.open = pr.open;
   for (const S of [P, ...Object.values(P.nests)]) {
     const idSet = new Set(S.clips.map(c => c.id));
@@ -563,9 +607,9 @@ export function normProject(raw: any): Project {
       if (c.fbBg && (!idSet.has(c.fbBg) || c.fbBg === c.id)) delete c.fbBg;
       if (c.fbFg && (!idSet.has(c.fbFg) || c.fbFg === c.id)) delete c.fbFg;
     }
-    capsUp(S);
+    findCaps(S); capsUp(S);
   }
-  for (const m of Object.values(P.media)) { delete (m as any).img; delete (m as any).play }
+  for (const m of Object.values(P.media)) { delete (m as any).img; delete (m as any).play; if (m.beats) { const b = normBeats(m.beats); if (b) m.beats = b; else delete m.beats } if (m.stab) { const b = normStab(m.stab); if (b) m.stab = b; else delete m.stab } }
   const metas = [...P.vt, ...P.at, ...Object.values(P.nests).flatMap(q => [...q.vt, ...q.at])];
   for (const m of metas) if (m && m.view && m.view !== 'film' && m.view !== 'wave') delete m.view;
   // projetos antigos misturavam som e imagem nas mesmas pistas
@@ -575,6 +619,7 @@ export function normProject(raw: any): Project {
   }
   P.tracks = Math.max(P.tracks, ...P.clips.filter(c => !isA(c)).map(c => c.track + 1), 1);
   P.atracks = Math.max(P.atracks, ...P.clips.filter(isA).map(c => c.track + 1), 1);
+  for (const S of [P, ...Object.values(P.nests)]) { S.tracks = Math.max(S.tracks, ...S.clips.filter(c => !isA(c)).map(c => c.track + 1)); S.atracks = Math.max(S.atracks, ...S.clips.filter(isA).map(c => c.track + 1)); fillTracks(S) }
   alignAll(P); return P; // conserta projetos salvos com quadros vazios entre cortes
 }
 
@@ -603,6 +648,7 @@ export function nextTimelineEvent(P: Project, t: number, dir: -1 | 1): number {
     pts.add(clamp(c.start, 0, end));
     pts.add(clamp(c.start + c.dur, 0, end));
   }
+  for (const m of P.marks || []) pts.add(clamp(m.t, 0, end));
   const sorted = [...pts].sort((a, b) => a - b);
   if (dir < 0) {
     for (let i = sorted.length - 1; i >= 0; i--) if (sorted[i] < t - eps) return sorted[i];
@@ -620,7 +666,7 @@ export function flat(P: Project): Project {
   if (!P.clips.some(c => c.type === 'nest')) return P; const out: Clip[] = [];
   const add = (L: Clip[], up: Clip | null, Q: Seq | null, seen: string[]) => {
     for (const c of L) {
-      const f: Clip = up ? { ...c, id: up.id + '-' + c.id, start: r10(up.start - (up.srcIn || 0) + c.start), parent: c.parent ? up.id + '-' + c.parent : null, up, fr: [Q!.W, Q!.H], tm: (isA(c) ? Q!.at : Q!.vt)[c.track] || {} } : c; out.push(f);
+      const f: Clip = up ? { ...c, id: up.id + '-' + c.id, start: r10(up.start - (up.srcIn || 0) + c.start), parent: c.parent ? up.id + '-' + c.parent : null, up, fr: [Q!.W, Q!.H], tm: { ...(isA(c) ? Q!.at : Q!.vt)[c.track], ...(unsolo(Q!, c) ? { mute: true } : {}) } } : c; out.push(f);
       const q = c.type === 'nest' && c.nest ? P.nests?.[c.nest] : null; if (!q) continue;
       c.p.w = q.W; c.p.h = q.H; if (seen.length < NEST_MAX && !seen.includes(c.nest!)) add(q.clips, f, q, [...seen, c.nest!]); // um aninhado dentro de si mesmo não teria fim
     }
@@ -679,6 +725,18 @@ export function liveSpan(P: Project, c: Clip): [number, number] {
 export function holdLt(c: Clip, t: number, fps = 30) {
   const [a, b] = span(c), lo = Math.max(0, a - c.start), hi = Math.max(lo, Math.min(c.dur, b - c.start) - .5 / Math.max(1, fps));
   return clamp(t - c.start, lo, hi);
+}
+/** o clipe, ou um aninhado em volta dele, anima com menos quadros que o projeto */
+export const stepped = (c: Clip) => { for (let u: Clip | undefined = c; u; u = u.up) if (u.p.afps > 0) return true; return false };
+/**
+ * Instante em que a animação do clipe é lida: t, ou o último passo antes dele quando o clipe ou um aninhado em volta anima
+ * em menos quadros (15 num projeto de 30: em twos). O aninhado de fora trava primeiro. Os passos contam do zero da timeline,
+ * então tudo muda junto. Só a animação passa por aqui: corte, som e quadro do vídeo seguem no tempo de verdade.
+ */
+export function heldT(c: Clip, t: number): number {
+  if (!stepped(c)) return t; const f: number[] = []; for (let u: Clip | undefined = c; u; u = u.up) if (u.p.afps > 0) f.unshift(u.p.afps);
+  let h = t; for (const q of f) h = Math.floor(h * q + .01) / q; // a folga cobre tempos de quadro arredondados para baixo
+  return t >= c.start ? Math.max(h, c.start) : h; // um clipe que entra no meio de um passo começa na primeira pose
 }
 const smooth = (p: number) => { const x = clamp(p, 0, 1); return x * x * (3 - 2 * x) };
 const whip = (p: number) => { const x = clamp(p, 0, 1); return x < .5 ? 8 * x ** 4 : 1 - 8 * (1 - x) ** 4 };
@@ -750,8 +808,10 @@ export function cropPlace(fit: string, boxW: number, boxH: number, srcW: number,
   const winW = fw * cw, winH = fh * ch;
   return { w: fw, h: fh, x: (bw - winW) / 2 - u0 * fw, y: (bh - winH) / 2 - v0 * fh };
 }
-/** o clipe, ou um aninhado em volta dele, tem essa marca na pista? */
-export const marked = (P: Project, c: Clip, k: 'off' | 'mute') => { for (let u: Clip | undefined = c; u; u = u.up) if (trackMeta(P, u)[k]) return true; return false };
+/** há solo nesta timeline, e não é na pista deste clipe */
+export const unsolo = (S: { vt: TrackMeta[]; at: TrackMeta[] }, c: Clip) => !(isA(c) ? S.at : S.vt)?.[c.track]?.solo && !!(S.vt?.some(m => m?.solo) || S.at?.some(m => m?.solo));
+/** o clipe, ou um aninhado em volta dele, tem essa marca na pista? Pista calada pelo solo de outra conta como muda */
+export const marked = (P: Project, c: Clip, k: 'off' | 'mute') => { for (let u: Clip | undefined = c; u; u = u.up) if (trackMeta(P, u)[k] || (k === 'mute' && !u.tm && unsolo(P, u))) return true; return false };
 /** níveis de aninhados, um dentro do outro. Cada nível multiplica o que a prévia e a exportação desenham */
 export const NEST_MAX = 3;
 /** aninhados que ainda aparecem em algum lugar, a partir destes clipes */
@@ -873,17 +933,31 @@ export function repeaterSteps(n: number, rx: number, ry: number, rr: number, rs:
 export function moveMattes(L: Clip[], to: (i: number) => number) {
   for (const c of L) if (!isA(c) && c.p.tmTrack >= 0) { c.p.tmTrack = to(c.p.tmTrack); if (c.p.tmTrack < 0) c.p.tmMode = '' }
 }
+/** pistas fixas de cada tipo: toda timeline tem pelo menos três de vídeo, sem contar as de legenda, e três de áudio */
+export const TRACKS_MIN = 3;
+/** é uma das três fixas? Elas ficam mesmo vazias */
+export const fixedTrack = (S: { vt: TrackMeta[] }, au: boolean, i: number) => au ? i < TRACKS_MIN : !S.vt[i]?.cap && [...Array(i).keys()].filter(k => !S.vt[k]?.cap).length < TRACKS_MIN;
+/** cria as fixas que faltam. As de vídeo entram embaixo das de legenda. Devolve se algo mudou */
+export function fillTracks(S: { tracks: number; atracks: number; vt: TrackMeta[]; clips: Clip[] }): boolean {
+  const was = S.tracks + S.atracks, M = S.vt; S.atracks = Math.max(S.atracks || 0, TRACKS_MIN);
+  const plain = () => [...Array(S.tracks).keys()].filter(i => !M[i]?.cap).length;
+  while (plain() < TRACKS_MIN) {
+    let at = 0; while (at < S.tracks && !M[at]?.cap) at++;
+    if (at < M.length) M.splice(at, 0, {}); for (const c of S.clips) if (!isA(c) && c.track >= at) c.track++; moveMattes(S.clips, i => i >= at ? i + 1 : i); S.tracks++;
+  }
+  return S.tracks + S.atracks !== was;
+}
 /**
- * Tira as pistas vazias. Ficam a V1 e a A1, as travadas, as usadas como máscara por outro clipe e as que a pessoa
+ * Tira as pistas vazias. Ficam as fixas, as travadas, as usadas como máscara por outro clipe e as que a pessoa
  * acabou de criar (`keep`), até receberem o primeiro clipe. Devolve se algo mudou
  */
 export function dropEmptyTracks(S: { tracks: number; atracks: number; vt: TrackMeta[]; at: TrackMeta[]; clips: Clip[] }): boolean {
-  let any = false;
+  let any = fillTracks(S);
   for (const au of [false, true]) {
     const M = au ? S.at : S.vt, n = au ? S.atracks : S.tracks, L = S.clips.filter(c => isA(c) === au), used = new Set(L.map(c => c.track));
     for (const i of used) if (M[i]?.keep) delete M[i].keep;
     if (!au) for (const c of L) if (c.p.tmTrack >= 0 && c.p.tmMode) used.add(c.p.tmTrack);
-    const stay = [...Array(n).keys()].filter(i => i === 0 || used.has(i) || M[i]?.keep || M[i]?.lock);
+    const stay = [...Array(n).keys()].filter(i => fixedTrack(S, au, i) || used.has(i) || M[i]?.keep || M[i]?.lock);
     if (stay.length === n) continue;
     const to = new Map(stay.map((from, i) => [from, i])), N = stay.map(i => M[i] || {});
     for (const c of L) c.track = to.get(c.track) ?? c.track;

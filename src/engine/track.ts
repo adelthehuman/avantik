@@ -2,6 +2,7 @@
 // Só contas, sem DOM nem Electron. As caixas são do quadro inteiro do arquivo, de 0 a 1, com x e y no centro.
 import { Clip, Key, Project, Xf, byId, cropPlace, cropRect, inv, kv, srcAt, trackMeta, uses3D } from './model';
 import { placeOf } from './count';
+import { Fix, stabAt, stabPoint, stabRatio, unstabPoint } from './stab';
 
 export interface Box { x: number; y: number; w: number; h: number }
 /** caixas por quadro do arquivo, a partir do quadro i0 */
@@ -15,6 +16,10 @@ function media(P: Project, v: Clip, t: number) {
   const m = P.media[v.media || ''], lt = t - v.start, w = Math.max(1, kv(v, 'w', lt)), h = Math.max(1, kv(v, 'h', lt)), q = cropPlace(v.p.fit || 'cover', w, h, m?.w || w, m?.h || h, cropRect(v.p));
   return { x: q.x - w / 2, y: q.y - h / 2, w: q.w, h: q.h };
 }
+/** a estabilização move a imagem dentro do quadro: as caixas do Vision são do arquivo, e a tela mostra o quadro já corrigido */
+const fixOf = (P: Project, v: Clip, t: number): { F: Fix; ar: number } | null => { const m = P.media[v.media || ''], F = stabAt(m, v, v.p.freeze ? Math.max(0, +v.p.freezeT || 0) : srcAt(v, t - v.start)); return F && { F, ar: stabRatio(m, v) } };
+const seen = (P: Project, v: Clip, b: Box, t: number): Box => { const q = fixOf(P, v, t); if (!q) return b; const [x, y] = stabPoint(q.F, q.ar, b.x, b.y), k = Math.hypot(q.F[0], q.F[1]); return { x, y, w: b.w * k, h: b.h * k } };
+const inFile = (P: Project, v: Clip, b: Box, t: number): Box => { const q = fixOf(P, v, t); if (!q) return b; const [x, y] = unstabPoint(q.F, q.ar, b.x, b.y), k = Math.hypot(q.F[0], q.F[1]); return { x, y, w: b.w / k, h: b.h / k } };
 const size = (c: Clip, t: number) => ({ w: Math.max(1, kv(c, 'w', t - c.start)), h: Math.max(1, kv(c, 'h', t - c.start)) });
 
 /** o vídeo que a máscara de c acompanha no instante t: ele mesmo, ou o de cima entre os que estão embaixo dele, de preferência sob a máscara */
@@ -33,6 +38,7 @@ export function tilted(P: Project, c: Clip) { let k: Clip | undefined = c, n = 0
 
 /** leva uma caixa do arquivo para o espaço do clipe c (pixels, a partir do centro dele) */
 export function toClip(P: Project, v: Clip, c: Clip, b: Box, t: number): Box {
+  b = seen(P, v, b, t);
   const m = media(P, v, t), x = m.x + b.x * m.w, y = m.y + b.y * m.h; if (v === c) return { x, y, w: b.w * m.w, h: b.h * m.h };
   const o = placeOf(P, v, t), d = placeOf(P, c, t), a = o.rot * Math.PI / 180, [X, Y] = inv(d, o.x + o.scale * (x * Math.cos(a) - y * Math.sin(a)), o.y + o.scale * (x * Math.sin(a) + y * Math.cos(a))), s = Math.abs(o.scale / (d.scale || 1e-3));
   return { x: X, y: Y, w: b.w * m.w * s, h: b.h * m.h * s };
@@ -46,7 +52,7 @@ export function boxOn(P: Project, c: Clip, b: { x: number; y: number; width: num
 export function maskBoxIn(P: Project, v: Clip, c: Clip, t: number): Box {
   const lt = t - c.start, s = size(c, t), m = media(P, v, t), o = placeOf(P, v, t), d = placeOf(P, c, t), [x, y] = v === c ? [kv(c, 'mX', lt) / 100 * s.w, kv(c, 'mY', lt) / 100 * s.h] : inv(o, ...maskCenter(P, c, t));
   const k = v === c ? 1 : Math.abs(d.scale / (o.scale || 1e-3)), a = (kv(c, 'mRot', lt) + (v === c ? 0 : d.rot - o.rot)) * Math.PI / 180, C = Math.abs(Math.cos(a)), S = Math.abs(Math.sin(a)), w = kv(c, 'mW', lt) / 100 * s.w * k, h = kv(c, 'mH', lt) / 100 * s.h * k;
-  return { x: (x - m.x) / m.w, y: (y - m.y) / m.h, w: (w * C + h * S) / m.w, h: (w * S + h * C) / m.h };
+  return inFile(P, v, { x: (x - m.x) / m.w, y: (y - m.y) / m.h, w: (w * C + h * S) / m.w, h: (w * S + h * C) / m.h }, t);
 }
 
 /** segue um rosto só: começa em `at`, no mais perto de `want` (ou no maior), e vai para os dois lados, sempre para o rosto que combina com o anterior.
@@ -126,16 +132,17 @@ export function keysFor(P: Project, v: Clip, c: Clip, S: { fps: number; i0: numb
 // ---------- um clipe que acompanha o que se move em outro ----------
 /** caixa do arquivo de v na tela: centro e lado médio, em pixels do projeto */
 function onScreen(P: Project, v: Clip, b: Box, t: number) {
+  b = seen(P, v, b, t);
   const m = media(P, v, t), o = placeOf(P, v, t), a = o.rot * Math.PI / 180, x = m.x + b.x * m.w, y = m.y + b.y * m.h;
   return { x: o.x + o.scale * (x * Math.cos(a) - y * Math.sin(a)), y: o.y + o.scale * (x * Math.sin(a) + y * Math.cos(a)), s: Math.sqrt(Math.max(1e-6, b.w * m.w * b.h * m.h)) * Math.abs(o.scale) };
 }
 /** caixa da tela (centro e tamanho, em pixels do projeto) como caixa do arquivo de v, só a parte de dentro do quadro. null: ficou fora */
 export function screenBox(P: Project, v: Clip, b: { x: number; y: number; width: number; height: number }, t: number): Box | null {
-  const m = media(P, v, t), o = placeOf(P, v, t), [x, y] = inv(o, b.x, b.y), k = Math.abs(o.scale) || 1e-3, cx = (x - m.x) / m.w, cy = (y - m.y) / m.h, w = b.width / k / m.w, h = b.height / k / m.h;
+  const m = media(P, v, t), o = placeOf(P, v, t), [x, y] = inv(o, b.x, b.y), k = Math.abs(o.scale) || 1e-3, { x: cx, y: cy, w, h } = inFile(P, v, { x: (x - m.x) / m.w, y: (y - m.y) / m.h, w: b.width / k / m.w, h: b.height / k / m.h }, t);
   const x0 = Math.max(0, cx - w / 2), y0 = Math.max(0, cy - h / 2), x1 = Math.min(1, cx + w / 2), y1 = Math.min(1, cy + h / 2); return x1 - x0 < .01 || y1 - y0 < .01 ? null : { x: (x0 + x1) / 2, y: (y0 + y1) / 2, w: x1 - x0, h: y1 - y0 };
 }
 /** o centro de c como ponto do arquivo de v */
-export function spotIn(P: Project, v: Clip, c: Clip, t: number): { x: number; y: number } { const m = media(P, v, t), o = placeOf(P, c, t), [x, y] = inv(placeOf(P, v, t), o.x, o.y); return { x: (x - m.x) / m.w, y: (y - m.y) / m.h } }
+export function spotIn(P: Project, v: Clip, c: Clip, t: number): { x: number; y: number } { const m = media(P, v, t), o = placeOf(P, c, t), [x, y] = inv(placeOf(P, v, t), o.x, o.y), q = inFile(P, v, { x: (x - m.x) / m.w, y: (y - m.y) / m.h, w: 0, h: 0 }, t); return { x: q.x, y: q.y } }
 /**
  * Keyframes de x e y (e de scale, com `resize`) para c acompanhar o que foi seguido em v. A distância entre os dois é a do instante `at`:
  * o clipe não pula, e com `resize` a distância cresce junto com o tamanho. Os keyframes fora do trecho seguido ficam

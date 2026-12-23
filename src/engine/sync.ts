@@ -317,3 +317,27 @@ export function planAudioSync<T extends SyncCandidate>(
   }
   return out;
 }
+
+/** o som dos dois é mesmo o mesmo. Quem escolhe dois clipes sabe que combinam; para separar gravações, a exigência é maior */
+export const sameSound = (m: SyncMatch | null): m is SyncMatch => !!m && (m.refined || m.confidence > 9);
+/**
+ * Junta arquivos gravados ao mesmo tempo. `lag(a, b)` dá quantos segundos depois de `a` começa `b`, ou null se os sons não combinam.
+ * Dois que não se encontram ficam juntos se um terceiro os liga. Devolve os grupos, com o começo de cada arquivo.
+ */
+export async function groupBySound(dur: number[], lag: (a: number, b: number) => Promise<number | null>): Promise<Map<number, number>[]> {
+  const G: Map<number, number>[] = [];
+  for (const f of dur.map((_, i) => i).sort((a, b) => dur[b] - dur[a])) {
+    const hits: { g: Map<number, number>; at: number }[] = [];
+    for (const g of G) for (const [m, s] of g) { const d = await lag(m, f); if (d !== null) { hits.push({ g, at: s + d }); break } }
+    if (!hits.length) { G.push(new Map([[f, 0]])); continue }
+    const [a, ...rest] = hits; a.g.set(f, a.at); for (const h of rest) { for (const [m, s] of h.g) a.g.set(m, s + a.at - h.at); G.splice(G.indexOf(h.g), 1) }
+  }
+  return G;
+}
+/** divide um grupo nas tomadas: um gravador que não parou liga várias, mas cada uma é uma multicâmera. Devolve só as que têm duas câmeras ou mais */
+export function takes(g: Map<number, number>, dur: number[], video: (i: number) => boolean): { cams: number[]; sound: number | null }[] {
+  const V = [...g.keys()].filter(video).sort((a, b) => g.get(a)! - g.get(b)!), out: { cams: number[]; a: number; b: number }[] = [];
+  for (const i of V) { const a = g.get(i)!, b = a + dur[i], L = out[out.length - 1]; if (L && a < L.b - .5) { L.cams.push(i); L.b = Math.max(L.b, b) } else out.push({ cams: [i], a, b }) }
+  const over = (i: number, q: { a: number; b: number }) => Math.min(q.b, g.get(i)! + dur[i]) - Math.max(q.a, g.get(i)!);
+  return out.filter(q => q.cams.length > 1).map(q => ({ cams: q.cams, sound: [...g.keys()].filter(i => !video(i) && over(i, q) > .5).sort((x, y) => over(y, q) - over(x, q))[0] ?? null }));
+}
