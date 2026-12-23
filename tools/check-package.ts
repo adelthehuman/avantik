@@ -49,7 +49,7 @@ try {
   const u = await unpackProject(pk, home, packs, auto), J = JSON.parse(fs.readFileSync(u.path, 'utf8'));
   ok(u.path === path.join(home, 'Meu filme/Meu filme.json') && J.media.a.path === path.join(home, 'Meu filme/media/som.wav') && fs.readFileSync(J.media.a.path, 'utf8') === 'som' && fs.existsSync(J.fonts[0].path), 'pasta, projeto e mídia no lugar');
   const S = JSON.parse(fs.readFileSync(path.join(home, 'Meu filme/Meu filme.autosave.json'), 'utf8')); ok(S.clips.length === 1 && S.media.a.path === J.media.a.path && fs.statSync(u.path).mtimeMs === 2000_000, 'a cópia automática antiga vem junto e continua mais nova');
-  ok(u.was.some(([a, b]) => a === cached && b === J.media.a.path), 'diz de onde cada mídia veio, para levar a máscara'); ok((await unpackProject(pk, home, packs)).path.endsWith('Meu filme 2/Meu filme 2.json') && fs.existsSync(pk), 'de novo: outro projeto, e o pacote fica');
+  ok(u.was.some(([a, b]) => a === cached && b === J.media.a.path), 'diz de onde cada mídia veio, para levar a máscara'); ok((await unpackProject(pk, home, packs)).path.endsWith(path.join('Meu filme 2', 'Meu filme 2.json')) && fs.existsSync(pk), 'de novo: outro projeto, e o pacote fica');
   const bad = put(path.join(R, 'ruim.avntk'), 'não é zip'); ok(await unpackProject(bad, home, packs).then(() => false, () => true) && fs.readdirSync(home).length === 2, 'pacote quebrado não deixa pasta');
   console.log('package checks passed');
 } finally { fs.rmSync(dir, { recursive: true, force: true }) }

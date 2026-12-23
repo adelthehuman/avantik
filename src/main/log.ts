@@ -20,7 +20,11 @@ export function system() {
   if (!sys) {
     const chip = os.cpus()[0]?.model || 'unknown', mem = `${chip} (${process.arch}), ${Math.round(os.totalmem() / 2 ** 30)} GB | Electron ${process.versions.electron}`;
     if (process.platform === 'win32') sys = `Avantik ${app.getVersion()} | Windows ${process.getSystemVersion()} (${os.release()}) | ${mem}`;
-    else { let build = ''; try { build = ` (${execFileSync('/usr/bin/sw_vers', ['-buildVersion'], { encoding: 'utf8', timeout: 5000 }).trim()})` } catch { } sys = `Avantik ${app.getVersion()} | macOS ${process.getSystemVersion()}${build} | ${mem}` }
+    else if (process.platform === 'linux') {
+      let distro = 'Linux';
+      try { distro = /^PRETTY_NAME="?([^"\n]+)"?/m.exec(fs.readFileSync('/etc/os-release', 'utf8'))?.[1] || distro } catch { /* sem /etc/os-release */ }
+      sys = `Avantik ${app.getVersion()} | ${distro} (${os.release()}) | ${mem}`;
+    } else { let build = ''; try { build = ` (${execFileSync('/usr/bin/sw_vers', ['-buildVersion'], { encoding: 'utf8', timeout: 5000 }).trim()})` } catch { } sys = `Avantik ${app.getVersion()} | macOS ${process.getSystemVersion()}${build} | ${mem}` }
   }
   return `${sys} | FFmpeg ${ff}`;
 }
@@ -88,7 +92,7 @@ handle('report', 'APP-001', (_e, L: Fault[], lines: boolean, words: string[]) =>
 handle('copy', 'APP-001', (_e, s: string) => { if (TEST) (globalThis as any).__copied = s; else clipboard.writeText(s) });
 // o endereço leva só o código do erro: o texto vai pela área de transferência, depois de a pessoa ler
 handle('openIssue', 'APP-007', async (_e, code: string) => {
-  const u = new URL(REPO + '/issues/new'); u.searchParams.set('title', code in CATALOG ? `[${code}] ${CATALOG[code as Code][0]}` : 'Bug report'); u.searchParams.set('body', `What were you doing when it happened?\n\n\nPaste the report here (${process.platform === 'win32' ? 'Ctrl+V' : 'Cmd+V'}):\n`);
+  const u = new URL(REPO + '/issues/new'); u.searchParams.set('title', code in CATALOG ? `[${code}] ${CATALOG[code as Code][0]}` : 'Bug report'); u.searchParams.set('body', `What were you doing when it happened?\n\n\nPaste the report here (${process.platform === 'darwin' ? 'Cmd+V' : 'Ctrl+V'}):\n`);
   if (TEST) (globalThis as any).__opened = u.href; else await shell.openExternal(u.href);
 });
 export async function showLogs() { fs.mkdirSync(logDir(), { recursive: true }); const f = fileOf(); if (TEST) return; if (fs.existsSync(f)) shell.showItemInFolder(f); else { const e = await shell.openPath(logDir()); if (e) throw new Error(e) } }

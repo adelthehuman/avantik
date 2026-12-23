@@ -344,7 +344,7 @@ export function makeSfxPanel(X: SfxHost) {
       [it.source === 'favorites' ? 'Remove from Favorites' : it.offline ? 'Remove from offline library' : 'Save for offline use', () => void toggleOffline(it)],
       ...(it.source === 'favorites' ? [] : ['-', ['Copy attribution', () => { api.copy(credit); X.toast('Attribution copied') }]]),
     ];
-    if (it.offline && it.localPath) menu.push(['Show in Finder', () => void X.reveal(it.localPath!)]);
+    if (it.offline && it.localPath) menu.push([api.isWin() ? 'Show in Explorer' : api.isMac() ? 'Show in Finder' : 'Show in Files', () => void X.reveal(it.localPath!)]);
     if (it.pageUrl) menu.push(['Open source page', () => { api.sfxOpenUrl(it.pageUrl!).catch(() => {}) }]);
     X.openMenu(e.clientX, e.clientY, menu);
   });

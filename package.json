@@ -1,8 +1,8 @@
 {
   "name": "avantik",
   "productName": "Avantik",
-  "version": "0.10.0",
-  "description": "Editor de vídeo e motion graphics para Mac e Windows",
+  "version": "0.11.0",
+  "description": "Editor de vídeo e motion graphics para Mac, Windows e Linux",
   "main": "dist/main.js",
   "private": true,
   "license": "GPL-3.0-only",
@@ -10,12 +10,16 @@
     "build": "node build.mjs",
     "typecheck": "tsc --noEmit",
     "check": "node tools/check.mjs",
-    "start": "node build.mjs && electron .",
+    "start": "node build.mjs && node tools/run-electron.mjs .",
     "app": "node build.mjs && node pack.mjs",
     "app:win": "node build.mjs && node pack-win.mjs",
     "zip:win": "npm run app:win && node installer-win.mjs",
+    "app:linux": "node build.mjs && node pack-linux.mjs",
+    "deb:linux": "npm run app:linux && node installer-linux.mjs --deb",
+    "appimage:linux": "npm run app:linux && node installer-linux.mjs --appimage",
+    "pkg:linux": "npm run app:linux && node installer-linux.mjs",
     "dmg": "npm run app && node dmg.mjs",
-    "render": "node build.mjs && electron . --render"
+    "render": "node build.mjs && node tools/run-electron.mjs . --render"
   },
   "devDependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",

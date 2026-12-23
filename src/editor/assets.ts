@@ -191,7 +191,7 @@ export function makeAssets(X: LibCtx) {
       e.preventDefault(); const f = recent.find(x => x.path === rec.dataset.rec); if (!f) return;
       X.openMenu(e.clientX, e.clientY, [
         { label: 'Add to timeline', run: () => placeRecent(f, null, null) },
-        ...(f.missing ? [] : [{ label: api.isWin() ? 'Reveal in Explorer' : 'Reveal in Finder', run: () => { void X.reveal(f.path) } }]),
+        ...(f.missing ? [] : [{ label: api.isWin() ? 'Reveal in Explorer' : api.isMac() ? 'Reveal in Finder' : 'Reveal in Files', run: () => { void X.reveal(f.path) } }]),
         { label: 'Remove from Recent', run: () => { void api.recentMediaRemove(f.path).then(() => load()).then(render).catch((err: unknown) => note(err, 'APP-004')) } },
       ]);
     }

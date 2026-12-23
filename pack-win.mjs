@@ -66,6 +66,17 @@ copyTree('node_modules/onnxruntime-node', path.join(NM, 'onnxruntime-node'), src
 if (existsSync('ffmpeg/bin/ffmpeg.exe')) copyTree('ffmpeg/bin', path.join(R, 'ffmpeg'));
 if (existsSync('whisper/bin/whisper-cli.exe')) copyTree('whisper/bin', path.join(R, 'whisper'));
 
+// Runtimes VC++/OpenMP para o whisper-cli CPU em Windows sem Redistribuível instalado
+const sys32 = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32');
+const vcrtDir = path.join(R, 'vcrt');
+for (const dll of ['vcomp140.dll', 'msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll']) {
+  const src = path.join(sys32, dll);
+  if (existsSync(src)) {
+    mkdirSync(vcrtDir, { recursive: true });
+    copyFileSync(src, path.join(vcrtDir, dll));
+  }
+}
+
 copyFileSync('LICENSE', path.join(DEST, 'LICENSE.txt'));
 copyFileSync('LICENSE', path.join(R, 'LICENSE.txt'));
 

@@ -42,7 +42,7 @@ export async function reportBug(L: Fault[] = []) {
   const said = el('p', '', 'hintfix'); said.setAttribute('role', 'status');
   $('#errB').replaceChildren(el('p', 'This is the whole report. Media, file names and project content are not included, and nothing is sent until you post it.'), pre, said);
   const go = button('Copy and open GitHub', async () => {
-    if (!await copy(text)) { said.textContent = 'The report could not be copied. Select the text above and press Cmd+C.'; return }
+    if (!await copy(text)) { said.textContent = `The report could not be copied. Select the text above and press ${api.isMac() ? 'Cmd+C' : 'Ctrl+C'}.`; return }
     try { await api.openIssue(L[0]?.code || ''); said.textContent = 'Report copied. Paste it in the page that opened.' } catch { said.textContent = 'Report copied, but the browser did not open.' } // já registrado pelo processo principal
   }, true);
   $('#errA').replaceChildren(button('Show log files', () => api.showLogs().catch((e: unknown) => showError(e, 'APP-007'))), button('Copy report', async b => { if (await copy(text)) b.textContent = 'Copied' }), button('Close', closeError), go);

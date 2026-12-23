@@ -90,6 +90,7 @@ export function resolvePackaged(raw: any, baseDir: string): any {
   return clone;
 }
 
+const unixBin = (name: string) => fs.existsSync(`/usr/bin/${name}`) ? `/usr/bin/${name}` : name;
 const runZip = (cwd: string, outZip: string) => new Promise<void>((res, rej) => {
   if (process.platform === 'win32') {
     // bsdtar (Windows 10/11) cria ZIP padrão com suporte a ZIP64 (> 4 GB) por streaming;
@@ -97,7 +98,7 @@ const runZip = (cwd: string, outZip: string) => new Promise<void>((res, rej) => 
     const items = fs.readdirSync(cwd);
     execFile('tar.exe', ['-a', '-cf', outZip, ...items], { cwd, maxBuffer: 16 * 1024 * 1024, windowsHide: true }, err => err ? rej(err) : res());
   } else {
-    execFile('/usr/bin/zip', ['-r', '-q', outZip, '.'], { cwd, maxBuffer: 16 * 1024 * 1024 }, err => err ? rej(err) : res());
+    execFile(unixBin('zip'), ['-r', '-q', outZip, '.'], { cwd, maxBuffer: 16 * 1024 * 1024 }, err => err ? rej(err) : res());
   }
 });
 
@@ -153,7 +154,7 @@ export function readAvntk(avntkPath: string, packagesDir: string): { path: strin
     fs.rmSync(outDir, { recursive: true, force: true });
     fs.mkdirSync(outDir, { recursive: true });
     if (process.platform === 'win32') execFileSync('tar.exe', ['-xf', avntkPath, '-C', outDir], { maxBuffer: 16 * 1024 * 1024, windowsHide: true });
-    else execFileSync('/usr/bin/unzip', ['-oq', avntkPath, '-d', outDir], { maxBuffer: 16 * 1024 * 1024 });
+    else execFileSync(unixBin('unzip'), ['-oq', avntkPath, '-d', outDir], { maxBuffer: 16 * 1024 * 1024 });
     fs.writeFileSync(marker, '1');
   }
   let projFile = path.join(outDir, 'project.anim.json');
@@ -174,7 +175,7 @@ const run = (cmd: string, args: string[]) => new Promise<void>((res, rej) => exe
 export async function unpackProject(pkg: string, root: string, packagesDir: string, auto = ''): Promise<{ path: string; text: string; was: [string, string][] }> {
   const st = fs.statSync(pkg), base = cleanName(path.basename(pkg)).replace(/^\.+/, '') || 'Untitled', old = unpackDir(pkg, packagesDir).outDir, stage = fs.mkdtempSync(path.join(root, '.unpack-'));
   try {
-    if (process.platform === 'win32') await run('tar.exe', ['-xf', pkg, '-C', stage]); else await run('/usr/bin/unzip', ['-oq', pkg, '-d', stage]);
+    if (process.platform === 'win32') await run('tar.exe', ['-xf', pkg, '-C', stage]); else await run(unixBin('unzip'), ['-oq', pkg, '-d', stage]);
     const from = fs.existsSync(path.join(stage, 'project.anim.json')) ? 'project.anim.json' : fs.readdirSync(stage).find(f => /\.json$/i.test(f)); if (!from) throw new Error('no project JSON in the package');
     const raw = JSON.parse(fs.readFileSync(path.join(stage, from), 'utf8')); if (!Array.isArray((raw?.proj || raw)?.clips)) throw new Error('no clips list'); fs.rmSync(path.join(stage, from));
     const inPkg = path.join(stage, 'assets'); if (fs.existsSync(inPkg)) { for (const d of fs.readdirSync(inPkg)) fs.renameSync(path.join(inPkg, d), path.join(stage, d)); fs.rmdirSync(inPkg) }

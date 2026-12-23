@@ -19,9 +19,10 @@ export type CutQ = typeof QS[number];
 const QBYTE: Record<CutQ, number> = { fast: 0, balanced: 1, accurate: 2 };
 const asQ = (q: string): CutQ => { if ((QS as readonly string[]).includes(q)) return q as CutQ; throw new AvantikError('MED-010', 'unknown quality') };
 
+const ONNX = process.platform === 'win32' || process.platform === 'linux';
 const dir = () => { const d = path.join(app.getPath('userData'), 'Mattes'); fs.mkdirSync(d, { recursive: true }); return d };
 const helper = (model: string | null, q: CutQ, size: { w: number; h: number } | null): { cmd: string; args: string[]; env?: NodeJS.ProcessEnv } => {
-  if (process.platform === 'win32') {
+  if (ONNX) {
     const script = path.join(__dirname, 'matte-win.js');
     if (!fs.existsSync(script) || !model) throw new AvantikError('MED-010', 'mask helper missing');
     return { cmd: process.execPath, args: size ? [script, model, q, String(size.w), String(size.h)] : [script, model, q], env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } };
@@ -109,7 +110,7 @@ function openFile(p: string): Open | null {
 const segInfo = (o: Open) => o.segs.map(s => ({ t0: s.t0, n: s.n }));
 
 export function matteInfo(file: string, quality: string): { fps: number; w: number; h: number; segs: { t0: number; n: number }[] } | null {
-  if ((process.platform !== 'darwin' && process.platform !== 'win32') || (quality !== 'fast' && quality !== 'balanced' && quality !== 'accurate')) return null;
+  if ((process.platform !== 'darwin' && !ONNX) || (quality !== 'fast' && quality !== 'balanced' && quality !== 'accurate')) return null;
   const p = pathFor(file, quality); if (!p || !fs.existsSync(p)) return null;
   const o = openFile(p); return o ? { fps: o.fps, w: o.w, h: o.h, segs: segInfo(o) } : null;
 }
@@ -118,7 +119,7 @@ const inflate = promisify(zlib.inflate);
 const readAt = (fd: number, n: number, at: number) => new Promise<Buffer>((res, rej) => { const b = Buffer.alloc(n); fs.read(fd, b, 0, n, at, (e, got) => e ? rej(e) : got === n ? res(b) : rej(new Error('short read'))) });
 /** um quadro da máscara. Lê e descompacta fora da linha principal: na reprodução são 2 ou 3 por quadro de vídeo, e o processo principal tem de seguir livre */
 export async function matteFrame(file: string, quality: string, t: number): Promise<{ w: number; h: number; data: Uint8Array } | null> {
-  if ((process.platform !== 'darwin' && process.platform !== 'win32') || (quality !== 'fast' && quality !== 'balanced' && quality !== 'accurate')) return null;
+  if ((process.platform !== 'darwin' && !ONNX) || (quality !== 'fast' && quality !== 'balanced' && quality !== 'accurate')) return null;
   const p = pathFor(file, quality); if (!p || !fs.existsSync(p)) return null;
   const o = openFile(p); if (!o) return null;
   let seg: Seg | null = null, i = -1;
@@ -328,7 +329,7 @@ const DIRECT = /\.(png|jpe?g|gif|webp|svg|avif|bmp)$/i;
 const PHOTO = /\.(png|jpe?g|gif|webp|avif|bmp|heic|heif|tif|tiff|psd|dng|cr2|cr3|nef|arw|raf|orf|rw2|jp2|tga|exr)$/i;
 
 export async function buildMatte(file: string, quality: string, spans: { a: number; b: number }[], tell: (pct: number) => void = () => { }): Promise<{ frames: number; w: number; h: number; fps: number; segs: { t0: number; n: number }[] } | { cancelled: true }> {
-  if (process.platform !== 'darwin' && process.platform !== 'win32') throw new AvantikError('MED-010', 'person mask is not available on this system');
+  if (process.platform !== 'darwin' && !ONNX) throw new AvantikError('MED-010', 'person mask is not available on this system');
   const q = asQ(quality);
   const dest = pathFor(file, q); if (!dest) throw new AvantikError('MED-010', 'media missing');
   const photo = PHOTO.test(file);
@@ -359,7 +360,7 @@ export async function buildMatte(file: string, quality: string, spans: { a: numb
   try {
     if (job.stopped) return { cancelled: true };
     let model: string | null = null;
-    if (process.platform === 'win32') {
+    if (ONNX) {
       try { model = await fetchModel(q === 'accurate' ? MATTE_ACCURATE : MATTE_FAST, n => tell(Math.min(12, Math.round(12 * n)))) }
       catch (e: any) { throw new AvantikError('MED-010', String(e?.message || e)) }
     }
