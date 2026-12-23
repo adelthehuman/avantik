@@ -11,12 +11,17 @@ export type ShortcutId =
   | 'addKey' | 'easeIn' | 'easeOut' | 'easeSmooth' | 'graph' | 'search'
   | 'framePrev' | 'frameNext' | 'secPrev' | 'secNext' | 'eventPrev' | 'eventNext'
   | 'goStart' | 'goEnd' | 'shuttleBack' | 'shuttlePause' | 'shuttlePlay'
-  | 'zoomIn' | 'zoomOut' | 'fitTL' | 'fullPreview' | 'pen';
+  | 'zoomIn' | 'zoomOut' | 'fitTL' | 'fullPreview' | 'pen'
+  | 'toolSlip' | 'toolSlide' | 'toolRoll' | 'voiceover'
+  | 'markAdd' | 'markIn' | 'markOut' | 'markClear';
 
 export const SHORTCUTS: ShortcutDef[] = [
   { id: 'play', label: 'Play and pause', def: 'Space' },
   { id: 'toolSelect', label: 'Selection tool', def: 'KeyV' },
   { id: 'toolBlade', label: 'Blade tool', def: 'KeyC' },
+  { id: 'toolSlip', label: 'Slip tool', def: 'KeyY' },
+  { id: 'toolSlide', label: 'Slide tool', def: 'KeyU' },
+  { id: 'toolRoll', label: 'Roll tool', def: 'KeyR' },
   { id: 'snapToggle', label: 'Toggle timeline snap', def: 'KeyS' },
   { id: 'split', label: 'Split selected clips at playhead', def: 'Mod+KeyB' },
   { id: 'splitAll', label: 'Split all tracks at playhead', def: 'Shift+KeyC' },
@@ -49,6 +54,11 @@ export const SHORTCUTS: ShortcutDef[] = [
   { id: 'fitTL', label: 'Fit the timeline in the window', def: 'Shift+KeyZ' },
   { id: 'fullPreview', label: 'Preview in full screen', def: 'Mod+Shift+KeyF' },
   { id: 'pen', label: 'Pen', def: 'KeyP' },
+  { id: 'voiceover', label: 'Record a voiceover', def: 'Shift+KeyR' },
+  { id: 'markAdd', label: 'Add or edit a marker at the playhead', def: 'KeyM' },
+  { id: 'markIn', label: 'Start of the range to export', def: 'KeyI' },
+  { id: 'markOut', label: 'End of the range to export', def: 'KeyO' },
+  { id: 'markClear', label: 'Clear the range', def: 'Alt+KeyX' },
 ];
 
 const DEF_MAP = new Map<ShortcutId, ShortcutDef>(SHORTCUTS.map(s => [s.id, s]));

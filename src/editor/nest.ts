@@ -2,9 +2,9 @@
 // O editor trabalha sempre num Project comum (`P`). Com um aninhado aberto, P é uma vista dele: os clipes e as pistas são os do
 // aninhado, e mídias, fontes, cores e quadros por segundo são os do projeto. whole() junta tudo de volta para salvar e desfazer.
 import { clockOn } from '../engine/clock';
-import { Clip, f3, hasRamp, isA, Key, levels, mk, NEST_MAX, Project, Seq, sliceRamp, srcAt, topOf, TrackMeta, uid, used, XF } from '../engine/model';
+import { Clip, f3, fillTracks, fixedTrack, hasRamp, isA, Key, levels, mk, NEST_MAX, Project, Seq, sliceRamp, srcAt, topOf, TrackMeta, uid, unsolo, used, XF } from '../engine/model';
 
-const SEQ = ['W', 'H', 'tracks', 'atracks', 'vt', 'at', 'clips'] as const, ALL = ['fps', 'bg', 'media', 'fonts', 'css', 'data', 'luts', 'nests', 'bins', 'brand'] as const;
+const SEQ = ['W', 'H', 'tracks', 'atracks', 'vt', 'at', 'clips', 'marks', 'io'] as const, ALL = ['fps', 'bg', 'media', 'fonts', 'css', 'data', 'luts', 'nests', 'bins', 'brand', 'cams', 'master'] as const;
 const pick = (P: any): Seq => Object.fromEntries(SEQ.map(k => [k, P[k]])) as any, clone = <T,>(o: T): T => JSON.parse(JSON.stringify(o));
 const E = 1e-4, r6 = (v: number) => +v.toFixed(6);
 
@@ -13,7 +13,7 @@ interface Ctx { P(): Project; set(P: Project): void; insertTrack(at: number, au?
 export const bare = (s: string) => s.replace(/,"open":\[[^\]]*\]\}$/, '}');
 export function makeNests(X: Ctx) {
   let top: Project | null = null, path: { c: string; n: string }[] = [];
-  const P = () => X.P(), view = (R: Project, id: string): Project => ({ ...R, ...R.nests[id] });
+  const P = () => X.P(), view = (R: Project, id: string): Project => ({ ...R, marks: undefined, io: undefined, ...R.nests[id] }); // os marcadores de fora não valem dentro
   /** o projeto inteiro, com o que mudou no aninhado aberto */
   function whole(): Project {
     if (!top) return P(); const p = P() as any, R = { ...top } as any; for (const k of ALL) R[k] = p[k];
@@ -54,14 +54,14 @@ export function makeNests(X: Ctx) {
       for (const c of S) c.track = T.indexOf(c.track); if (au) { Q.at = N; Q.atracks = Math.max(1, T.length) } else { Q.vt = N; Q.tracks = Math.max(1, T.length) }
       (S as any).was = T; if (au) (L as any).wa = T; else (L as any).wv = T;
     }
-    for (const c of L) c.start = r6(c.start - a); Q.clips = L; p.clips = p.clips.filter(c => !L.includes(c)); p.nests[id] = Q;
+    for (const c of L) c.start = r6(c.start - a); Q.clips = L; p.clips = p.clips.filter(c => !L.includes(c)); p.nests[id] = Q; fillTracks(Q);
     const n = mk('nest', { name: name || `Nest ${Object.keys(p.nests).length}`, start: r6(a), dur: r6(b - a), w: p.W, h: p.H }, p.W, p.H); n.nest = id;
     if (at < 0) n.track = X.topTrack(n); else { n.track = at; if (X.overlap(at, n.start, n.dur, n.id) || p.vt[at]?.off || p.vt[at]?.mute) { // numa pista escondida ou muda, o aninhado inteiro sumiria
       X.insertTrack(at + 1); n.track = at + 1 } }
     p.clips.push(n); tidy((L as any).wv.map((k: number) => at >= 0 && n.track > at && k > at ? k + 1 : k), false); tidy((L as any).wa, true); return n;
   }
   /** tira as pistas que ficaram vazias e não têm nome */
-  function tidy(T: number[], au: boolean) { for (const k of [...T].sort((x, y) => y - x)) { const p = P(), M = au ? p.at : p.vt; if ((au ? p.atracks : p.tracks) > 1 && !M[k]?.name && !p.clips.some(c => isA(c) === au && c.track === k)) X.cutTrack(k, au) } }
+  function tidy(T: number[], au: boolean) { for (const k of [...T].sort((x, y) => y - x)) { const p = P(), M = au ? p.at : p.vt; if (!fixedTrack(p, au, k) && !M[k]?.name && !p.clips.some(c => isA(c) === au && c.track === k)) X.cutTrack(k, au) } }
 
   /** devolve os clipes do aninhado à timeline. `lost`: o que pode ter mudado, por não caber nos clipes soltos */
   function unnest(c: Clip): { ids: string[]; lost: string } {
@@ -83,11 +83,12 @@ export function makeNests(X: Ctx) {
       }
       k.start = r6(l); k.dur = r6(r - l);
     }
+    for (const k of Q.clips) if ((isA(k) || k.type === 'video' || k.type === 'nest') && unsolo(Q, k)) k.p.mute = true;
     const L = Q.clips.filter(k => !gone.has(k.id)), T = [...new Set(L.filter(k => !isA(k)).map(k => k.track))].sort((x, y) => x - y), at = c.track; p.clips = p.clips.filter(o => o !== c);
     let rig: Clip | null = null; if (moved && !bake && L.some(k => !isA(k) && k.type !== 'fx' && !k.parent)) { rig = mk('null', { name: c.name, start: c.start, dur: c.dur }, p.W, p.H); for (const k of [...XF, 'persp', 'pvo']) { rig.p[k] = c.p[k]; if (c.kf[k]?.length) rig.kf[k] = clone(c.kf[k]) } rig.parent = c.parent || null }
     for (const o of p.clips) if (o.parent === c.id) o.parent = rig?.id || null;
     T.forEach((_, i) => X.insertTrack(at + 1 + i));
-    for (const [i, k] of T.entries()) if (Q.vt[k] && Object.keys(Q.vt[k]).length) { while (p.vt.length <= at + 1 + i) p.vt.push({}); p.vt[at + 1 + i] = { ...Q.vt[k] } }
+    for (const [i, k] of T.entries()) if (Q.vt[k] && Object.keys(Q.vt[k]).length) { while (p.vt.length <= at + 1 + i) p.vt.push({}); p.vt[at + 1 + i] = { ...Q.vt[k] }; delete p.vt[at + 1 + i].solo } // o solo de dentro não cala as pistas de fora
     for (const k of L) {
       k.id = ids[k.id]; k.parent = k.parent ? ids[k.parent] : null;
       if (isA(k)) { if (Q.at[k.track]?.mute) k.p.mute = true; k.track = X.freeTrack(k.start, k.dur, k.id, true) } else k.track = at + 1 + T.indexOf(k.track);

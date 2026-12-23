@@ -36,10 +36,11 @@ ok(thin(Array.from({ length: 50 }, (_, i) => ({ t: i, v: i * 2 })), .1).length =
 { const L = [B(.9, .5), B(.2, .5), B(.3, .5), B(.9, .9), B(.5, .5)]; near(unseed(L, 0)[0]!.x, .1, 'a caixa desenhada sai do começo', 1e-9); near(unseed(L, 3)[3]!.x, .4, 'e do meio', 1e-9); ok(unseed([B(.1, .1)], 0)[0]!.x === .1, 'sozinha, fica') }
 // ---------- pistas vazias ----------
 {
-  const Q = normProject({ tracks: 5, atracks: 3 }), a = mk('rect', { track: 1 }), b = mk('rect', { track: 4, tmTrack: 1, tmMode: 'alpha' }), s = mk('audio', { track: 2 }); Q.clips = [a, b, s]; Q.vt = [{}, {}, { keep: true }, {}, { name: 'x' }];
-  ok(dropEmptyTracks(Q) && Q.tracks === 4 && b.track === 3 && Q.vt[3].name === 'x' && Q.vt[2].keep, 'sai a vazia, fica a criada de propósito e o nome acompanha'); ok(Q.atracks === 2 && s.track === 1, 'A1 fica, a do meio sai');
-  a.track = 2; ok(!dropEmptyTracks(Q) && !Q.vt[2].keep && b.p.tmTrack === 1, 'a pista usada como máscara fica, e receber um clipe tira a marca'); b.p.tmMode = ''; b.p.tmTrack = 2; ok(dropEmptyTracks(Q) && a.track === 1 && b.p.tmTrack === 1 && b.track === 2, 'a máscara acompanha a pista');
-  Q.clips = []; ok(dropEmptyTracks(Q) && Q.tracks === 1 && Q.atracks === 1, 'sem clipes, sobram V1 e A1');
+  const Q = normProject({ tracks: 5, atracks: 3 }), a = mk('rect', { track: 1 }), b = mk('rect', { track: 4, tmTrack: 1, tmMode: 'alpha' }), s = mk('audio', { track: 2 }); Q.clips = [a, b, s]; Q.vt = [{}, {}, { keep: true }, {}, { name: 'x' }]; Q.atracks = 5; s.track = 4;
+  ok(dropEmptyTracks(Q) && Q.tracks === 4 && b.track === 3 && Q.vt[3].name === 'x' && Q.vt[2].keep, 'sai a vazia, fica a criada de propósito e o nome acompanha'); ok(Q.atracks === 4 && s.track === 3, 'as três de áudio ficam, a quarta vazia sai');
+  a.track = 2; ok(!dropEmptyTracks(Q) && !Q.vt[2].keep && b.p.tmTrack === 1, 'a pista usada como máscara fica, e receber um clipe tira a marca'); b.p.tmMode = ''; b.p.tmTrack = 2; ok(!dropEmptyTracks(Q) && a.track === 2 && b.track === 3, 'V2 vazia é fixa e fica'); Q.vt.splice(3, 0, {}); Q.tracks = 5; b.track = 4; a.track = 4; b.p.tmTrack = 4; ok(dropEmptyTracks(Q) && a.track === 3 && b.p.tmTrack === 3, 'a máscara acompanha a pista');
+  Q.clips = []; ok(dropEmptyTracks(Q) && Q.tracks === 3 && Q.atracks === 3, 'sem clipes, sobram as fixas');
+  const cap = normProject({ tracks: 2, atracks: 1, vt: [{}, { cap: true, name: 'CC' }], clips: [mk('text', { track: 1 }), mk('rect', { track: 0 })], nests: { n: { W: 9, H: 9, tracks: 1, clips: [] } } }); ok(cap.tracks === 4 && cap.vt[3].cap === true && cap.clips[0].track === 3 && cap.clips[1].track === 0 && cap.nests.n.tracks === 3 && cap.nests.n.atracks === 3, 'a legenda fica por cima das três de vídeo, e os aninhados também têm as fixas');
 }
 
 // ---------- geometria ----------

@@ -7,7 +7,7 @@ import {
   Clip, Project, Xf, EF, easeFn, XF, FILTERS, SHAPES, raw, compose, rgba, usesFilter, polyClip, fillText,
   set3D, topOf, Hom, flat, span, marked, kv, WHEEL_KEYS, PIN_KEYS,
   BASE, MASKK, isMedia, isA, trackMeta, shapePath, byId, FONTS_GOOGLE, FONTQ, clamp, speedAt, srcAt,
-  cropRect, cropPlace, liveSpan, transHold, transAt, holdLt, halftoneParams, textPathD, repeaterSteps,
+  cropRect, cropPlace, liveSpan, transHold, transAt, holdLt, heldT, halftoneParams, textPathD, repeaterSteps,
 } from './model';
 import { pathD } from './path';
 import { bulgeDispMap, cornerPinCSS, hasPin, mosaicDispMap, rippleDispMap, swirlDispMap, turbDispMap } from './pin';
@@ -272,6 +272,8 @@ export class Engine {
     }
   }
   private isTmSource(c: Clip) { return !isA(c) && this.tmTracks.has(`${c.up?.id || ''}:${c.track}`) }
+  /** instante da animação de um clipe quando a timeline está em t. Na entrada adiantada de uma transição, não volta para antes dela */
+  private held(c: Clip, t: number) { const h = heldT(c, t); if (h === t) return t; const a = this.spanOf(c)[0]; return t >= a ? Math.max(h, a) : h }
   private clipById(id: string | null | undefined) { return id ? this.byIdMap.get(id) : undefined }
   private spanOf(c: Clip): [number, number] { return this.spanMap.get(c.id) || liveSpan(this.P, c) }
   /** o que muda a estrutura 3D, pose, camadas de tremor ou track mattes e exige reconstruir */
@@ -386,7 +388,7 @@ export class Engine {
     } else if (tx && p.tPath) {
       // texto seguindo caminho (arco, círculo, onda ou curva personalizada)
       const pw = Math.max(40, +p.tPathW || 720), ph = Math.max(40, +p.tPathH || 320);
-      const lt0 = Math.max(0, (isFinite(this.t) ? this.t : 0) - c.start);
+      const lt0 = Math.max(0, this.held(c, isFinite(this.t) ? this.t : 0) - c.start);
       const rawT = p.num ? countText(c, lt0) : fillText(P, String(p.text), this.opts.row);
       const txtStr = p.upper ? rawT.toUpperCase() : rawT;
       const dStr = textPathD(p.tPath, pw, ph, +r0.tPathBend || 0, !!p.tPathFlip, p.tPathData);
@@ -411,7 +413,7 @@ export class Engine {
     } else if (tx) {
       // contador ligado: o número toma o lugar do texto. As animações por letra/palavra e o {{coluna}} ficam de fora até desligar
       const split = textSplitMode(c);
-      const lt0 = Math.max(0, (isFinite(this.t) ? this.t : 0) - c.start);
+      const lt0 = Math.max(0, this.held(c, isFinite(this.t) ? this.t : 0) - c.start);
       const s = p.num ? countText(c, lt0) : fillText(P, String(p.text), this.opts.row);
       const span = document.createElement('span'); span.className = 'txt' + (p.ftype !== 'solid' ? ' grad' : '') + (p.wdAnim === 'single' ? ' single' : '');
       if (split !== 'none') {
@@ -531,7 +533,7 @@ export class Engine {
     const off = !!trackMeta(P, c).off, [la, lb] = liveSpan(P, c), aL = Math.round(la * 1e7) / 1e7, bL = Math.round(lb * 1e7) / 1e7;
     for (const n of S) n.set({ visibility: 'hidden' });
     // animações do clipe. A transição alarga a visibilidade sem mudar o começo nem a duração na timeline; mesma tolerância (1e-5) que prévia e exportação
-    const R = e.sub; if (!off) R.step(aL - 1e-4, bL + 1e-4, t => { const v = t >= aL - 1e-5 && t < bL - 1e-5 ? 'inherit' : 'hidden'; for (const n of S) n.put('visibility', v) });
+    const R = e.sub; if (!off) R.stepLive(aL - 1e-4, bL + 1e-4, t => { const v = t >= aL - 1e-5 && t < bL - 1e-5 ? 'inherit' : 'hidden'; for (const n of S) n.put('visibility', v) });
     this.armTrans(e, R);
     const o: Record<string, number> = { ...xf, z: r0.z - th / 2, rotationX: r0.rx, rotationY: r0.ry, width: r0.w, height: r0.h, fontSize: r0.size, '--pp': r0.persp }; for (const k of MASKK) o[k] = r0[k];
     const pt = this.pose ? new Pose(o) : undefined; e.pt = pt;
@@ -828,7 +830,7 @@ export class Engine {
       R.step(aL, bL, t => FL.put('--flk', flickerBright(c, t - c.start)));
     } else FL.set({ '--flk': 1 });
     // o tremor soma no mesmo transform de x, y e rotação. O do clipe é o dele; o da camada de efeito vem das pistas de cima
-    if ((c.type !== 'fx' && p.skOn && canShake(c.type)) || hasLayerShake(P, c)) R.step(aL, bL, t => {
+    if ((c.type !== 'fx' && p.skOn && canShake(c.type)) || hasLayerShake(P, c)) R.stepLive(aL, bL, t => {
       const s = clipShake(P, c, t);
       TS.nudge(s ? s.x : 0, s ? s.y : 0, s ? s.r : 0); TS.flush();
     });
@@ -984,7 +986,7 @@ export class Engine {
         const nofill = src.type === 'path' && sp.nofill;
         bodyParts.push(`<g transform="${xf} translate(${(-w / 2).toFixed(2)} ${(-h / 2).toFixed(2)})" opacity="${op.toFixed(4)}"><path d="${d}" transform="scale(${w.toFixed(2)} ${h.toFixed(2)})" fill="${nofill ? 'none' : grad.fill}"${sw > 0 ? ` stroke="${stc}" stroke-width="${sw}" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"` : ''}/></g>`);
       } else if (src.type === 'text') {
-        const rawT = sp.num ? countText(src, t - src.start) : fillText(this.P, String(sp.text), this.opts.row);
+        const rawT = sp.num ? countText(src, this.held(src, t) - src.start) : fillText(this.P, String(sp.text), this.opts.row);
         const text = sp.upper ? rawT.toUpperCase() : rawT;
         const sz = Math.max(1, this.val(srcE.V, 'fontSize') || sp.size), lh = sp.lh || 1.2, ls = this.val(srcE.V, '--ls') || 0;
         const grad = mkGrad(), lines = text.split('\n'), anchor = sp.align === 'left' ? 'start' : sp.align === 'right' ? 'end' : 'middle';
@@ -1042,7 +1044,7 @@ export class Engine {
     const h = Math.max(1, tx ? (e.V.offsetHeight || c.p.size * (c.p.lh || 1.2)) : this.val(e.V, 'height'));
     let text: string | undefined;
     if (tx) {
-      if (c.p.num) text = countText(c, this.t - c.start);
+      if (c.p.num) text = countText(c, this.held(c, this.t) - c.start);
       else if (c.p.wdAnim === 'single') text = [...e.V.querySelectorAll<HTMLElement>('.wd')].filter(el => el.style.display !== 'none').map(el => el.textContent || '').join(' ');
       else text = fillText(this.P, String(c.p.text), this.opts.row);
     }
@@ -1086,7 +1088,7 @@ export class Engine {
   /** posiciona tudo no tempo t */
   render(t: number) {
     this.t = t;
-    for (const e of this.els.values()) e.sub.seek(t);
+    for (const e of this.els.values()) e.sub.seek(this.held(e.c, t), t);
     for (const e of this.els.values()) {
       if (!isMedia(e.c)) continue;
       const [a, b] = this.spanOf(e.c);

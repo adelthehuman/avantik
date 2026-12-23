@@ -23,9 +23,17 @@ const eq = (a: unknown, b: unknown, msg: string) => ok(JSON.stringify(a) === JSO
 // abrir o projeto já corrige a ordem, também dentro de aninhados
 {
   const P = normProject({ W: 1080, H: 1920, tracks: 2, vt: [{ cap: true }, {}], clips: [{ ...mk('text', { track: 0 }) }], nests: { n1: { W: 1080, H: 1920, tracks: 2, vt: [{ cap: true }, {}], clips: [] } } });
-  ok(P.vt[1]?.cap && !P.vt[0]?.cap, 'normProject põe a legenda no topo');
-  eq(P.clips[0].track, 1, 'o texto vai junto');
-  ok(P.nests.n1.vt[1]?.cap, 'dentro do aninhado também');
+  ok(P.tracks === 4 && P.vt[3]?.cap && !P.vt[0]?.cap, 'normProject põe a legenda no topo');
+  eq(P.clips[0].track, 3, 'o texto vai junto');
+  ok(P.nests.n1.vt[3]?.cap, 'dentro do aninhado também');
+}
+// pista de legenda sem a marca: vira sozinha só quando a imagem não muda
+{
+  const t = (o: any = {}) => ({ ...mk('text', { track: 0, start: 0, dur: 2, y: 1250, size: 68, lh: 1 }), ...o }), line = (y: number, o: any = {}) => ({ ...mk('rect', { track: 1, start: 0, dur: 9, y, h: 6 }), ...o });
+  const w = { words: [['a', 0, 1]] }, go = (clips: any[], m: any = {}) => normProject({ W: 1080, H: 1920, tracks: 2, vt: [m, {}], clips }), is = (P: any) => { const c = P.clips.find((q: any) => q.type === 'text'); return !!P.vt[c.track]?.cap };
+  ok(is(go([t(w), line(1197)])), 'do Whisper, com uma linha longe, vira CC'); ok(!is(go([t(w), line(1250)])), 'com algo por cima, não'); ok(!is(go([t(w), { ...mk('fx', { track: 1, start: 0, dur: 9 }) }])), 'com efeito por cima, não');
+  ok(is(go([t(w), line(1250, { start: 5 })])), 'em outro momento, vira'); ok(!is(go([t(), t({ start: 3 })], { name: 'Legendas' })), 'só texto é pista comum, com qualquer nome'); ok(!is(go([t(w)], { cap: false })), 'Make regular track fica');
+  const Q = normProject({ W: 1080, H: 1920, tracks: 3, vt: [{ cap: true }, {}, {}], clips: [t(), mk('rect', { track: 1, tmTrack: 2, tmMode: 'alpha' }), mk('rect', { track: 2 })] }); eq(Q.clips[1].p.tmTrack, Q.clips[2].track, 'a máscara acompanha a pista quando a legenda sobe');
 }
 // maiúsculas: propriedade de texto, só booleana
 {

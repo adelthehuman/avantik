@@ -40,7 +40,7 @@ const STORES = (): [Store, string, string][] => [
   ['logs', 'Log files', 'Local diagnostic logs used when reporting a bug.'],
 ];
 const MODELS = (): [Store, string, string][] => [
-  ['model', 'Whisper model', 'large-v3-turbo, used for Whisper captions. Downloaded again the next time you generate captions.'],
+  ['model', 'Whisper model', 'large-v3-turbo, used to generate captions. Downloaded again the next time you generate captions.'],
   ['engine', 'Whisper engine', api.isWin() ? 'whisper.cpp engine for Windows. Downloaded again the next time you generate captions.' : api.isLinux() ? 'whisper.cpp built for this PC. Built again the next time you generate captions.' : 'whisper.cpp built for this Mac, and CMake if it was downloaded. Built again the next time you generate captions.'],
   ...(!api.isMac() ? [['aiModels', 'Local AI models', 'Offline ONNX models for person cutout, voice isolation, face/object tracking and optical flow. Downloaded again when needed.'] as [Store, string, string]] : []),
 ];

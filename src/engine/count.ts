@@ -1,6 +1,6 @@
 // Contador numérico e tremor procedural. Puro: a prévia e a exportação chamam as mesmas funções.
 // O valor depende só do instante, nunca de Math.random nem do caminho até o quadro.
-import { Bez, Clip, Project, SHAPES, Xf, byId, clamp, compose, easeFn, inv, kv, liveSpan, marked, normBez, topOf } from './model';
+import { Bez, Clip, Project, SHAPES, Xf, byId, clamp, compose, easeFn, heldT, inv, kv, liveSpan, marked, normBez, stepped, topOf } from './model';
 import { bez, segs, Sub } from './path';
 import { clockOf, isClock } from './clock';
 
@@ -159,14 +159,14 @@ export function placeOf(P: Project, c: Clip, t: number): Xf {
   for (let k: Clip | undefined = c, n = 0; k && n++ < 64; k = byId(P, k.parent)) chain.push(k);
   let xf: Xf | null = null;
   for (const o of chain.reverse()) {
-    const lt = t - o.start;
+    const lt = heldT(o, t) - o.start;
     xf = compose(xf, { x: numAt(kv(o, 'x', lt), 0), y: numAt(kv(o, 'y', lt), 0), rot: numAt(kv(o, 'rot', lt), 0), scale: numAt(kv(o, 'scale', lt), 1) });
   }
   return xf || { x: 0, y: 0, rot: 0, scale: 1 };
 }
 /** o centro cai dentro da área da camada (retângulo ou elipse) e da máscara dela, já com o giro e a escala */
 function underLayer(P: Project, fx: Clip, x: number, y: number, t: number): boolean {
-  const lt = t - fx.start, w = Math.max(1, numAt(kv(fx, 'w', lt), 1)), h = Math.max(1, numAt(kv(fx, 'h', lt), 1));
+  const lt = heldT(fx, t) - fx.start, w = Math.max(1, numAt(kv(fx, 'w', lt), 1)), h = Math.max(1, numAt(kv(fx, 'h', lt), 1));
   const [lx, ly] = inv(placeOf(P, fx, t), x, y), hx = w / 2, hy = h / 2;
   if (fx.p.area === 'ellipse' ? (lx / hx) ** 2 + (ly / hy) ** 2 > 1 + 1e-6 : Math.abs(lx) > hx + 1e-6 || Math.abs(ly) > hy + 1e-6) return false;
   return !fx.p.mask || inMask(fx, lx, ly, w, h, lt) !== !!fx.p.mInv;
@@ -186,7 +186,7 @@ function inMask(c: Clip, x: number, y: number, w: number, h: number, lt: number)
  * Tremor das camadas de efeito acima deste clipe. A camada em si não se move: o deslocamento vai para os
  * elementos sem pai nas pistas de baixo, dentro da área, na mesma timeline. Um filho acompanha o pai.
  */
-export function layerShake(P: Project, c: Clip, t: number): { x: number; y: number; r: number } | null {
+export function layerShake(P: Project, c: Clip, t: number, now = t): { x: number; y: number; r: number } | null {
   if (c.parent || c.type === 'audio' || c.type === 'fx' || !isFinite(t)) return null;
   const scope = c.up?.id || '', here = placeOf(P, c, t);
   let x = 0, y = 0, r = 0, any = false;
@@ -195,18 +195,21 @@ export function layerShake(P: Project, c: Clip, t: number): { x: number; y: numb
     const [a, b] = liveSpan(P, fx);
     if (t < a - 1e-6 || t >= b) continue;
     if (!underLayer(P, fx, here.x, here.y, t)) continue;
-    const s = shakeOffset(fx, t - fx.start);
+    const s = shakeOffset(fx, heldT(fx, stepped(fx) ? now : t) - fx.start);
     if (!s) continue;
     x += s.x; y += s.y; r += s.r; any = true;
   }
   return any ? { x, y, r } : null;
 }
-/** tremor do próprio clipe mais o das camadas acima. A camada de efeito não entra no próprio deslocamento */
-export function clipShake(P: Project, c: Clip, t: number): { x: number; y: number; r: number } | null {
+/**
+ * Tremor do próprio clipe mais o das camadas acima. A camada de efeito não entra no próprio deslocamento.
+ * `now` é o quadro da tela quando t é uma amostra do motion blur: um tremor em menos quadros não anda dentro do obturador.
+ */
+export function clipShake(P: Project, c: Clip, t: number, now = t): { x: number; y: number; r: number } | null {
   let x = 0, y = 0, r = 0, any = false;
   const add = (s: { x: number; y: number; r: number } | null) => { if (!s) return; x += s.x; y += s.y; r += s.r; any = true };
-  if (c.type !== 'fx' && c.p.skOn && canShake(c.type)) add(shakeOffset(c, t - c.start));
-  add(layerShake(P, c, t));
+  if (c.type !== 'fx' && c.p.skOn && canShake(c.type)) add(shakeOffset(c, heldT(c, stepped(c) ? now : t) - c.start));
+  add(layerShake(P, c, t, now));
   return any ? { x, y, r } : null;
 }
 /** há alguma camada ligada que pode atingir este clipe. O quadro decide se o centro está dentro da área */

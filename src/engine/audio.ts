@@ -1,6 +1,7 @@
 // Tratamento de som: equalizador, compressor, reverberação e distorção. O mesmo grafo Web Audio roda na
 // prévia (ao vivo) e na exportação (OfflineAudioContext), então o que se ouve no editor é o que sai no arquivo.
 // O medidor de pico é só da prévia: fica depois da soma de todos os clipes. A exportação mistura no ffmpeg.
+import { dB, makeLimiter, type Master } from './master';
 import type { Clip, Project } from './model';
 import { kv, EQ_DEF, COMP_DEF, REV_DEF, DIST_DEF, hasRamp, rate, srcAt, span, clamp, isA, marked } from './model';
 import { note } from '../errors';
@@ -186,6 +187,12 @@ for(let k=0;k<L.length;k++){const m=Math.max(Math.abs(L[k]),Math.abs(R[k])),g=m>
 this.y=Math.max(g,r*this.y+(1-r)*g);this.s=a*this.s+(1-a)*this.y;
 const q=Math.pow(10,(mk-this.s)/20);const l=L[k]*q,d=R[k]*q;A[k]=l;B[k]=d;if(this.s>this.mx)this.mx=this.s;if(m>this.pk)this.pk=m}
 if(p.live&&(this.n+=L.length)>1600){this.port.postMessage([this.mx,this.pk]);this.n=0;this.mx=0;this.pk=0}return true}});
+const makeLimiter=${makeLimiter.toString()};
+registerProcessor('master',class extends AudioWorkletProcessor{
+constructor(){super();this.m={on:false};this.l=makeLimiter(sampleRate);this.n=0;this.port.onmessage=e=>{this.m=e.data}}
+process(I,O){const i=I[0],o=O[0],m=this.m;if(!i.length){for(const c of o)c.fill(0);if(m.on)this.l.run(o[0],o[1],o[0],o[1],o[0].length,1,1);return true}
+const L=i[0],R=i[1]||i[0];if(!m.on){o[0].set(L);o[1].set(R);return true}
+this.l.run(L,R,o[0],o[1],L.length,m.gain,m.ceil);if((this.n+=L.length)>=2400){this.n=0;this.port.postMessage(this.l.take())}return true}});
 registerProcessor('meter',class extends AudioWorkletProcessor{
 constructor(){super();this.n=0;this.pk=0;this.hot=0}
 process(I,O){const i=I[0],o=O[0],L=i&&i[0],R=(i&&i[1])||L,A=o&&o[0],B=o&&o[1];
@@ -430,6 +437,11 @@ export class Chain {
 /** liga os elementos da prévia a um barramento só, para o medidor ouvir a mix final */
 export class Rig {
   ctx: AudioContext | null = null; ok = false; chains = new WeakMap<HTMLMediaElement, Chain>();
+  /** cala a prévia inteira, sem mexer no projeto: gravação de narração */
+  private hush = false; get quiet() { return this.hush } set quiet(v: boolean) { this.hush = v; if (this.master) this.master.gain.value = v ? 0 : 1 }
+  /** limitador da mixagem, antes do medidor. cut: quanto ele está segurando agora, em dB */ private lim: AudioWorkletNode | null = null; private mst = ''; cut = 0;
+  setMaster(m?: Master) { const s = m?.on ? `${m.gain}|${m.ceil}` : ''; if (s === this.mst) return; this.mst = s; this.cut = 0; this.tellMaster() }
+  private tellMaster() { const [g, c] = this.mst.split('|'); this.lim?.port.postMessage(this.mst ? { on: true, gain: dB(+g), ceil: dB(+c) } : { on: false }) }
   master: GainNode | null = null; meter: AudioWorkletNode | null = null;
   /** pico e retenção lineares da mix; clipTill é o instante em que a lâmpada apaga */
   peak = 0; hold = 0; clipTill = 0; heard = 0; mixAt = 0;
@@ -437,7 +449,7 @@ export class Rig {
   private arm() {
     if (this.ctx) return;
     const ctx = this.ctx = new AudioContext({ sampleRate: RATE, latencyHint: 'interactive' });
-    const master = ctx.createGain(); master.gain.value = 1; master.channelCount = 2; master.channelCountMode = 'explicit';
+    const master = ctx.createGain(); master.gain.value = this.hush ? 0 : 1; master.channelCount = 2; master.channelCountMode = 'explicit';
     master.connect(ctx.destination); this.master = master;
     loadWorklet(ctx).then(() => {
       this.ok = true; if (this.meter || this.ctx !== ctx) return;
@@ -447,7 +459,9 @@ export class Rig {
           const pk = +e.data?.[0] || 0, now = performance.now();
           this.peak = pk; this.heard = now; if (pk > this.hold) this.hold = pk; if (e.data?.[1]) this.clipTill = now + 1500;
         };
-        master.disconnect(); master.connect(node); node.connect(ctx.destination); this.meter = node;
+        const lim = new AudioWorkletNode(ctx, 'master', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2], channelCount: 2, channelCountMode: 'explicit' });
+        lim.port.onmessage = (e: MessageEvent) => { this.cut = -20 * Math.log10(Math.max(1e-4, +e.data || 1)) };
+        master.disconnect(); master.connect(lim); lim.connect(node); node.connect(ctx.destination); this.lim = lim; this.meter = node; this.tellMaster();
       } catch (e) {
         note(e, 'AUD-003'); // o medidor não entrou: devolve o barramento para a saída, senão a prévia fica muda
         try { master.disconnect(); master.connect(ctx.destination) } catch { /* a saída já estava ligada, ou o contexto fechou */ }

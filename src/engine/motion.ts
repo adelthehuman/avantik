@@ -1,7 +1,7 @@
 // Motion blur e máscaras. As duas coisas dependem do valor exato das animações em instantes que não são
 // o da tela, então cada clipe ganha uma "pose" (anim.ts): os mesmos movimentos em números, em qualquer
 // instante. O motor desenha as duas depois das animações, e tudo sai igual na prévia e na exportação.
-import { Clip, Project, Hom, byId, homAp, homMul, topOf, MASKK, liveSpan, transHold, transAt } from './model';
+import { Clip, Project, Hom, byId, homAp, homMul, topOf, MASKK, liveSpan, transHold, transAt, heldT, stepped } from './model';
 import { clipShake, hasShakeBlur } from './count';
 import { pathD } from './path';
 import type { Entry } from './engine';
@@ -16,18 +16,18 @@ export const needsPose = (P: Project) => P.clips.some(c => usesMask(c) || usesBl
 
 type Get = (id: string) => Entry | undefined;
 type Pose = Record<string, number>;
-/** pose no instante amostrado, com o tremor e a transição daquele instante (não os do quadro atual) */
-const at = (P: Project, e: Entry, t: number): Pose => {
-  const o = e.pt!.at(t), s = clipShake(P, e.c, t), tr = transAt(P, e.c, t);
+/** pose no instante amostrado, com o tremor e a transição daquele instante (não os do quadro atual). O que anima em menos quadros fica na pose da tela, `now` */
+const at = (P: Project, e: Entry, u: number, now: number): Pose => {
+  const t = stepped(e.c) ? heldT(e.c, now) : u, o = e.pt!.at(t), s = clipShake(P, e.c, u, now), tr = transAt(P, e.c, t);
   if (s) { o.x += s.x; o.y += s.y; o.rotation += s.r }
   if (tr.on) { o.x += tr.dx; o.y += tr.dy; o.rotation += tr.rot; o.scale *= tr.s }
   return o;
 };
 
 /** plano do clipe -> tela no instante t (a mesma conta do engine.hom, mas a partir das poses) */
-function hom(P: Project, get: Get, d3: Set<string>, c: Clip, t: number): { H: Hom; p: Pose } | null {
+function hom(P: Project, get: Get, d3: Set<string>, c: Clip, t: number, now: number): { H: Hom; p: Pose } | null {
   const chain: [Entry, Pose][] = []; let k: Clip | undefined = c, n = 0;
-  while (k && n++ < 64) { const q = get(k.id); if (!q?.pt) return null; chain.unshift([q, at(P, q, t)]); k = byId(P, k.parent) }
+  while (k && n++ < 64) { const q = get(k.id); if (!q?.pt) return null; chain.unshift([q, at(P, q, t, now)]); k = byId(P, k.parent) }
   const p = chain[chain.length - 1][1];
   if (!d3.has(c.id)) {
     let H: Hom = [1, 0, 0, 0, 1, 0, 0, 0, 1];
@@ -98,10 +98,10 @@ export function blur(P: Project, get: Get, d3: Set<string>, e: Entry, t: number)
   const w2 = .25 * amp / P.fps; let a = Math.max(la, t - w2), b = Math.min(lb, t + w2);
   for (const q of cuts(P, c)) { if (q <= t + 1e-4) a = Math.max(a, q + 1e-4); else b = Math.min(b, q - 1e-4) }
   if (b - a < 1e-4) return stopBlur(e);
-  const R = hom(P, get, d3, c, t), I = R && invH(R.H); if (!R || !I) return stopBlur(e);
+  const R = hom(P, get, d3, c, t, t), I = R && invH(R.H); if (!R || !I) return stopBlur(e);
   const tx = c.type === 'text', w = tx ? V.offsetWidth : R.p.width, h = tx ? V.offsetHeight : R.p.height;
   /** plano do clipe no instante u, já com o tamanho daquele instante */
-  const plane = (u: number): Hom | null => { const q = hom(P, get, d3, c, u); if (!q) return null; const sx = tx ? q.p.fontSize / R.p.fontSize : q.p.width / (w || 1), sy = tx ? sx : q.p.height / (h || 1); return homMul(q.H, [sx, 0, 0, 0, sy, 0, 0, 0, 1]) };
+  const plane = (u: number): Hom | null => { const q = hom(P, get, d3, c, u, t); if (!q) return null; const sx = tx ? q.p.fontSize / R.p.fontSize : q.p.width / (w || 1), sy = tx ? sx : q.p.height / (h || 1); return homMul(q.H, [sx, 0, 0, 0, sy, 0, 0, 0, 1]) };
   // quanto os cantos andam durante o obturador, em pixels da composição
   const pts = seen(c.fr?.[0] || P.W, c.fr?.[1] || P.H, R.H, I, w, h), M = pts.length; if (!M) return stopBlur(e);
   const S = TT.map(k => { const H = plane(a + (b - a) * k)!; return pts.map(([x, y]) => homAp(H, x, y)) }), L = pts.map(() => 0); let dx = 0, dy = 0;
@@ -149,7 +149,7 @@ export function makeMask(e: Entry) {
 /** caixa da máscara em pixels, relativa ao centro do clipe */
 export const maskBox = (p: Record<string, any>, w: number, h: number) => ({ x: p.mX / 100 * w, y: p.mY / 100 * h, w: Math.max(.01, p.mW / 100 * w), h: Math.max(.01, p.mH / 100 * h) });
 export function drawMask(P: Project, e: Entry, t: number) {
-  const K = e.mk; if (!K) return; const o = at(P, e, t), tx = e.c.type === 'text', w = tx ? e.V.offsetWidth : o.width, h = tx ? e.V.offsetHeight : o.height, B = maskBox(o, w, h);
+  const K = e.mk; if (!K) return; const o = at(P, e, t, t), tx = e.c.type === 'text', w = tx ? e.V.offsetWidth : o.width, h = tx ? e.V.offsetHeight : o.height, B = maskBox(o, w, h);
   const sig = [w, h, B.x, B.y, B.w, B.h, o.mRot, o.mRad, o.mFe].map(v => v.toFixed(3)).join(); if (sig === K.sig) return; K.sig = sig;
   const set = (el: Element, A: Record<string, any>) => { for (const k in A) el.setAttribute(k, String(A[k])) }, reg = { x: -w / 2, y: -h / 2, width: 2 * w, height: 2 * h };
   set(K.m, reg); set(K.bg, reg); set(K.f, reg); const T = `translate(${w / 2 + B.x} ${h / 2 + B.y}) rotate(${o.mRot})`, g = e.c.p.mask;

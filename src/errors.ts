@@ -48,6 +48,9 @@ export const CATALOG = {
   'MED-011': ['The movement could not be tracked', 'Avantik could not follow the face or the object in this video.', 'Try again with the playhead on a frame where it is sharp and fully visible. Tracking runs locally on macOS, Windows and Linux.'],
   'MED-012': ['Optical flow could not be generated', 'Avantik could not synthesize intermediate frames for this video.', 'Try again or turn off Optical flow. Optical flow runs locally on macOS (Apple Vision), Windows and Linux (RIFE AI).'],
   'MED-013': ['The clip could not be generated', 'Avantik could not write the color bars, the tone or the TV static.', 'Check that your disk is not full, then try again.'],
+  'MED-014': ['The scene cuts could not be found', 'Avantik could not read the frames of this video.', 'Check that the file still opens and plays, then try again.'],
+  'MED-015': ['The video could not be stabilized', 'Avantik could not follow the camera movement in this video.', 'Check that the file still opens and plays, then try again.'],
+  'MED-016': ['The subject could not be locked', 'Avantik could not read the frames of this video.', 'Check that the file still opens and plays, then try again.'],
 
   'AUD-001': ['The sound could not be read', 'The picture works, but the sound of this file does not play in the preview.', 'Convert the sound to AAC or WAV and import the file again.'],
   'AUD-002': ['The waveform could not be drawn', 'The clip shows without its waveform on the timeline.', 'Nothing to do. If the clip is also silent, convert the sound to WAV.'],
@@ -57,6 +60,10 @@ export const CATALOG = {
   'AUD-006': ['The voice could not be separated', 'Avantik could not isolate or remove the voice in this clip, so it plays with its original sound.', 'Turn Voice off and on again. Voice separation runs locally on macOS 13+, Windows and Linux.'],
   'AUD-007': ['The sound level could not be measured', 'Avantik could not measure the loudness of this clip.', 'Check that the clip has audio, or convert it to WAV and import it again.'],
   'AUD-008': ['Sound effect could not be loaded', 'Avantik could not reach the sound library or download this sound effect.', 'Check your internet connection and try again, or use saved offline sounds.'],
+  'AUD-009': ['The beats could not be found', 'Avantik could not read the sound of this file to find its beats.', 'Check that the clip has sound, or convert it to WAV and import it again.'],
+  'AUD-010': ['The microphone could not be used', 'Avantik has no permission to use the microphone, or no microphone is connected.', 'Allow Avantik under System Settings > Privacy & Security > Microphone, check the connection and try again.'],
+  'AUD-011': ['The recording could not be saved', 'Avantik stopped recording because it could not write the file.', 'Check that your disk is not full, then record again.'],
+  'AUD-012': ['The mix could not be measured', 'Avantik could not mix the sound of this project to measure its loudness.', 'Check that every audio and video file still opens, then try again.'],
 
   'IMP-001': ['The LUT could not be used', 'The .cube file is incomplete or is not a 3D LUT.', 'Export the LUT again as a 3D .cube file with 33 or 65 points.'],
   'IMP-002': ['LUT not found', 'A LUT used in this project is no longer in its folder.', 'Put the .cube file back, or pick another LUT under Effects > Color and LUT.'],
@@ -65,6 +72,7 @@ export const CATALOG = {
   'IMP-005': ['The spreadsheet is empty', 'There are no rows to read in this file.', 'Save it as CSV with the column names in the first row.'],
   'IMP-006': ['The font could not be loaded', 'The font file is missing or damaged, so another font is shown.', 'Import the font again from the File menu.'],
   'IMP-007': ['The file could not be read', 'Avantik could not open this file.', 'Check that it still exists and that you have permission to read it.'],
+  'IMP-008': ['No captions in this file', 'There is no line with a start and an end time to import.', 'Check that it is an SRT or VTT file, and export it again.'],
 
   'EXP-001': ['Media missing for the export', 'Files used in this project were not found, so the export did not start.', 'Put them back, or put copies in the same folder as the project, open it again and export.'],
   'EXP-002': ['The video could not be encoded', 'The encoder stopped before the video was ready.', 'Try again with another format or a lower resolution.'],

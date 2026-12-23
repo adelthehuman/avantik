@@ -3,6 +3,7 @@
 import type { Clip } from '../engine/model';
 import { clamp, hasRamp, rate, speedAt } from '../engine/model';
 import { Painter, Cube, isGraded, gradeAt } from '../engine/grade';
+import { drawSteady, Fix } from '../engine/stab';
 import { punchMatte } from '../engine/matte';
 
 export interface Vid { path: string; codec: string; desc: Uint8Array; off: Float64Array; size: Uint32Array; pts: Float64Array; key: Uint8Array; sw: number; sh: number; w: number; h: number; rot: number; hdr: '' | 'hlg' | 'pq'; deep: boolean; space: VideoColorSpaceInit }
@@ -20,6 +21,7 @@ class Source {
     const N = this.N = v.size.length, o = Array.from({ length: N }, (_, i) => i).sort((a, b) => v.pts[a] - v.pts[b] || a - b);
     this.order = Uint32Array.from(o); this.pres = new Uint32Array(N); o.forEach((s, p) => this.pres[s] = p); this.pp = Float64Array.from(o, s => v.pts[s]);
   }
+  /** instante do quadro mostrado, em segundos do arquivo */ time() { return this.curP >= 0 ? this.pp[this.curP] : 0 }
   /** quadro que está na tela no tempo t: o último que já começou */
   at(t: number) { let lo = 0, hi = this.N - 1; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (this.pp[m] <= t + .0015) lo = m; else hi = m - 1 } return lo }
   private keyOf(w: number) { let k = this.order[w]; while (k > 0 && !(this.v.key[k] && this.pres[k] <= w)) k--; return k }
@@ -81,8 +83,8 @@ class Source {
 export interface VItem { c: Clip; cv: HTMLCanvasElement; media?: HTMLMediaElement; img?: HTMLImageElement; t: number; lt: number; show: boolean; w: number; h: number; after?: () => void }
 /** máscara já na memória. undefined quer dizer que ainda está a caminho: o quadro antigo fica */
 export interface MattePx { w: number; h: number; px: Uint8Array; i: number }
-interface Host { vid(mediaId: string): Vid | null; lut(id: string): Cube | null; hdrLut(k: 'hlg' | 'pq'): Cube | null; read: Read; fail(mediaId: string, e: unknown): void; flow?(c: Clip): { vid: Vid; t0: number } | null; matte(c: Clip, srcTime: number, playing: boolean): MattePx | null | undefined }
-interface St { it: VItem; src?: Source; vid?: Vid; sig: string; used: number; off: number; hook?: HTMLMediaElement }
+interface Host { vid(mediaId: string): Vid | null; /** correção da estabilização para o quadro de `src` segundos */ steady(c: Clip, src: number): Fix | null; lut(id: string): Cube | null; hdrLut(k: 'hlg' | 'pq'): Cube | null; read: Read; fail(mediaId: string, e: unknown): void; flow?(c: Clip): { vid: Vid; t0: number } | null; matte(c: Clip, srcTime: number, playing: boolean): MattePx | null | undefined }
+interface St { it: VItem; /** começo do arquivo que está sendo lido, no tempo da mídia (fluxo óptico) */ t0: number; src?: Source; vid?: Vid; sig: string; used: number; off: number; hook?: HTMLMediaElement }
 const STEPS = [.1, .15, .2, .25, .33, .42, .5, .6, .75, 1];
 
 export class VideoHost {
@@ -93,7 +95,7 @@ export class VideoHost {
     this.playing = playing; const now = performance.now(), on = new Set(items.map(i => i.c.id));
     for (const [id, s] of this.st) if (!on.has(id)) s.it.show = false;
     for (const it of items) {
-      let s = this.st.get(it.c.id); if (!s) this.st.set(it.c.id, s = { it, sig: '', used: now, off: 0 });
+      let s = this.st.get(it.c.id); if (!s) this.st.set(it.c.id, s = { it, t0: 0, sig: '', used: now, off: 0 });
       if (s.it.cv !== it.cv) s.sig = ''; s.it = it; s.used = now;
       if (it.img) { this.paint(s); continue }
       const fl = it.c.p.optFlow && (rate(it.c) < 1 - 1e-3 || hasRamp(it.c)) ? this.H.flow?.(it.c) : null;
@@ -107,7 +109,7 @@ export class VideoHost {
       // o som tem relógio próprio: a imagem acompanha o som do clipe para a fala não descolar (nunca em quadro congelado)
       let t = it.t; const m = it.media;
       if (!it.c.p.freeze && playing && it.show && m && !m.paused && m.readyState > 2) { const d = m.currentTime - it.t; if (Math.abs(d) < .25 * Math.max(1, speedAt(it.c, it.lt) * this.clock)) s.off += (d - s.off) * .08; t += s.off } else s.off = 0;
-      s.src.want(Math.max(0, t - (fl?.t0 || 0)), playing && !it.c.p.freeze); this.paint(s);
+      s.t0 = fl?.t0 || 0; s.src.want(Math.max(0, t - s.t0), playing && !it.c.p.freeze); this.paint(s);
     }
   }
   /** encerra decodificadores e descarta os quadros do projeto anterior */
@@ -123,15 +125,17 @@ export class VideoHost {
     else return;
     const need = Math.max(it.w / W, it.h / H) * this.view * 1.1, k = STEPS.find(q => q >= need) || 1, w = clamp(Math.round(W * k), 2, 8192), h = clamp(Math.round(H * k), 2, 8192);
     const g = isGraded(c) ? gradeAt(c, it.lt) : null, lut = g && c.p.lut ? this.H.lut(c.p.lut) : null, hl = hdr ? this.H.hdrLut(hdr) : null; if (hdr && !hl) return;
+    const F = it.img ? null : this.H.steady(c, s.vid && s.src?.cur ? s.src.time() + s.t0 : it.media?.currentTime ?? it.t);
     // a máscara entra antes do bitmaprenderer: depois da transferência o canvas 2D não existe mais
     const want = (c.type === 'video' || c.type === 'image') && !!c.p.cut, mask = want ? this.H.matte(c, it.t, this.playing) : null; if (want && mask === undefined) return;
-    const sig = `${id}|${w}x${h}|${g ? Object.values(g).join() : ''}|${c.p.lut}${!!lut}|${mask ? mask.i : '-'}`; if (sig === s.sig) return;
+    const sig = `${id}|${w}x${h}|${g ? Object.values(g).join() : ''}|${c.p.lut}${!!lut}|${mask ? mask.i : '-'}|${F ? F.join() : ''}`; if (sig === s.sig) return;
     const b = this.painter.paint(src, { w, h, sw, sh, rot, hdr, hdrLut: hl, grade: g, lut, deep }); if (!b) return; s.sig = sig;
     let out = b;
     if (mask) {
       const oc = this.hold ||= new OffscreenCanvas(w, h); if (oc.width !== w || oc.height !== h) { oc.width = w; oc.height = h }
       const x = oc.getContext('2d')!; x.globalCompositeOperation = 'copy'; x.drawImage(b, 0, 0); b.close(); punchMatte(x, w, h, mask.px, mask.w, mask.h); out = oc.transferToImageBitmap();
     }
+    if (F) { const oc = this.hold ||= new OffscreenCanvas(w, h); if (oc.width !== w || oc.height !== h) { oc.width = w; oc.height = h } drawSteady(oc.getContext('2d')!, out, w, h, F); out.close(); out = oc.transferToImageBitmap() }
     if (it.cv.width !== w || it.cv.height !== h) { it.cv.width = w; it.cv.height = h }
     it.cv.getContext('bitmaprenderer')!.transferFromImageBitmap(out); it.cv.dataset.on = '1'; if (it.cv.style.backgroundImage) it.cv.style.backgroundImage = ''; it.after?.();
   }

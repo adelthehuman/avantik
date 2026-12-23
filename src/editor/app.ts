@@ -2,14 +2,14 @@
 import { Engine } from '../engine/engine';
 import {
   Clip, Project, Key, ANIM, BASE, FX_DEF, GRADE_DEF, WHEELS_DEF, WHEEL_KEYS, PIN_DEF, PIN_KEYS, TM_MODES, TPATH_MODES, TPATH_DEF, REP_DEF, CHROMA_DEF, LAYER_DEF, TEXT_ANIM_DEF, TYPES, PRESETS, EASES, SHAPES,
-  isA, trackMeta, TrackMeta, mk, normProject, kv, raw, total, nextTimelineEvent, byId, isDesc, isMedia, isVisual, topOf, flat, span, NEST_MAX, homAp, homInv, homMul, compose, inv, clamp, f3, r2, uid, parseCSV, align, onFrame, rate, SPEED, srcAt, srcSpan, hasRamp, rampIntegral, rampRange, sliceRamp, TRANS,
-  COLOR, setEase, cleanName, CutQ, capsUp, transHold,
-  dropEmptyTracks, moveMattes,
+  isA, trackMeta, TrackMeta, mk, normProject, kv, raw, total, nextTimelineEvent, byId, isDesc, isMedia, isVisual, topOf, flat, span, NEST_MAX, homAp, homInv, homMul, compose, inv, clamp, f3, r2, uid, parseCSV, align, onFrame, rate, SPEED, srcAt, srcSpan, hasRamp, heldT, rampIntegral, rampRange, sliceRamp, TRANS,
+  COLOR, setEase, cleanName, CutQ, capsUp, findCaps, transHold, marked, unsolo, ltAtSrc,
+  dropEmptyTracks, fixedTrack, moveMattes,
 } from '../engine/model';
 import { pinCorners } from '../engine/pin';
 import { checkExpr, EXPR_PROPS, PROC_KINDS, type ProcAxis, type ProcItem, type ProcKind } from '../engine/proc';
 import { Rig, FX_PRESETS, COMP_PRESETS, NORM_PRESETS, CH_MODES, normalizeGain, applyNormalize, type Loudness } from '../engine/audio';
-import { findAudioLag, pickSyncAnchor, planAudioSync, resampleMonoRamp, SYNC_RATE } from '../engine/sync';
+import { findAudioLag, groupBySound, pickSyncAnchor, planAudioSync, resampleMonoRamp, sameSound, SYNC_RATE, takes } from '../engine/sync';
 import { makeSound, eqHTML, compHTML } from './sound';
 import { openSettings, applySize, uiLang, scrubAudioOn, moveMediaOn } from './settings';
 import { formatCombo, getBinding, matchShortcut } from './shortcuts';
@@ -18,6 +18,20 @@ import { PT } from '../i18n/pt';
 import { makeCaptions } from './captions';
 import { makeTranscript, onTrack } from './transcript';
 import { makeBrand } from './brand';
+import { makeMarks } from './marks';
+import { makeRhythm } from './rhythm';
+import { makeMaster } from './master';
+import { makePath } from './path';
+import { makeSteady } from './steady';
+import { stabAt } from '../engine/stab';
+import { makeMulticam } from './multicam';
+import { makeVoiceover } from './voiceover';
+import { beside, hold, roll, rollRange, slide, slideRange, slip, slipRange, type Trim } from './trims';
+import { camMedia, camOf } from '../engine/cams';
+import { SCENE_SENS, sceneCuts } from '../engine/scenes';
+import { addMark, beatTimes, clipBeats, ioRange } from '../engine/marks';
+import { BEAT_RATE } from '../engine/beats';
+import { parseSubs, subClips } from '../engine/subs';
 import { openVersions } from './versions';
 import { applyLook } from './theme';
 import { Gauge, GAUGES, gaugeOf } from '../engine/film';
@@ -107,9 +121,13 @@ function savePrefs() {
   clearTimeout(prefT); prefT = setTimeout(() => { api.workspaceSet(w).catch((e: unknown) => note(e, 'APP-004')) }, 450);
 }
 /** ferramenta da timeline. A continua sendo a ação de selecionar para a frente, não uma ferramenta. */
-let tool: 'select' | 'blade' = 'select';
-function setTool(next: 'select' | 'blade') {
-  tool = next; document.body.classList.toggle('tool-blade', next === 'blade');
+let tool: 'select' | 'blade' | Trim = 'select';
+const TRIMS: Record<Trim, [string, string]> = { slip: ['Slip', 'Slip: change what the clip shows'], slide: ['Slide', 'Slide: move the clip, its neighbors adjust'], roll: ['Roll', 'Roll: move the cut between two clips'] };
+let lastTrim: Trim = 'slip';
+const isTrim = (k: string): k is Trim => k in TRIMS;
+function setTool(next: typeof tool) {
+  tool = next; document.body.classList.toggle('tool-blade', next === 'blade'); for (const k in TRIMS) document.body.classList.toggle('tool-' + k, next === k);
+  if (isTrim(next)) lastTrim = next; const bt = $('#btrim'); if (bt) { bt.setAttribute('aria-pressed', String(isTrim(next))); bt.querySelector('span')!.textContent = TRIMS[lastTrim][0] }
   $('#bselect')?.setAttribute('aria-pressed', String(next === 'select'));
   $('#bblade')?.setAttribute('aria-pressed', String(next === 'blade'));
 }
@@ -133,14 +151,14 @@ const hdrOf = (k: 'hlg' | 'pq') => needCube('hdr:' + k, () => api.hdrLut(k), 'fo
 /** geração das cópias de prévia. Um Clear Cache no meio do caminho não pode marcar a mídia nova como erro */
 let mediaEpoch = 0, clearing = false;
 const vidFail = (id: string, e: unknown) => { if (clearing) return; note(e, 'MED-006'); const R = ready[id]; if (!R?.vid) return; const epoch = mediaEpoch, was = R.real; R.vid = undefined; R.url = undefined; if (was) proxy(id, true, epoch); else { badMedia(id, e, 'MED-005', epoch); renderTL() } };
-const vhost = new VideoHost({ vid: id => ready[id]?.vid || null, lut: lutOf, hdrLut: hdrOf, read: api.readAt, fail: vidFail, flow: c => flowOf(c), matte: (c, srcT, playing) => wantMatte(c, srcT, playing) });
+const vhost = new VideoHost({ vid: id => ready[id]?.vid || null, lut: lutOf, hdrLut: hdrOf, read: api.readAt, fail: vidFail, steady: (c, s) => stabAt(P.media[c.media || ''], c, s), flow: c => flowOf(c), matte: (c, srcT, playing) => wantMatte(c, srcT, playing) });
 /** 'auto': toca o original; 'leve': usa cópias menores, para Macs mais antigos */
 let lite = localStorage.getItem('previa') === 'leve';
 const rig = new Rig();
 /** barra da mix da prévia. A escala vai de −48 a +6 dB; 0 dB fica na marca. */
 function paintVu() {
   const el = $('#vu'); if (!el) return;
-  const L = rig.mix(), db = L.peak > 0 ? 20 * Math.log10(L.peak) : -Infinity;
+  rig.setMaster(P?.master); const L = rig.mix(), db = L.peak > 0 ? 20 * Math.log10(L.peak) : -Infinity;
   const pos = (v: number) => !(v > 0) ? 0 : Math.max(0, Math.min(1, (20 * Math.log10(v) + 48) / 54));
   const fill = el.querySelector('.fill') as HTMLElement, tick = el.querySelector('.hold') as HTMLElement, out = el.querySelector('output') as HTMLOutputElement;
   fill.style.width = (pos(L.peak) * 100).toFixed(2) + '%';
@@ -276,6 +294,10 @@ function updJobs() {
   if (revBusy) tasks.push({ label: 'Reversing clip' });
   if (upBusy) tasks.push({ label: 'Upscaling media' });
   if (normBusy) tasks.push({ label: 'Normalizing audio', pct: normProg ?? undefined });
+  if (sceneRun) tasks.push({ label: 'Finding scene cuts', pct: sceneRun.pct });
+  if (rhythm.busy()) tasks.push({ label: 'Finding beats' });
+  const st = stabs.running(); if (st) tasks.push({ label: st.clip ? 'Locking the subject' : 'Stabilizing video', pct: st.pct, detail: P?.media?.[st.id]?.name });
+  if (master.running()) tasks.push({ label: 'Measuring the mix' });
   if (syncBusy) tasks.push({ label: 'Syncing audio', pct: syncProg ?? undefined });
   if (packBusy) tasks.push({ label: 'Packaging project' });
   for (const [id, r] of Object.entries(ready)) {
@@ -394,7 +416,7 @@ const snap = () => nst.snap();
 const ft = (v: number) => onFrame(v, P.fps);
 /** uma pista que ficou vazia sai sozinha. As linhas da timeline são refeitas aqui: quem chama commit nem sempre redesenha */
 function tidyTracks() { if (!dropEmptyTracks(P)) return false; eng.build(P); renderTL(); return true }
-function commit() { nst.prune(); if ([...nst.seqs().map(q => align(q.clips, P.fps)), ...nst.seqs().map(q => capsUp(q as any))].includes(true)) eng.build(P); let s = snap(); if (s === last) return; home?.hide(); if (tidyTracks()) s = snap(); /* só junto de uma mudança: abrir ou recusar um pedido não mexe nas pistas */ hist.push(last); trimHist(); fut = []; last = s; dirty = true; autosave(); updBtns(); updMB(); if (poolOn) renderPool(); fillMattes() }
+function commit() { nst.prune(); if ([...nst.seqs().map(q => align(q.clips, P.fps)), ...nst.seqs().map(q => { const f = findCaps(q as any); return capsUp(q as any) || f })].includes(true)) eng.build(P); let s = snap(); if (s === last) return; home?.hide(); if (tidyTracks()) s = snap(); /* só junto de uma mudança: abrir ou recusar um pedido não mexe nas pistas */ hist.push(last); trimHist(); fut = []; last = s; dirty = true; autosave(); updBtns(); updMB(); if (poolOn) renderPool(); fillMattes() }
 function restore(s: string) { nst.load(normProject(JSON.parse(s))); if (sel && !cur()) sel = null; t = Math.min(t, total(P)); eng.build(P); fit(); renderAll(); autosave(); updBtns() }
 /** o desfazer guarda o projeto inteiro a cada passo: até 200 passos, e menos quando o projeto é grande, sem passar de HIST_CHARS letras (sempre os 20 últimos) */
 const HIST_CHARS = 48e6;
@@ -566,7 +588,7 @@ function drawOwnMask(c: Clip) {
 }
 let lastNulls = '';
 function updOverlay() {
-  const b = $('#sel'), c = cur(); shapes.draw();
+  const b = $('#sel'), c = cur(); shapes.draw(); marks.overlay();
   // nulos: quadrado tracejado, como no After Effects (só reescreve o SVG quando mudou)
   const nh = P.clips.filter(n => n.type === 'null' && t >= n.start && t < n.start + n.dur).map(n => {
     const o = world(n); if (!o) return '';
@@ -578,7 +600,7 @@ function updOverlay() {
   const pinPts = ip ? pinWorldPts(c!) : null;
   const pinSvg = pinPts ? `<polygon points="${pinPts.map(([x, y]) => `${(x * ks).toFixed(1)},${(y * ks).toFixed(1)}`).join(' ')}" fill="none" stroke="#ffffff" stroke-opacity="0.7" stroke-width="3" stroke-dasharray="6 4"/><polygon points="${pinPts.map(([x, y]) => `${(x * ks).toFixed(1)},${(y * ks).toFixed(1)}`).join(' ')}" fill="none" stroke="var(--acc)" stroke-width="1.8" stroke-dasharray="6 4"/>`
     + pinPts.map(([x, y], i) => `<circle cx="${(x * ks).toFixed(1)}" cy="${(y * ks).toFixed(1)}" r="9" fill="rgba(16,16,20,.88)" stroke="#ffffff" stroke-width="2"/><circle cx="${(x * ks).toFixed(1)}" cy="${(y * ks).toFixed(1)}" r="5" fill="var(--acc)"/><text x="${(x * ks + 13).toFixed(1)}" y="${(y * ks + 4).toFixed(1)}" fill="#ffffff" stroke="rgba(0,0,0,.85)" stroke-width="3" paint-order="stroke" font-size="11" font-weight="700" font-family="system-ui,sans-serif">${PIN_TAGS[i]}</text>`).join('') : '';
-  const nhAll = nh + pinSvg;
+  const nhAll = nh + pinSvg + (c && picks().length === 1 && !ip && !inMask(c) && !inCrop(c) && !shapes.active() ? mpath.svg(c) : '');
   if (nhAll !== lastNulls) { lastNulls = nhAll; $('#nulls').innerHTML = nhAll }
   if (!c || picks().length > 1 || t < c.start || t >= c.start + c.dur || c.type === 'audio' || shapes.active() || ip) { b.hidden = true; return }
   const im = inMask(c), ic = inCrop(c); b.classList.toggle('msk', im); b.classList.toggle('crop', ic); b.classList.toggle('round', im && c.p.mask === 'ellipse'); const o: any = im ? maskWorld(c) : world(c); if (!o) { b.hidden = true; return }
@@ -707,6 +729,7 @@ $('#ov').addEventListener('pointerdown', e => {
     }
   }
   if (h) { const c = cur(); if (c && !lockMsg(c)) startXf(e, c, h, Pp); return }
+  if (picks().length === 1 && !e.shiftKey && mpath.down(e, cur(), Pp, pt)) return;
   const hits = hitsAt(Pp[0], Pp[1]); let c = hits[0] || null;
   if (c && (e.shiftKey || e.metaKey || (!api.isMac() && e.ctrlKey))) return toggleSel(c);
   // clipe já selecionado, mesmo embaixo de outro: o clique para mover não troca a seleção
@@ -724,7 +747,7 @@ $('#ov').addEventListener('pointermove', e => {
     const pts = pinWorldPts(pc!);
     const near = !!pts?.some(([x, y]) => Math.hypot(x - Pp[0], y - Pp[1]) * ks < 20);
     $('#ov').style.cursor = near ? 'grab' : '';
-  } else if ($('#ov').style.cursor === 'grab') $('#ov').style.cursor = '';
+  } else { const on = picks().length === 1 && !shapes.active() && !!mpath.hit(cur(), Pp); if (on !== ($('#ov').style.cursor === 'grab')) $('#ov').style.cursor = on ? 'grab' : '' }
 });
 $('#ov').addEventListener('dblclick', e => {
   const Pp = pt(e as PointerEvent); if (shapes.dbl(Pp)) return;
@@ -876,7 +899,7 @@ function splitAudio(c: Clip): Clip {
   b.srcIn = c.srcIn; if (c.speed) b.speed = c.speed; if (hasRamp(c)) b.ramp = clone(c.ramp); b.p.vari = c.p.vari; b.track = freeTrack(b.start, b.dur, b.id, true); c.p.mute = true; P.clips.push(b); return b;
 }
 function delTrack(au: boolean, i: number) {
-  if (nTracks(au) < 2 || P.clips.some(o => isA(o) === au && o.track === i)) return;
+  if (fixedTrack(P, au, i) || P.clips.some(o => isA(o) === au && o.track === i)) return;
   cutTrack(i, au); eng.build(P); commit(); renderTL();
 }
 /** cópia da pista logo abaixo dela, com clipes novos. A trava não vai junto. */
@@ -1058,7 +1081,7 @@ function play() {
   const step = (now: number) => {
     if (!playing) return; t += lastT ? (now - lastT) / 1000 * playRate : 0; lastT = now; const T = total(P);
     if (segPreview && (t >= segPreview.end || t >= T)) { stopSegPreview(true); return }
-    if (t >= T) { if (($('#loop') as HTMLInputElement).checked) t = 0; else { t = T; pause() } }
+    if (t >= T && !voice?.on()) { if (($('#loop') as HTMLInputElement).checked) t = 0; else { t = T; pause() } }
     // a folga deixa a troca de quadro longe do instante em que a tela atualiza; em cima dele, o ritmo oscilaria (telas de 60 e 120 Hz)
     const q = playing ? Math.min(Math.floor(t * P.fps + .3125), Math.max(0, Math.ceil(T * P.fps - 1e-4) - 1)) : Math.round(t * P.fps);
     if (q !== shown) { shown = q; const ft = q / P.fps; eng.syncMedia(t, playing); eng.render(ft); updOverlay(); $('#ph').style.left = LAB + ft * pps + 'px'; $('#phm').style.left = ft * pps + 'px'; $('#time').textContent = timeText(ft); follow(); graph.pulse(); ramp.draw(); caps.sync(); script.sync() }
@@ -1091,7 +1114,7 @@ function clipHTML(c: Clip) {
   const drawn = c.media && ((filmOn && films[c.media]) || (waveOn && clipPeaks(c)?.length));
   const wave = drawn ? `<canvas class="wave${filmOn && films[c.media!] ? ' film' : ''}" data-wave="${esc(c.id)}"></canvas>` : '';
   const spBadge = c.p.freeze ? `<em class="sp" title="Frozen frame">❄</em>` : hasRamp(c) ? `<em class="sp ramp" title="Speed ramp">${rampRange(c.ramp!).map(f3).join('–')}x</em>` : rate(c) !== 1 ? `<em class="sp" title="Speed">${f3(rate(c))}x</em>` : '';
-  return `<div class="tc ${cls}${c.p.freeze ? ' frozen' : ''}${isSel(c.id) ? ' sel' : ''}" data-id="${esc(c.id)}" style="left:${c.start * pps}px;width:${Math.max(6, c.dur * pps)}px">${c.trans ? '<i class="trn"></i>' : ''}${wave}${c.inA.k !== 'none' ? `<i class="wedge in" style="width:${wd(c.inA)}%"></i>` : ''}${c.outA.k !== 'none' ? `<i class="wedge out" style="width:${wd(c.outA)}%"></i>` : ''}${spBadge}<span class="nm">${c.parent ? '↳ ' : ''}${esc(c.name)}</span>${badge(c)}${times.map(x => `<b class="kd" data-kt="${x}" style="left:${c.dur > 0 ? clamp(x / c.dur, 0, 1) * 100 : 0}%"></b>`).join('')}<i class="edge l" data-e="l"></i><i class="edge r" data-e="r"></i></div>`;
+  return `<div class="tc ${cls}${c.p.freeze ? ' frozen' : ''}${isSel(c.id) ? ' sel' : ''}" data-id="${esc(c.id)}" style="left:${c.start * pps}px;width:${Math.max(6, c.dur * pps)}px">${c.trans && !transHold(P, c).pre ? '<i class="trn"></i>' : ''}${wave}${c.inA.k !== 'none' ? `<i class="wedge in" style="width:${wd(c.inA)}%"></i>` : ''}${c.outA.k !== 'none' ? `<i class="wedge out" style="width:${wd(c.outA)}%"></i>` : ''}${spBadge}<span class="nm">${c.parent ? '↳ ' : ''}${esc(c.name)}</span>${badge(c)}${times.map(x => `<b class="kd" data-kt="${x}" style="left:${c.dur > 0 ? clamp(x / c.dur, 0, 1) * 100 : 0}%"></b>`).join('')}<i class="edge l" data-e="l"></i><i class="edge r" data-e="r"></i></div>`;
 }
 /** cache em memória das ondas/miniaturas desenhadas (sobrevive ao innerHTML do renderTL) */
 const waveCache = new Map<string, HTMLCanvasElement>();
@@ -1109,7 +1132,7 @@ function drawWaves() {
     const film = view !== 'wave' && c.type === 'video' ? films[c.media] : null, pk = view === 'film' ? null : clipPeaks(c);
     const vTag = voiceOn(c) ? (pk === peaks[c.media] ? 'v:wait' : 'v:' + c.p.voice) : 'orig';
     const rSig = hasRamp(c) ? JSON.stringify(c.ramp) : '';
-    const sig = [c.media, w, h, dpr, c.srcIn || 0, rate(c), rSig, pps, view, c.p.vol ?? 1, c.p.mute ? 1 : 0, vTag, film?.n || 0, pk?.length || 0].join(':');
+    const sig = [c.media, w, h, dpr, c.srcIn || 0, rate(c), rSig, pps, view, c.p.vol ?? 1, c.p.mute ? 1 : 0, vTag, film?.n || 0, pk?.length || 0, P.media[c.media]?.beats?.t.length || 0].join(':');
     if (cv.dataset.sig === sig) continue;
     cv.dataset.sig = sig;
     const cw = Math.max(1, Math.round(w * dpr)), ch = Math.max(1, h * 2);
@@ -1139,6 +1162,8 @@ function drawWaves() {
       }
       og.fill();
     }
+    const bt = clipBeats(c, P.media[c.media]?.beats);
+    if (bt.length > 1 && (bt[bt.length - 1] - bt[0]) / (bt.length - 1) * pps > 5) { og.fillStyle = '#ffd23f'; for (const l of bt) og.fillRect(Math.round(l * pps), h - 7, 1.5, 7) }
     g.drawImage(off, 0, 0);
     if (waveCache.size >= 120) { const first = waveCache.keys().next().value; if (first !== undefined) waveCache.delete(first) }
     waveCache.set(sig, off);
@@ -1154,7 +1179,7 @@ const TI = {
 function trackRow(au: boolean, i: number) {
   const m: TrackMeta = metas(au)[i] || {}, cl = P.clips.filter(c => isA(c) === au && c.track === i), id = (au ? 'A' : 'V') + (i + 1);
   const b = (k: string, on: boolean | undefined, ic: string, l: string) => `<button data-tg="${k}" class="${on ? 'on' : ''}" title="${l}" aria-label="${l} ${id}" aria-pressed="${!!on}">${ic}</button>`;
-  const snd = au || cl.some(c => c.type === 'video' || c.type === 'nest');
+  const snd = au || !!m.solo || cl.some(c => c.type === 'video' || c.type === 'nest');
   const viewL = m.view === 'film' ? 'Thumbs' : m.view === 'wave' ? 'Wave' : 'Both';
   const viewT = m.view === 'film' ? 'Thumbnails. Click for waveform' : m.view === 'wave' ? 'Waveform. Click for both' : 'Thumbnails and waveform. Click for thumbnails';
   const viewB = au ? '' : `<button data-view title="${viewT}" aria-label="Display of ${id}: ${viewL}">${viewL}</button>`;
@@ -1163,14 +1188,16 @@ function trackRow(au: boolean, i: number) {
     const ov = Math.min(a.start + a.dur, b.start + b.dur) - b.start;
     return ov > 1e-4 ? [`<div class="axf" style="left:${b.start * pps}px;width:${Math.max(4, ov * pps)}px" title="Audio crossfade (${f3(ov)}s)"></div>`] : [];
   }).join('') : '';
-  return `<div class="row ${au ? 'au' : 'vi'}${m.off || (au && m.mute) ? ' dim' : ''}${m.lock ? ' lk' : ''}${m.cap ? ' capt' : ''}" data-tr="${i}" data-au="${au ? 1 : ''}"><div class="lab"><i class="gripd" aria-hidden="true"></i>${m.cap ? '<b class="ccb" title="Caption track: always in front of the other tracks">CC</b>' : ''}<span class="tn" title="Drag to reorder. Double-click to rename">${esc(m.name || id)}</span>${viewB}${!cl.length && nTracks(au) > 1 ? `<button data-tg="del" title="Remove empty track" aria-label="Remove track ${id}">×</button>` : ''}${snd ? b('mute', m.mute, m.mute ? TI.mute : TI.snd, m.mute ? 'Unmute track' : 'Mute track') : ''}${au ? '' : b('off', m.off, m.off ? TI.eyeOff : TI.eye, m.off ? 'Show track' : 'Hide track')}${b('lock', m.lock, m.lock ? TI.lock : TI.open, m.lock ? 'Unlock track' : 'Lock track')}</div><div class="lane">${cl.map(clipHTML).join('')}${xfs}</div></div>`;
+  const txs = au ? '' : cl.map(c => { const w = c.trans ? transHold(P, c).pre * 2 : 0; return w ? `<div class="txr${w * pps < 26 ? ' thin' : ''}" data-tx="${esc(c.id)}" style="left:${(c.start - w / 2) * pps}px;width:${w * pps}px"><i class="l" title="Drag to change how long the transition lasts"></i><i class="r" title="Drag to change how long the transition lasts"></i>${w * pps > 62 ? `<span>${TRANS[c.trans!.k]}</span>` : ''}</div>` : '' }).join('');
+  const quiet = snd && !m.mute && unsolo(P, { type: au ? 'audio' : 'video', track: i } as Clip);
+  return `<div class="row ${au ? 'au' : 'vi'}${m.off || (au && (m.mute || quiet)) ? ' dim' : ''}${m.lock ? ' lk' : ''}${m.cap ? ' capt' : ''}" data-tr="${i}" data-au="${au ? 1 : ''}"><div class="lab"><i class="gripd" aria-hidden="true"></i>${m.cap ? '<b class="ccb" title="Caption track: always in front of the other tracks">CC</b>' : ''}<span class="tn" title="Drag to reorder. Double-click to rename">${esc(m.name || id)}</span>${viewB}${!cl.length && !fixedTrack(P, au, i) ? `<button data-tg="del" title="Remove empty track" aria-label="Remove track ${id}">×</button>` : ''}${snd ? b('mute', m.mute, m.mute ? TI.mute : TI.snd, m.mute ? 'Unmute track' : 'Mute track') + b('solo', m.solo, 'S', m.solo ? 'Unsolo track' : 'Solo track') : ''}${au ? '' : b('off', m.off, m.off ? TI.eyeOff : TI.eye, m.off ? 'Show track' : 'Hide track')}${b('lock', m.lock, m.lock ? TI.lock : TI.open, m.lock ? 'Unlock track' : 'Lock track')}</div><div class="lane">${cl.map(clipHTML).join('')}${xfs}${txs}</div></div>`;
 }
 function renderTL() {
   const view = Math.max(100, $('#tl').clientWidth - LAB), span = Math.max(total(P) + 4, view / pps);
   $('#inner').style.width = LAB + span * pps + 'px';
   const step = pps >= 60 ? 1 : pps >= 28 ? 2 : pps >= 12 ? 5 : pps >= 6 ? 10 : 30; let h = '';
   for (let s = 0; s <= span + 1e-6; s += step / 4) { const major = Math.abs(s / step - Math.round(s / step)) < 1e-6; h += `<div class="tk${major ? ' s' : ''}" style="left:${s * pps}px">${major ? `<span>${s < 60 ? s + 's' : Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0')}</span>` : ''}</div>` }
-  $('#tks').innerHTML = h;
+  $('#tks').innerHTML = h; marks.draw();
   let r = `<div class="row add"><div class="lab"><button data-add-tr="" title="Add video track">+ Video</button><button data-add-tr="cap" title="Add caption track (stays in front of everything)">+ Caption</button></div></div>`;
   for (let i = P.tracks - 1; i >= 0; i--) r += trackRow(false, i);
   for (let i = 0; i < P.atracks; i++) r += trackRow(true, i);
@@ -1207,7 +1234,7 @@ function scrub(e: PointerEvent) {
   move(e);
   dragLoop(e, move, () => stopScrubAudioNow(false));
 }
-$('#ticks').addEventListener('pointerdown', e => { e.preventDefault(); scrub(e) });
+$('#ticks').addEventListener('pointerdown', e => { if (marks.press(e) || e.button) return; e.preventDefault(); scrub(e) });
 $('#tl').addEventListener('pointermove', e => {
   const tg = e.target as HTMLElement;
   const empty = !tg.closest('.tc,.lab,button,select,input') && (!!tg.closest('.lane') || tg.id === 'tl' || tg.id === 'inner');
@@ -1233,6 +1260,7 @@ $('#rows').addEventListener('pointerdown', e => {
     const m: any = metas(au)[i] || (metas(au)[i] = {}); m[k] = !m[k];
     eng.build(P); eng.syncMedia(t, playing); commit(); renderTL(); updOverlay(); return;
   }
+  const tx = tg.closest('.txr') as HTMLElement | null; if (tx) { e.preventDefault(); dragTrans(e, tx.dataset.tx!); return }
   if (tool === 'blade' && !tg.closest('button,select,.lab')) {
     if (e.shiftKey) {
       if (!tg.closest('.lane')) return;
@@ -1246,7 +1274,8 @@ $('#rows').addEventListener('pointerdown', e => {
   e.preventDefault(); const c = byId(P, cl.dataset.id); if (!c) return;
   if (e.shiftKey || e.metaKey || (!api.isMac() && e.ctrlKey)) return toggleSel(c);
   if (isSel(c.id) && picks().length > 1 && !tg.dataset.e && !tg.closest('.kd')) sel = c.id; else select(c.id);
-  if (playing) pause(); if (locked(c)) return;
+  if (playing) pause(); if (isTrim(tool)) { if (!lockMsg(c)) dragTrim(e, c, tool); return }
+  if (locked(c)) return;
   const kd = tg.closest('.kd') as HTMLElement | null; if (kd) return dragKey(e, c, +kd.dataset.kt!);
   dragClip(e, c, tg.dataset.e || 'move');
 });
@@ -1312,6 +1341,11 @@ function marquee(e: PointerEvent) {
     if (keep.length) return; if (playing) pause(); select(null); setTime(clamp(Math.round((x0 - LAB) / pps * P.fps) / P.fps, 0, total(P)));
   });
 }
+/** onde o ímã gruda: começo, cursor, bordas dos clipes, marcadores e, com zoom para distinguir uma da outra, as batidas */
+function snapPoints(skip = new Set<string>(), mark = ''): number[] {
+  const B = beatTimes(P, skip), near = B.length > 1 && (B[B.length - 1] - B[0]) / (B.length - 1) * pps < 26;
+  return [0, t, ...P.clips.filter(o => !skip.has(o.id)).flatMap(o => [o.start, o.start + o.dur]), ...(P.marks || []).filter(m => m.id !== mark).map(m => m.t), ...(near ? [] : B)];
+}
 function dragClip(e: PointerEvent, c: Clip, mode: string) {
   const S = $('#tl'), cx = (ev: PointerEvent) => ev.clientX + S.scrollLeft, au = isA(c);
   const x0 = cx(e), s0 = c.start, d0 = c.dur, tr0 = c.track, src0 = c.srcIn || 0, sp = rate(c), kf0 = JSON.stringify(c.kf), ramp0: Key[] | null = hasRamp(c) ? clone(c.ramp) : null, F = fr(), th = 8 / pps;
@@ -1335,7 +1369,7 @@ function dragClip(e: PointerEvent, c: Clip, mode: string) {
     }
     return false;
   });
-  const snaps = [0, t, ...P.clips.filter(o => !ids.has(o.id)).flatMap(o => [o.start, o.start + o.dur])];
+  const snaps = snapPoints(ids);
   const snapFind = (v: number, active: boolean): { v: number; hit: number | null } => {
     if (!active) return { v, hit: null };
     let best = v, bestD = th, hit: number | null = null;
@@ -1359,6 +1393,9 @@ function dragClip(e: PointerEvent, c: Clip, mode: string) {
     }
     return out;
   };
+  /** No gaps ligado na V1: aparar ou esticar emenda os clipes seguintes durante o arrasto, em vez de parar no vizinho */
+  const pushV1 = packOn && mode !== 'move' && isV1(c) && !P.vt[0]?.lock;
+  const push = () => { for (const [id, b] of baseAll) { const o = byId(P, id); if (o && o !== c) { o.start = b.start; o.track = b.track } } lastFollowers = applyV1Moves(P, packedTargets(P.clips, [], -1, P.fps, baseStarts, locked), linkOpts(), baseAll); packed = true };
   const mv = (ev: PointerEvent) => {
     if (!moved && Math.abs(cx(ev) - x0) < 3 && Math.abs(ev.clientY - e.clientY) < 6) return;
     moved = true; const dx = (cx(ev) - x0) / pps; let y: number | null = null, snapAt: number | null = null;
@@ -1391,16 +1428,16 @@ function dragClip(e: PointerEvent, c: Clip, mode: string) {
       }
     } else if (mode === 'l') {
       const sp0 = ramp0 ? +ramp0[0].v : sp;
-      const min = Math.max(lo, c.type === 'video' || c.type === 'audio' || c.type === 'nest' ? s0 - src0 / sp0 : 0);
+      const min = Math.max(pushV1 ? -1e9 : lo, c.type === 'video' || c.type === 'audio' || c.type === 'nest' ? s0 - src0 / sp0 : pushV1 ? -1e9 : 0);
       const sL = snapFind(rf(s0 + dx), useSnap);
       const ns = clamp(sL.v, min, s0 + d0 - F), d = ns - s0;
       snapAt = sL.hit !== null && Math.abs(ns - sL.hit) < 1e-5 ? sL.hit : null;
-      c.start = ft(ns); c.dur = +(ft(s0 + d0) - c.start).toFixed(6);
+      if (pushV1) { c.start = s0; c.dur = +(ft(s0 + d0 + Math.abs(Math.min(0, d))) - ft(s0 + Math.max(0, d))).toFixed(6) } else { c.start = ft(ns); c.dur = +(ft(s0 + d0) - c.start).toFixed(6) }
       if (ramp0) {
         c.srcIn = +(src0 + rampIntegral(ramp0, d)).toFixed(6);
         c.ramp = sliceRamp(ramp0, d, d0);
       } else c.srcIn = +(src0 + d * sp).toFixed(6);
-      c.kf = shiftKf(JSON.parse(kf0), -d);
+      c.kf = shiftKf(JSON.parse(kf0), -d); if (pushV1) push();
     } else {
       let maxEnd = s0 + (md - src0) / sp;
       if (ramp0) {
@@ -1408,10 +1445,10 @@ function dragClip(e: PointerEvent, c: Clip, mode: string) {
         maxEnd = used0 <= md - src0 ? s0 + d0 + (md - src0 - used0) / vEnd : s0 + d0;
       }
       const sR = snapFind(rf(s0 + d0 + dx), useSnap);
-      const ne = clamp(sR.v, s0 + F, Math.min(hi, maxEnd));
+      const ne = clamp(sR.v, s0 + F, Math.min(pushV1 ? 1e9 : hi, maxEnd));
       snapAt = sR.hit !== null && Math.abs(ne - sR.hit) < 1e-5 ? sR.hit : null;
       c.dur = +(ft(ne) - s0).toFixed(6);
-      if (ramp0) c.ramp = sliceRamp(ramp0, 0, c.dur);
+      if (ramp0) c.ramp = sliceRamp(ramp0, 0, c.dur); if (pushV1) push();
     }
     renderTL(); mark(y); showSnap(snapAt); if (!packed && gap === null && clash()) for (const { o } of G) $(`.tc[data-id="${o.id}"]`)?.classList.add('bad');
     if (G.length <= 8) for (const { o } of G) eng.touch(o); updOverlay(); syncInsp();
@@ -1425,7 +1462,7 @@ function dragClip(e: PointerEvent, c: Clip, mode: string) {
       else if (gap !== null) {
         const at = gap, T = [...new Set(mine.map(g => g.tr))].sort((a, b) => a - b); for (const _ of T) insertTrack(at, au);
         for (const g of mine) g.o.track = at + T.indexOf(g.tr);
-        for (const k of T.map(q => q >= at ? q + T.length : q).reverse()) if (!metas(au)[k]?.name && !P.clips.some(o => isA(o) === au && o.track === k)) cutTrack(k, au);
+        for (const k of T.map(q => q >= at ? q + T.length : q).reverse()) if (!fixedTrack(P, au, k) && !metas(au)[k]?.name && !P.clips.some(o => isA(o) === au && o.track === k)) cutTrack(k, au);
         relieve(P, lastFollowers, parkClip, locked);
         if (packOn && !isA(c) && baseAll.get(c.id)?.track === 0 && c.track !== 0) packDrop = true;
       } else {
@@ -1433,19 +1470,63 @@ function dragClip(e: PointerEvent, c: Clip, mode: string) {
         if (packOn && !isA(c) && baseAll.get(c.id)?.track === 0 && c.track !== 0) packDrop = true;
       }
     }
+    if (pushV1) relieve(P, lastFollowers, parkClip, locked);
     if ((mode === 'l' || mode === 'r') && isV1(c)) packDrop = true;
     if (packDrop) closeGaps();
     eng.build(P); commit(); renderTL(); draw();
   });
 }
+/** até onde vai a mídia de um clipe, ou o conteúdo do aninhado */
+const reelOf = () => ({ fps: P.fps, len: (c: Clip) => c.p.freeze ? 1e9 : (c.type === 'video' || c.type === 'audio') && c.media && P.media[c.media]?.dur ? P.media[c.media].dur! : nst.length(c) });
+const tip = $('#dragtip');
+function showTip(ev: PointerEvent | null, s = '') { tip.hidden = !ev; if (!ev) return; tip.textContent = s; tip.style.left = ev.clientX + 14 + 'px'; tip.style.top = ev.clientY - 30 + 'px' }
+const signed = (v: number) => (v < 0 ? '−' : '+') + Math.abs(v).toFixed(2) + ' s';
+/** arrasto das ferramentas slip, slide e roll */
+function dragTrim(e: PointerEvent, c: Clip, kind: Trim) {
+  const S = $('#tl'), cx = (ev: PointerEvent) => ev.clientX + S.scrollLeft, x0 = cx(e), R = reelOf(), N = beside(P.clips, c, P.fps); let L: Clip[] = [c], range: [number, number] | string, pair: [Clip, Clip] | null = null;
+  if (kind === 'slip') {
+    L = isSel(c.id) ? picks().filter(o => !locked(o) && typeof slipRange(o, R) !== 'string') : [c]; if (!L.includes(c)) L = [c]; // o som separado, se estiver selecionado, vai junto
+    const all = L.map(o => slipRange(o, R)), no = all.find(q => typeof q === 'string'); range = no as string || [Math.max(...all.map(q => (q as [number, number])[0])), Math.min(...all.map(q => (q as [number, number])[1]))];
+  } else if (kind === 'slide') { range = isV1(c) && packOn && !(N.cutA && N.cutB) ? 'With No gaps on, Slide needs a clip on both sides' : slideRange(P.clips, c, R); if (N.cutA) L.push(N.prev!); if (N.cutB) L.push(N.next!) }
+  else {
+    const left = timeRaw(e.clientX) < c.start + c.dur / 2; pair = left ? N.cutA ? [N.prev!, c] : null : N.cutB ? [c, N.next!] : null;
+    range = pair ? rollRange(pair[0], pair[1], R) : 'Roll needs two clips touching at this edge'; if (pair) L = pair;
+  }
+  if (typeof range === 'string') { toast(range); return }
+  const [lo, hi] = range, back = hold(L), ids = new Set(L.map(o => o.id)), snaps = kind === 'slip' ? [] : snapPoints(ids), edges = kind === 'roll' ? [pair![1].start] : [c.start, c.start + c.dur], th = 8 / pps, t0 = t; let d = 0, moved = false;
+  const F = fr(), fol = kind === 'slide' && linkOn && isV1(c) ? followersOf(P.clips, c).filter(f => !locked(f) && !ids.has(f.id)).map(f => ({ f, s: f.start })) : [];
+  const at = kind === 'slip' ? c.start : kind === 'roll' ? pair![1].start : c.start; if (kind === 'slip' && (t < c.start || t >= c.start + c.dur - F / 2)) setTime(at);
+  dragLoop(e, ev => {
+    if (!moved && Math.abs(cx(ev) - x0) < 3) return; moved = true; let v = (cx(ev) - x0) / pps, hit: number | null = null;
+    if (snapOn !== ev.altKey) { let best = th; for (const s of snaps) for (const q of edges) { const k = Math.abs(q + v - s); if (k < best) { best = k; hit = s; v = s - q; break } } }
+    d = clamp(Math.round(v * P.fps) / P.fps, lo, hi); if (hit !== null && !edges.some(q => Math.abs(q + d - hit!) < F / 2)) hit = null; back();
+    if (kind === 'slip') for (const o of L) slip(o, d); else if (kind === 'slide') { slide(P.clips, c, d, P.fps); for (const q of fol) q.f.start = ft(q.s + d) } else roll(pair![0], pair![1], d, P.fps);
+    renderTL(); showSnap(hit); showTip(ev, signed(d)); for (const o of L) eng.touch(o);
+    if (kind === 'slip') { eng.syncMedia(t, false); draw() } else setTime(kind === 'roll' ? pair![1].start : c.start); // roll e slide mostram o quadro do corte novo
+    syncInsp();
+  }, () => {
+    showSnap(null); showTip(null); if (!moved || !d) { if (moved) { back(); renderTL() } setTime(t0); return }
+    if (fol.length) relieve(P, new Set(fol.map(q => q.f.id)), parkClip, locked); if (L.some(isV1)) closeGaps(); eng.build(P); commit(); renderAll(); if (kind !== 'slip') setTime(t0);
+  });
+}
+/** arrasta a borda do retângulo da transição. Ela é centrada no corte: os dois lados andam juntos */
+function dragTrans(e: PointerEvent, id: string) {
+  const c = byId(P, id); if (!c?.trans || lockMsg(c)) return; const prev = beside(P.clips, c, P.fps).prev; if (!prev) return; if (playing) pause(); select(c.id);
+  const R = $('#ticks').getBoundingClientRect(), S = $('#tl'), s0 = S.scrollLeft, d0 = c.trans.d, top = Math.min(4, c.dur, prev.dur), real = Math.min(d0, top), grab = Math.abs((e.clientX - R.left) / pps - c.start) - real / 2; let moved = false;
+  dragLoop(e, ev => {
+    if (!moved && Math.abs(ev.clientX - e.clientX) < 2) return; moved = true; const half = Math.abs((ev.clientX - R.left + S.scrollLeft - s0) / pps - c.start) - grab; c.trans!.d = f3(clamp(Math.round(half * 2 * P.fps) / P.fps, Math.min(top, 2 / P.fps), top));
+    const el = $(`.txr[data-tx="${id}"]`), w = c.trans!.d * pps; if (el) { el.style.left = c.start * pps - w / 2 + 'px'; el.style.width = w + 'px' } showTip(ev, c.trans!.d.toFixed(2) + ' s'); eng.touch(c); draw(); syncInsp();
+  }, () => { showTip(null); if (!moved || c.trans!.d === d0) return; eng.build(P); commit(); renderAll(); draw() });
+}
+const timeRaw = (x: number) => (x - $('#ticks').getBoundingClientRect().left) / pps;
 /** mira na timeline para algo que ainda vai entrar (da barra lateral ou do Finder) */
 /** tempo da timeline sob o x, com o mesmo ímã do arrasto. Não desenha a caixa de soltar. */
-function timeAt(x: number) {
+function timeAt(x: number, mark = '') {
   const T = $('#ticks').getBoundingClientRect(), th = 8 / pps;
   let s = Math.max(0, Math.round((x - T.left) / pps * P.fps) / P.fps);
   if (snapOn) {
     let bestD = th;
-    for (const q of [0, t, ...P.clips.flatMap(o => [o.start, o.start + o.dur])]) { const d = Math.abs(q - s); if (d < bestD) { bestD = d; s = q } }
+    for (const q of snapPoints(undefined, mark)) { const d = Math.abs(q - s); if (d < bestD) { bestD = d; s = q } }
   }
   return ft(s);
 }
@@ -1453,7 +1534,7 @@ function aim(x: number, y: number, au: boolean, dur: number, alt = false): At {
   const T = $('#ticks').getBoundingClientRect(), th = 8 / pps; let s = Math.max(0, Math.round((x - T.left) / pps * P.fps) / P.fps), snapAt: number | null = null;
   if (snapOn !== alt) {
     let bestD = th;
-    for (const q of [0, t, ...P.clips.flatMap(o => [o.start, o.start + o.dur])]) { const d = Math.abs(q - s); if (d < bestD) { bestD = d; s = q; snapAt = q } }
+    for (const q of snapPoints()) { const d = Math.abs(q - s); if (d < bestD) { bestD = d; s = q; snapAt = q } }
   }
   const p = spotAt(y, au, true)!, ok = p.track !== null && !metas(au)[p.track]?.lock && !overlap(p.track, s, dur, '', au);
   // na V1 o clipe entra no meio e empurra os de diante, em vez de abrir uma pista
@@ -1513,6 +1594,7 @@ $('#trackh').addEventListener('change', e => {
 });
 $('#bselect').onclick = () => { shapes.stop(); setTool('select') };
 $('#bblade').onclick = () => { shapes.stop(); setTool('blade') };
+$('#btrim').onclick = () => { const r = $('#btrim').getBoundingClientRect(), ids = { slip: 'toolSlip', slide: 'toolSlide', roll: 'toolRoll' } as const; openMenu(r.left, r.bottom + 4, (Object.keys(TRIMS) as Trim[]).map(k => ({ label: TRIMS[k][1], kbd: formatCombo(getBinding(ids[k]), api.isWin()), run: () => { shapes.stop(); setTool(k) } }))) };
 
 /* ---------- inspetor ---------- */
 const opt = (o: Record<string, string>, v: any) => Object.entries(o).map(([k, l]) => `<option value="${esc(k)}"${k == v ? ' selected' : ''}>${esc(l)}</option>`).join('');
@@ -1529,6 +1611,7 @@ const RANGE: Record<string, (c: Clip) => [number, number]> = {
   mX: () => [-100, 100], mY: () => [-100, 100], mW: () => [1, 200], mH: () => [1, 200], mRot: () => [-180, 180], mRad: () => [0, 300], mFe: () => [0, 200], mbA: () => [0, 200],
   n0: () => [-1000, 1000], n1: () => [-1000, 1000], nAt: c => [0, Math.max(.1, +c.dur || 1)], nDur: c => [0, Math.max(.1, +c.dur || 1)], nDec: () => [0, 6], nPad: () => [0, 8],
   skI: () => [0, 80], skS: () => [0, 24], skX: () => [0, 200], skY: () => [0, 200], skR: () => [0, 45], skSeed: () => [1, 999], skSm: () => [0, 100],
+  stab: () => [1, 100], stabZ: () => [100, 160], lkZ: () => [100, 400],
   crL: () => [0, 90], crT: () => [0, 90], crR: () => [0, 90], crB: () => [0, 90],
   fTemp: () => [-100, 100], rgb: () => [0, 60], glow: () => [0, 100], hal: () => [0, 100], halS: () => [2, 100], halT: () => [0, 98], halH: () => [0, 100], fg: () => [0, 100], fgS: () => [25, 300], fgC: () => [0, 100], fgW: () => [0, 12], vig: () => [0, 100], grain: () => [0, 100], sharp: () => [0, 200], post: () => [0, 100], scan: () => [0, 100], bars: () => [0, 100], ht: () => [0, 100], htS: () => [4, 64], htCol: () => [0, 100], flk: () => [0, 100], flkS: () => [0, 60],
   disp: () => [0, 120], dispS: () => [24, 300], dispSp: () => [0, 6], rip: () => [0, 80], ripS: () => [24, 200], ripSp: () => [0, 10], bulge: () => [-100, 100], swirl: () => [-100, 100], gDisp: () => [0, 140], gDispS: () => [1, 30], mos: () => [0, 200],
@@ -1543,7 +1626,7 @@ const chk = (p: string, l: string) => `<label class="f w"><span>${l}</span><inpu
 const sel_ = (p: string, l: string, o: Record<string, string>, v: any) => `<div class="f w"><label for="i_${p}">${l}</label><select id="i_${p}" data-p="${p}">${opt(o, v)}</select></div>`;
 const sec = (title: string, body: string, open = true) => body ? `<details class="sec" data-sec="${esc(title)}"${open ? ' open' : ''}><summary>${title}</summary>${body}</details>` : '';
 const BLENDS: Record<string, string> = { normal: 'Normal', multiply: 'Multiply', screen: 'Screen', overlay: 'Overlay', darken: 'Darken', lighten: 'Lighten', 'color-dodge': 'Color dodge', 'color-burn': 'Color burn', 'soft-light': 'Soft light', 'hard-light': 'Hard light', difference: 'Difference', exclusion: 'Exclusion', hue: 'Hue', saturation: 'Saturation', color: 'Color', luminosity: 'Luminosity' };
-const openSecs = new Set(['Transform', 'Timer', 'Film', 'Fill', 'Shadow', 'Text', 'Text animation', 'In and out animation', 'Audio', 'Media', 'Person', 'Color wheels', 'Color and LUT', 'Chroma key', '3D', 'Equalizer', 'Compressor', 'Reverb', 'Distortion', 'Layer effects', 'Area', 'Mask', 'Motion blur', 'Transition', 'Data (CSV)']);
+const openSecs = new Set(['Master audio', 'Stabilization', 'Lock on', 'Transform', 'Timer', 'Film', 'Fill', 'Shadow', 'Text', 'Text animation', 'In and out animation', 'Audio', 'Media', 'Person', 'Color wheels', 'Color and LUT', 'Chroma key', '3D', 'Equalizer', 'Compressor', 'Reverb', 'Distortion', 'Layer effects', 'Area', 'Mask', 'Motion blur', 'Transition', 'Data (CSV)']);
 /** abas do painel: a escolhida vale para os próximos clipes que também a tenham */
 let tab = 'ctl';
 const TABS: [string, string][] = [['ctl', 'Controls'], ['col', 'Color'], ['fx', 'Effects'], ['au', 'Audio']];
@@ -1600,6 +1683,12 @@ function shakeBody(c: Clip) {
   return chk('skOn', 'Enable shake') + num('skI', 'Shake') + num('skS', 'Shake speed', .1) + num('skX', 'Horizontal %', 1, 100) + num('skY', 'Vertical %', 1, 100) + num('skR', 'Rotation', .1)
     + num('skSeed', 'Seed', 1, 1, false) + num('skSm', 'Smoothing %', 1, 100, false) + chk('skMb', 'Motion blur') + '<p class="hint" id="sknow"></p>' + hint;
 }
+/** só ritmos abaixo do projeto: igual ou acima não muda nada na tela */
+function afpsBody(c: Clip) {
+  const now = +c.p.afps || 0, L = [...new Set([30, 24, 15, 12, 10, 8, 6].filter(n => n < P.fps).concat(now || []))];
+  return sel_('afps', 'Frame rate', { '0': 'Same as project', ...Object.fromEntries(L.map(n => [n, n + ' fps'])) }, now)
+    + `<p class="hint">${c.type === 'nest' ? 'Everything that moves inside this nest holds each pose at this rate, and so does the nest itself.' : c.type === 'fx' ? 'The shake and the animated effects of this layer hold each pose at this rate. The clips below keep their own.' : 'Keyframes, animations and shake hold each pose at this rate.'} Half the project rate gives the “on twos” look. Cuts, sound and video footage are not affected. No motion blur while a pose is held.</p>`;
+}
 let exprPick = 'x';
 function procBody(c: Clip) {
   const list = c.proc || [];
@@ -1637,7 +1726,7 @@ function textAnimBody(c: Clip, pres: Record<string, string>) {
     + (lp ? num('txLoopS', 'Loop speed', .1, 1, false) + num('txLoopA', 'Loop intensity %', 5, 100, false) : '')
     + sel_('wdAnim', 'Per-word', WORD_ANIMS, wd)
     + (wd ? (wd !== 'fadeWord' ? col('wdCol', 'Highlight color', false) : '') + (wd === 'pill' ? col('wdBg', 'Box color', false) : '') + (needsPunch ? num('wdS', 'Word punch %', 5, 100, false) : '') : '')
-    + (wd ? `<p class="hint">${c.words?.length ? 'Synced to Whisper word timings.' : 'Timed across the clip duration, word by word. Whisper captions sync to exact speech.'}</p>` : '')
+    + (wd ? `<p class="hint">${c.words?.length ? 'Synced to Whisper word timings.' : 'Timed across the clip duration, word by word. Generated captions sync to exact speech.'}</p>` : '')
     + `<div class="acts sm"><button type="button" id="txazero">Reset</button>${mates ? '<button type="button" id="txaall">Apply to whole track</button>' : ''}</div>`;
 }
 function renderInsp() {
@@ -1711,12 +1800,14 @@ function renderInsp() {
     + num('crL', 'Left %', 1, 100, false) + num('crT', 'Top %', 1, 100, false) + num('crR', 'Right %', 1, 100, false) + num('crB', 'Bottom %', 1, 100, false)
     + `<div class="acts sm"><button id="crped" aria-pressed="${inCrop(c)}">Crop</button><button id="crzero">Reset</button></div><p class="hint">Cuts the edges. On the preview, drag an edge to crop and drag inside to move the window.</p>`
     + `<div class="acts sm"><button type="button" id="cup2"${upBusy === c.id ? ' disabled' : ''}>${upBusy === c.id ? 'Upscaling…' : 'Upscale 2×'}</button><button type="button" id="cup4"${upBusy === c.id ? ' disabled' : ''}>Upscale 4×</button>${!fitBlurPair(c) ? '<button type="button" id="cfitblur" title="Create a scaled, blurred background copy below this clip">Fit and blur</button>' : ''}</div>`, openSecs.has('Media'));
+  if (c.type === 'video') h += sec('Stabilization', stabs.html(c, num, chk), openSecs.has('Stabilization')) + sec('Lock on', stabs.lockHtml(c, num, chk), openSecs.has('Lock on'));
   if ((c.type === 'video' || c.type === 'image') && api.hasLocalAi()) h += sec('Person', `<div class="f w"><label for="cutq">Quality</label><select id="cutq">${opt({ fast: 'Fast', balanced: 'Balanced', accurate: 'Accurate' }, c.p.cutQ || 'balanced')}</select></div>
     <div class="acts sm"><button id="cutgo" title="Click again to cancel">Make mask</button></div>
     <label class="f w"><span>Show only the person</span><input type="checkbox" id="cuton" disabled></label>
     <p class="hint">${!api.isMac()
       ? (c.type === 'image' ? 'Offline AI model. Pick a quality, then make one mask for this picture. Lengthening the clip does not build it again. Avantik stores a small mask, not a second picture. Fast is the quickest. Accurate keeps more hair and is slower. Preview and export use the same mask.' : 'Offline AI model. Pick a quality, then make the mask for the part of the file this clip uses. Extending the clip builds the new part. Avantik stores a small mask, not a second video. Fast is the quickest. Accurate keeps more hair and is slower. Preview and export use the same mask.')
       : (c.type === 'image' ? 'Uses Apple Vision. Pick a quality, then make one mask for this picture. Lengthening the clip does not build it again. Avantik stores a small mask, not a second picture. Fast is the quickest. Accurate keeps more hair and is slower. Preview and export use the same mask.' : 'Uses Apple Vision. Pick a quality, then make the mask for the part of the file this clip uses. Extending the clip builds the new part. Avantik stores a small mask, not a second video. Fast is the quickest. Accurate keeps more hair and is slower. Preview and export use the same mask.')}</p>`, openSecs.has('Person'));
+  if (!au) h += sec('Animation fps', afpsBody(c), openSecs.has('Animation fps'));
   if (!au && !nu) {
     const K = c.p.mask, lib = K === 'path' ? LIB.findIndex(l => JSON.stringify(normPath(parsePath(l[1])).path) === JSON.stringify(c.p.mPath)) : -1, v = lib >= 0 ? 'lib:' + lib : K;
     h += sec('Tracking', followBody(c), openSecs.has('Tracking'));
@@ -1772,9 +1863,10 @@ function renderInsp() {
       + num('ckSim', 'Similarity %', 1, 100) + num('ckSm', 'Smoothness %', 1, 100) + num('ckSp', 'Spill suppression %', 1, 100) : '')
     + '<p class="hint">Removes a solid background color (green screen, blue screen, or any color) on the GPU. Preview and export use the same key.</p>', openSecs.has('Chroma key'));
   T.col = h; h = '';
+  if (camOf(P, c)) h += sec('Multicam', cams.html(c), true);
   if (au || ne || c.type === 'video') h += sec('Audio', `${num('vol', 'Volume %', 1, 100)}${num('fi', 'Fade in (s)', .1, 1, false)}${num('fo', 'Fade out (s)', .1, 1, false)}
     ${au || c.type === 'video' ? sel_('chMode', 'Channels', CH_MODES, c.p.chMode || '') : ''}
-    ${au ? '' : `<label class="f w"><span>Muted</span><input type="checkbox" data-p="mute"${c.p.mute ? ' checked' : ''}></label>`}${au || c.type === 'video' ? `<div class="f w"><label for="normt">Normalize</label><select id="normt">${opt(Object.fromEntries(Object.entries(NORM_PRESETS).map(([k, v]) => [k, v[0]])), normTarget)}</select></div><div class="acts sm"><button type="button" id="normgo"${normBusy === c.id ? ' disabled' : ''}>${normBusy === c.id ? 'Normalizing…' : 'Normalize'}</button>${c.type === 'video' ? (c.p.mute ? '<button type="button" id="irest">Restore audio</button>' : '<button type="button" id="idet">Detach audio</button>') : ''}</div><p class="hint">Measures this clip and adjusts Volume to hit the target without clipping. Touching audio clips automatically de-click; overlapping clips on an audio track crossfade smoothly.</p>` : ''}${ne ? '<p class="hint">Applies to everything that plays inside the nest.</p>' : ''}`, openSecs.has('Audio'));
+    ${au ? '' : `<label class="f w"><span>Muted</span><input type="checkbox" data-p="mute"${c.p.mute ? ' checked' : ''}></label>`}${au || c.type === 'video' ? `<div class="f w"><label for="normt">Normalize</label><select id="normt">${opt(Object.fromEntries(Object.entries(NORM_PRESETS).map(([k, v]) => [k, v[0]])), normTarget)}</select></div><div class="acts sm"><button type="button" id="normgo"${normBusy === c.id ? ' disabled' : ''}>${normBusy === c.id ? 'Normalizing…' : 'Normalize'}</button>${c.type === 'video' ? (c.p.mute ? '<button type="button" id="irest">Restore audio</button>' : '<button type="button" id="idet">Detach audio</button>') : ''}</div><p class="hint">Measures this clip and adjusts Volume to hit the target without clipping. Touching audio clips automatically de-click; overlapping clips on an audio track crossfade smoothly.</p>${beatsHTML(c)}` : ''}${ne ? '<p class="hint">Applies to everything that plays inside the nest.</p>' : ''}`, openSecs.has('Audio'));
   if ((au || c.type === 'video') && api.hasLocalAi()) h += sec('Voice', sel_('voice', 'Voice', { '': 'Original sound', isolate: 'Isolate voice', remove: 'Remove voice' }, c.p.voice || '') + '<p class="hint" id="vstat"></p>', openSecs.has('Voice'));
   if (au || c.type === 'video') {
     h += sec('Equalizer', `<div class="f w"><label for="fxp">Preset</label><select id="fxp" data-fxp>${opt({ '': 'Choose…', ...Object.fromEntries(Object.entries(FX_PRESETS).map(([k, v]) => [k, v[0]])) }, '')}</select></div>` + chk('eqOn', 'On') + eqHTML, openSecs.has('Equalizer'));
@@ -2019,6 +2111,7 @@ function renderProject() {
   <div class="f w"><label for="pfps">Frames/s</label><select id="pfps">${[24, 25, 30, 50, 60].map(n => `<option${n === P.fps ? ' selected' : ''}>${n}</option>`).join('')}</select></div>
   <div class="f w"><label for="plite">Playback</label><select id="plite"><option value="auto">Real time (original)</option><option value="leve"${lite ? ' selected' : ''}>Light copies</option></select></div>
   <div class="f w"><label for="pbg">Background</label><input type="color" id="pbg" value="${esc(P.bg)}"></div>
+  ${sec('Master audio', master.html(), openSecs.has('Master audio'))}
   ${sec('Data (CSV)', D ? `<p class="hint">${esc(D.name || 'Spreadsheet')}: ${D.rows.length} rows. In text clips, use ${D.cols.slice(0, 3).map(c => '{{' + esc(c) + '}}').join(', ')}.</p>
     <div class="tbl"><table><thead><tr>${D.cols.map(c => `<th>${esc(c)}</th>`).join('')}</tr></thead><tbody>${D.rows.slice(0, 200).map((r, i) => `<tr data-row="${i}"${i === D.row ? ' class="on"' : ''}>${D.cols.map((_, j) => `<td>${esc(r[j] ?? '')}</td>`).join('')}</tr>`).join('')}</tbody></table></div>
     <p class="hint">Click a row to see it in the preview. Export video can make one video per row.</p><div class="acts"><button id="pcsv">Replace spreadsheet</button><button id="pcsvx">Remove</button></div>`
@@ -2060,8 +2153,8 @@ function syncInsp() {
   }
   for (const inp of $$('#insp [data-c]') as HTMLInputElement[]) if (inp !== A) { const k = inp.dataset.c!; const v = k === 'name' ? c.name : f3((c as any)[k]); if (inp.value != String(v)) inp.value = String(v) }
   for (const b of $$('#insp .kb') as HTMLButtonElement[]) { const p = b.dataset.k!; b.classList.toggle('has', !!c.kf[p]?.length); b.classList.toggle('on', inside && keyIdx(c, p, lt) >= 0); b.disabled = !inside }
-  const now = $('#cntnow'); if (now && c.type === 'text' && c.p.num) now.textContent = 'Now: ' + countText(c, Math.max(0, t - c.start));
-  const sk = $('#sknow'); if (sk && c.p.skOn && canShake(c.type)) { const o = shakeOffset(c, Math.max(0, t - c.start)); sk.textContent = o ? `Now: ${o.x.toFixed(1)} px, ${o.y.toFixed(1)} px, ${o.r.toFixed(1)}°` : 'Now: still' }
+  const now = $('#cntnow'); if (now && c.type === 'text' && c.p.num) now.textContent = 'Now: ' + countText(c, Math.max(0, heldT(c, t) - c.start));
+  const sk = $('#sknow'); if (sk && c.p.skOn && canShake(c.type)) { const o = shakeOffset(c, Math.max(0, heldT(c, t) - c.start)); sk.textContent = o ? `Now: ${o.x.toFixed(1)} px, ${o.y.toFixed(1)} px, ${o.r.toFixed(1)}°` : 'Now: still' }
   const ks2 = Object.keys(c.kf).filter(p => keyIdx(c, p, lt) >= 0), secEl = $('#kfsec');
   if (!secEl) return;
   if (inside && ks2.length) {
@@ -2118,7 +2211,7 @@ $('#insp').addEventListener('input', e => {
   }
   if (el.dataset.p) {
     const p = el.dataset.p; const isN = el.type === 'number' || el.type === 'range'; let v: any = isN ? parseFloat(el.value) / (+el.dataset.mul! || 1) : el.type === 'checkbox' ? el.checked : el.value;
-    if (isN && !isFinite(v)) return; if (p === 'weight') v = +v;
+    if (isN && !isFinite(v)) return; if (p === 'weight' || p === 'afps') v = +v;
     if (p === 'fgK') { v = gaugeOf(v); if (!(+c.p.fg > 0) && !c.kf.fg?.length) c.p.fg = .5 }
     if (p === 'nBack') { v = !!v; if (v && !(+c.p.nBase > 0)) c.p.nBase = Math.max(1, Math.floor(c.dur)) }
     if (p === 'nBase') { v = parseClock(v); if (v === null) return }
@@ -2194,10 +2287,12 @@ $('#insp').addEventListener('change', e => {
   if (el.id === 'pfmt') { const f = FORMATS[el.value]; customFmt = !f; if (!f) renderProject(); else reformat(f[0], f[1]); return }
   if (el.id === 'pfps') { P.fps = +el.value; commit(); renderAll(); return }
   if (el.id === 'plite') { lite = el.value === 'leve'; localStorage.setItem('previa', el.value); for (const [id, m] of Object.entries(P.media)) if (m.kind === 'video') delete ready[id]; for (const id of Object.keys(P.media)) loadMedia(id); eng.build(P); return }
+  if (master.change(el)) return;
   if (el.id === 'pbg' || el.id === 'pcss') { eng.build(P); commit(); return }
   if (el.hasAttribute('data-speed')) { const v = parseFloat(el.value); if (v > 0) speedTo(v); else renderInsp(); return }
   if (!c) return;
   if (el.id === 'trksize') { trackSize = (el as HTMLInputElement).checked; return }
+  if (el.id === 'camk') { if (!lockMsg(c)) cams.change(c, +el.value); return }
   if (el.id === 'normt') { if (NORM_PRESETS[el.value]) { normTarget = el.value; localStorage.setItem('normTarget', normTarget) } return }
   if (el.id === 'cutq') return; // a qualidade entra no projeto quando a máscara fica pronta
   if (el.id === 'cuton') {
@@ -2285,6 +2380,7 @@ $('#insp').addEventListener('change', e => {
   if (el.dataset.p === 'tPath') { if (c.p.tPath) openSecs.add('Text path'); if (c.p.tPath === 'custom' && !c.p.tPathData) { drawOwnTextPath(c); return } eng.touch(c); commit(); renderInsp(); updOverlay(); return }
   if (el.dataset.p === 'repN') { if ((+c.p.repN || 1) > 1) openSecs.add('Repeater'); eng.touch(c); commit(); renderInsp(); updOverlay(); return }
   if (el.dataset.p === 'tmTrack') { const n = parseInt(el.value, 10); c.p.tmTrack = Number.isInteger(n) && n >= 0 ? n : -1; if (c.p.tmTrack >= 0 && !c.p.tmMode) c.p.tmMode = 'alpha'; if (c.p.tmTrack < 0) c.p.tmMode = ''; openSecs.add('Track matte'); renderInsp() }
+  if (el.dataset.p === 'afps') { openSecs.add('Animation fps'); eng.build(P); commit(); renderInsp(); draw(); return }
   if (el.dataset.p === 'tmMode') { renderInsp() }
   eng.touch(c); if (el.dataset.p?.startsWith('ck')) vhost.repaint(); commit(); renderTL(); draw(); syncInsp(); graph.sync();
   if (animPreview) previewAnim(c, animPreview);
@@ -2293,6 +2389,7 @@ $('#insp').addEventListener('click', e => {
   const tg = e.target as HTMLElement, c = cur();
   if (tg.dataset.sp) return speedTo(+tg.dataset.sp);
   if (tg.id === 'pcsv') return importCSV();
+  if (tg.id === 'msgo') { void master.measure(); return }
   if (tg.id === 'pcsvx') { P.data = null; eng.build(P); commit(); renderInsp(); return }
   if (tg.id === 'pfont') return importFont();
   if (tg.dataset.rmfont) { P.fonts.splice(+tg.dataset.rmfont, 1); eng.build(P); commit(); renderInsp(); return }
@@ -2377,6 +2474,14 @@ $('#insp').addEventListener('click', e => {
     return;
   }
   if (tg.id === 'normgo') { void normalizeClip(c); return }
+  if (tg.id === 'camopen') { cams.show(true); return }
+  if (tg.id === 'stabgo') { void stabs.start(c); return }
+  if (tg.id === 'stabno') { stabs.stop(); return }
+  if (tg.id === 'lkgo') { void stabs.lock(c); return }
+  if (tg.id === 'lkoff') { if (lockMsg(c)) return; delete c.lockOn; commit(); eng.syncMedia(t, playing); draw(); renderInsp(); return }
+  if (tg.id === 'staboff') { if (lockMsg(c)) return; c.p.stab = 0; eng.touch(c); commit(); renderInsp(); return }
+  if (tg.id === 'beatgo') { void rhythm.detect(c); return }
+  if (tg.id === 'beatno') { rhythm.forget(c); return }
   if (tg.id === 'cfitblur') { createFitAndBlur(c); return }
   if (tg.id === 'fbsync') { const fb = fitBlurPair(c); if (fb && !lockMsg(fb.bg)) { syncFitAndBlurTiming(fb.fg, fb.bg); eng.build(P); commit(); renderAll(); toast('Fit and blur timing synced') } return }
   if (tg.id === 'fbjump') { const fb = fitBlurPair(c); if (fb) select(c.id === fb.fg.id ? fb.bg.id : fb.fg.id); return }
@@ -2583,22 +2688,37 @@ async function extractSyncPcm(c: Clip): Promise<Float32Array | null> {
   }
   return api.syncPcm(file, c.srcIn || 0, c.dur, rate(c), !!c.p.vari, SYNC_RATE);
 }
-async function syncSelectedByAudio() {
-  if (syncBusy) { toast('Already syncing audio'); return }
+/** separa arquivos da janela de mídias por gravação, comparando o som inteiro de cada um */
+async function takesOf(ids: string[]) {
+  if (syncBusy) { toast('Already syncing audio'); return null } const target = P, ep = projectEpoch, gone = () => ep !== projectEpoch || P !== target; syncBusy = true; syncProg = 0; updJobs(); toast('Syncing clips by audio…');
+  try {
+    const L: { id: string; pcm: Float32Array }[] = [], M = ids.filter(id => (P.media[id]?.kind === 'video' || P.media[id]?.kind === 'audio') && P.media[id].path);
+    for (const [i, id] of M.entries()) {
+      const m = P.media[id]; m.dur ||= (await api.info(m.path!)).dur; if (gone()) return null;
+      try { const b = await api.syncPcm(m.path!, 0, m.dur!, 1, false, SYNC_RATE); if (b && b.length > SYNC_RATE * .5) L.push({ id, pcm: b }) } catch (e) { note(e, 'AUD-001') } // sem som legível, fica de fora
+      if (gone()) return null; syncProg = Math.round((i + 1) / M.length * 50); updJobs();
+    }
+    const dur = L.map(q => P.media[q.id].dur!), all = Math.max(1, L.length * (L.length - 1) / 2); let n = 0;
+    const G = await groupBySound(dur, async (a, b) => { syncProg = Math.min(99, 50 + Math.round(++n / all * 50)); updJobs(); await new Promise(r => setTimeout(r)); const m = gone() ? null : findAudioLag(L[a].pcm, L[b].pcm, SYNC_RATE); return sameSound(m) ? m.lagSec : null }); if (gone()) return null;
+    return G.flatMap(g => takes(g, dur, i => P.media[L[i].id].kind === 'video').map(q => ({ cams: q.cams.map(i => L[i].id), sound: q.sound === null ? null : L[q.sound].id, at: Object.fromEntries([...g].map(([i, s]) => [L[i].id, s])) }))).sort((x, y) => ids.indexOf(x.cams[0]) - ids.indexOf(y.cams[0]));
+  } catch (e) { if (!gone()) showError(e, 'AUD-001'); return null } finally { syncBusy = false; syncProg = null; updJobs() }
+}
+async function syncSelectedByAudio(): Promise<boolean> {
+  if (syncBusy) { toast('Already syncing audio'); return false }
   const eligible = picks().filter(canAudioSync);
-  if (eligible.length < 2) { toast('Select at least two video or audio clips to sync'); return }
+  if (eligible.length < 2) { toast('Select at least two video or audio clips to sync'); return false }
   const cands = eligible.map(c => ({ id: c.id, isAudio: isA(c), track: c.track, start: c.start, clip: c }));
   const anchor = pickSyncAnchor(cands);
   const targets = cands.filter(x => x.id !== anchor.id && !locked(x.clip));
-  if (!targets.length) { toast('That track is locked'); return }
+  if (!targets.length) { toast('That track is locked'); return false }
 
   const epoch = projectEpoch, targetProj = P;
   syncBusy = true; syncProg = 0; updJobs();
   toast('Syncing clips by audio…');
   try {
     const refPcm = await extractSyncPcm(anchor.clip);
-    if (epoch !== projectEpoch || P !== targetProj) return;
-    if (!refPcm || refPcm.length < SYNC_RATE * 0.2) { toast('The reference clip has no audio to sync'); return }
+    if (epoch !== projectEpoch || P !== targetProj) return false;
+    if (!refPcm || refPcm.length < SYNC_RATE * 0.2) { toast('The reference clip has no audio to sync'); return false }
 
     const matched: { clip: typeof anchor; lagSec: number }[] = [];
     let noMatch = 0;
@@ -2608,7 +2728,7 @@ async function syncSelectedByAudio() {
       const live = byId(P, tCand.id);
       if (!live || locked(live)) { noMatch++; syncProg = Math.round((i + 1) / totalSteps * 100); updJobs(); continue }
       const tgtPcm = await extractSyncPcm(live);
-      if (epoch !== projectEpoch || P !== targetProj) return;
+      if (epoch !== projectEpoch || P !== targetProj) return false;
       if (!tgtPcm || tgtPcm.length < SYNC_RATE * 0.2) {
         noMatch++;
       } else {
@@ -2618,7 +2738,7 @@ async function syncSelectedByAudio() {
       }
       syncProg = Math.round((i + 1) / totalSteps * 100); updJobs();
     }
-    if (!matched.length) { toast('Could not find matching audio between the selected clips'); return }
+    if (!matched.length) { toast('Could not find matching audio between the selected clips'); return false }
 
     const planned = planAudioSync(anchor, matched, P.fps);
     const liveAnchor = byId(P, anchor.id);
@@ -2640,9 +2760,9 @@ async function syncSelectedByAudio() {
       }
     }
     eng.build(P); commit(); renderAll();
-    toast(`Synced ${matched.length} ${matched.length > 1 ? 'clips' : 'clip'} by audio${noMatch ? ` (${noMatch} unmatched)` : ''}`);
+    toast(`Synced ${matched.length} ${matched.length > 1 ? 'clips' : 'clip'} by audio${noMatch ? ` (${noMatch} unmatched)` : ''}`); return true;
   } catch (e) {
-    if (epoch === projectEpoch) showError(e, 'AUD-001');
+    if (epoch === projectEpoch) showError(e, 'AUD-001'); return false;
   } finally {
     syncBusy = false; syncProg = null; updJobs();
   }
@@ -2782,6 +2902,7 @@ async function moveProjectMedia(quiet = false) {
       if (epoch !== projectEpoch || P !== target) return;
       if (res?.moved && res.path && res.path !== m.path) {
         m.path = res.path;
+        if (m.kind === 'image' && m.url) m.url = api.fileUrl(res.path);
         delete ready[id]; delete peaks[id]; delete films[id]; delete pics[id];
         loadMedia(id);
         moved++;
@@ -2797,11 +2918,12 @@ async function moveProjectMedia(quiet = false) {
 }
 async function register_(f: { path: string; name: string; kind: string }): Promise<string> {
   const target = P, epoch = projectEpoch;
-  const movedPath = await maybeMoveMedia(f.path);
+  const origPath = f.path;
+  const movedPath = await maybeMoveMedia(origPath);
   if (epoch !== projectEpoch || P !== target) return '';
   if (movedPath !== f.path) f = { ...f, path: movedPath };
   const remember = (m: { name?: string; dur?: number; w?: number; h?: number } | undefined) => { try { lib.noteImport({ path: f.path, name: m?.name || f.name, kind: f.kind, dur: m?.dur, w: m?.w, h: m?.h }) } catch (e) { note(e, 'APP-004') } };
-  const old = Object.keys(target.media).find(k => target.media[k].path === f.path); if (old) { const o = target.media[old]; if (o.lib) { delete o.lib; o.added = Date.now() } remember(o); return old }
+  const old = Object.keys(target.media).find(k => target.media[k].path === f.path || target.media[k].path === origPath); if (old) { const o = target.media[old]; if (o.path !== f.path) { o.path = f.path; if (o.kind === 'image' && o.url) o.url = api.fileUrl(f.path); delete ready[old]; delete peaks[old]; delete films[old]; delete pics[old]; loadMedia(old) } if (o.lib) { delete o.lib; o.added = Date.now() } remember(o); return old }
   const m = await measure(f); if (epoch !== projectEpoch || P !== target) return '';
   const id = uid(); m.added = Date.now();
   if (poolFolder && (target.bins || []).some(b => b.id === poolFolder)) m.bin = poolFolder;
@@ -2927,7 +3049,7 @@ function showPreview(id: string | null) {
   const tag = `<span class="cap"><b>Media preview</b><span class="mn">${esc(m.name)}</span></span>`, still = (u: string) => u ? `<img src="${esc(u)}" alt="">` : '<span></span>';
   box.innerHTML = (vid ? '' : m.kind === 'image' ? still(src) : m.kind === 'video' ? src ? `<video src="${esc(src)}" controls autoplay playsinline></video>` : still(pics[id] || '') : `<div class="au">${ICA}<audio src="${esc(src)}" controls autoplay></audio></div>`) + tag;
   if (vid) {
-    reelHost ||= new VideoHost({ vid: k => ready[k]?.vid || null, lut: () => null, hdrLut: hdrOf, read: api.readAt, fail: vidFail, matte: () => null });
+    reelHost ||= new VideoHost({ vid: k => ready[k]?.vid || null, lut: () => null, hdrLut: hdrOf, read: api.readAt, fail: vidFail, steady: () => null, matte: () => null });
     const name = m.name; reel = new Reel(vid, mk('video', { name, media: id }, P.W, P.H), m.dur || vid.pts.reduce((a, b) => Math.max(a, b), 0), reelHost, e => note(e, 'AUD-001'));
     box.prepend(reel.el); reel.sound(R.url);
   }
@@ -3003,6 +3125,7 @@ function renderPool() {
   if (!poolOn || !P || !lib.isProject()) return; poolChrome(true);
   if (poolFolder && !folderOf(poolFolder)) poolFolder = null;
   const use: Record<string, number> = {}; for (const c of nst.seqs().flatMap(q => q.clips)) if (c.media) use[c.media] = (use[c.media] || 0) + 1;
+  for (const id of camMedia(P, nst.seqs().flatMap(q => q.clips))) use[id] ||= 1; // câmera que não aparece agora
   const all = Object.entries(P.media).filter(([, m]) => !m.lib), q = poolQ.toLowerCase(), scoped = !q && poolK === 'all';
   const folders = (poolK === 'all' ? (P.bins || []) : []).filter(b => b.name.toLowerCase().includes(q) && (scoped ? b.parent === poolFolder : true)).sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }) || a.id.localeCompare(b.id));
   const order = new Map(all.map(([id], i) => [id, i])), num = (id: string, m: { added?: number }) => m.added ?? order.get(id)!;
@@ -3068,7 +3191,7 @@ $('#pool').addEventListener('click', async e => {
   const bin = g.closest('[data-bin]') as HTMLElement | null;
   if (bin && !g.closest('button')) return openFolder(bin.dataset.bin || null);
   if (k) { poolK = k.dataset.pk!; return renderPool() } if (g.id === 'pooli') return chooseMediaImport(true)
-  if (g.id === 'poolx') { const u = new Set(nst.seqs().flatMap(q => q.clips.map(c => c.media))); return rmMedia(Object.keys(P.media).filter(id => !u.has(id))) }
+  if (g.id === 'poolx') { const all = nst.seqs().flatMap(q => q.clips), u = new Set([...all.map(c => c.media), ...camMedia(P, all)]); return rmMedia(Object.keys(P.media).filter(id => !u.has(id))) }
   if (it && g.closest('[data-relink-m]')) { void openRelinkDialog(); return }
   if (it && g.closest('[data-add-m]')) return useMedia(it.dataset.mid!); if (it && g.closest('[data-rm-m]')) return rmMedia([it.dataset.mid!]);
   if (it && lib.isProject()) {
@@ -3179,6 +3302,7 @@ async function addMediaFiles(list: { path: string; name: string; kind: string }[
     if (epoch !== projectEpoch || P !== target) return;
     if (f.fault_) { showError(AvantikError.of(f.fault_)); continue }
     if (f.kind === 'project') { await openPath(f.path); if (epoch !== projectEpoch || P !== target) return; continue }
+    if (f.kind === 'subs') { try { await importSubs(await api.readSubs(f.path), f.name) } catch (e) { showError(e, 'IMP-007', f.name) } continue }
     if (f.kind === 'csv') { try { setCSV(await api.readText(f.path), f.name) } catch (e) { showError(e, 'IMP-007', f.name) } continue }
     if (f.kind === 'font') { P.fonts.push({ family: f.name.replace(/\.(ttf|otf|woff2?)$/i, '').replace(/[-_]+/g, ' '), path: f.path, url: api.fileUrl(f.path) }); eng.build(P); commit(); toast('Font imported: ' + P.fonts[P.fonts.length - 1].family); continue }
     if (f.kind === 'lut') { await addLUTs([f.path]); continue }
@@ -3187,6 +3311,14 @@ async function addMediaFiles(list: { path: string; name: string; kind: string }[
     const here = to && to.au === isA(c) ? to : null; addClip(c, here); if (here) { here.start = ft(c.start + c.dur); here.track = c.track } // os próximos entram em seguida
   }
 }
+/** legendas de um .srt ou .vtt: um texto por fala, numa pista de legenda, no estilo do kit de marca se houver um */
+async function importSubs(text: string, name: string) {
+  const target = P, L = subClips(parseSubs(text), P.W, P.H, P.fps); if (!L.length) { showError('no cues', 'IMP-008', name); return }
+  const dressed = await brand.dressNew(L, target); if (P !== target) return; if (dressed) eng.applyFonts();
+  if (playing) pause(); const k = capTrack(L); for (const q of L) { q.track = k; P.clips.push(q) }
+  sel = L[0].id; multi = new Set(); eng.build(P); commit(); renderAll(); setTime(L[0].start); toast(`Added ${L.length} caption entries`);
+}
+async function chooseSubs() { const target = P, epoch = projectEpoch; let r: any; try { r = await api.openSubs() } catch (e) { showError(e, 'IMP-007'); return } if (r && epoch === projectEpoch && P === target) await importSubs(r.text, r.name) }
 async function importCSV() { const target = P, epoch = projectEpoch, r = await api.openCSV(); if (r && epoch === projectEpoch && P === target) setCSV(r.text, r.name) }
 function setCSV(text: string, name: string) {
   const rows = parseCSV(text); if (!rows.length) { showError('no rows', 'IMP-005', name); return }
@@ -3247,6 +3379,7 @@ const caps = makeCaptions({
   commit: () => commit(), toast, locked,
   cut: (c, at) => cutOne(c, at),
   upper: (track, on) => upperCaptions(track, on),
+  makeCap: i => { const M = metas(false); while (M.length <= i) M.push({}); if (M[i].lock) { toast('That track is locked'); return } M[i].cap = true; commit(); eng.build(P); renderTL(); updOverlay() },
   remove: c => { if (playing) pause(); sel = c.id; multi = new Set([c.id]); del(false) },
   rebuilt: n => { sel = n.id; multi = new Set([n.id]); eng.build(P); commit(); renderAll(); setTime(n.start) },
 });
@@ -3260,7 +3393,7 @@ async function readHeard(c: Clip, k = heardKey(c)): Promise<Heard | null> {
   const file = c.p.voice === 'isolate' ? (await needVoice(c.media!)).voice : P.media[c.media!].path!, w = await api.whisperCached(file), h = w ? { words: w.words, lang: w.language, env: await api.loudEnv(file) } : null; heardOf.set(k, h); return h;
 }
 /** clipes da pista ("V1", "A2") com fala possível: vídeo ou som que a pessoa ouve */
-function talkers(k: string): Clip[] { return P.clips.filter(c => onTrack(k)(c) && (c.type === 'video' || c.type === 'audio') && !!c.media && !!P.media[c.media]?.path && !c.p.mute && !trackMeta(P, c).mute).sort((a, b) => a.start - b.start) }
+function talkers(k: string): Clip[] { return P.clips.filter(c => onTrack(k)(c) && (c.type === 'video' || c.type === 'audio') && !!c.media && !!P.media[c.media]?.path && !c.p.mute && !marked(P, c, 'mute')).sort((a, b) => a.start - b.start) }
 /** corta trechos de todas as pistas e fecha o espaço, num passo do desfazer. Pista trancada com algo depois do corte sairia de sincronia: não corta */
 function cutTimes(R: [number, number][], lead: (c: Clip) => boolean): boolean {
   if (P.clips.some(c => locked(c) && c.start + c.dur > R[0][0] + 1e-4)) { toast('Unlock all tracks first, so everything stays in sync'); return false }
@@ -3618,21 +3751,28 @@ function newProject(opt?: { session?: boolean }) { const W = P && nst.whole(), n
 
 /* ---------- exportar ---------- */
 /** legendas em texto (.txt, uma por linha) ou com os tempos (.srt) */
-function exportCaptions() {
-  const L = captions(); if (!L.length) { toast('This project has no text clips to export'); return }
-  const S = document.createElement('select'); S.id = 'capt';
-  S.innerHTML = L.map((q, i) => `<option value="${i}">${esc(q.name)} · ${q.n} ${q.n > 1 ? 'captions' : 'caption'}</option>`).join('');
-  const box = document.createElement('div'), pre = document.createElement('pre'); box.className = 'f w'; box.innerHTML = '<label for="capt">Track</label>'; box.append(S); pre.className = 'capp';
-  const txt = () => L[+S.value].txt, srt = () => L[+S.value].srt;
-  const go = async (ext: string, text: string) => { const f = await api.saveText(projectStem() + '.' + ext, text).catch((e: unknown) => { showError(e, 'EXP-009') }); if (f) { closeDlg(); toast('Saved ' + f.split(/[\\/]/).pop()) } };
-  const show = () => { pre.textContent = srt() }; S.onchange = show; show();
-  dialog('Export captions', [box, pre], [['Cancel', closeDlg], ['Save .txt', () => go('txt', txt())], ['Save .srt', () => go('srt', srt()), true]]);
+async function aboutDialog() {
+  const v = await api.appVersion().catch((e: unknown) => { note(e, 'APP-004'); return '' }), box = document.createElement('div'); box.className = 'about';
+  box.innerHTML = `<img src="logo.svg" alt="" width="72" height="72"><h2 translate="no">Avantik</h2><small translate="no">${esc(v)}</small><p translate="no">Made out of despite of CapCut, with lots of coffee and tokens to create a new reality</p><div class="sign" translate="no">AdelTheHuman</div>`;
+  dialog('About Avantik', [box], [['Close', closeDlg, true]]);
+}
+/** parte de baixo da janela: as legendas que já existem, para copiar ou salvar */
+function captionsOut(): HTMLElement {
+  const box = document.createElement('div'), L = captions(); box.innerHTML = '<h3 class="sett">Captions in this project</h3>'; if (!L.length) { box.insertAdjacentHTML('beforeend', '<p class="hint">None yet. Generate them above, then open this window again to copy or save them.</p>'); return box }
+  box.insertAdjacentHTML('beforeend', `<div class="f w"><label for="capout">Track</label><select id="capout">${L.map((q, i) => `<option value="${i}" translate="no">${esc(q.name)} · ${q.n}</option>`).join('')}</select></div><pre class="capp short" translate="no"></pre><div class="acts sm"><button type="button" data-out="copy">Copy captions as plain text</button><button type="button" data-out="txt">Save .txt</button><button type="button" data-out="srt">Save .srt</button></div>`);
+  const S = box.querySelector('select')!, now = () => L[+S.value], show = () => { box.querySelector('pre')!.textContent = now().txt }; S.onchange = show; show();
+  box.onclick = async e => {
+    const k = (e.target as HTMLElement).closest<HTMLElement>('[data-out]')?.dataset.out; if (!k) return;
+    if (k === 'copy') { try { await api.copy(now().txt.trimEnd()); toast('Captions copied') } catch (x) { showError(x, 'APP-001') } return }
+    const f = await api.saveText(projectStem() + '.' + k, k === 'srt' ? now().srt : now().txt).catch((x: unknown) => { showError(x, 'EXP-009') }); if (f) toast('Saved ' + f.split(/[\\/]/).pop());
+  };
+  return box;
 }
 /** transcreve no próprio Mac o som do projeto inteiro ou de um clipe específico e põe um texto por frase, nos tempos da fala */
-async function whisperCaptions() {
+async function captionsDialog() {
   const all = P.clips.filter(c => (c.type === 'video' || c.type === 'audio') && c.media && P.media[c.media]?.path).sort((a, b) => a.start - b.start || a.track - b.track);
-  if (!all.length) { toast('Add a video or audio clip to the timeline first'); return }
-  const audible = all.filter(c => !c.p.mute && !trackMeta(P, c).mute);
+  if (!all.length) { dialog('Generate captions', ['<p>Add a video or audio clip to the timeline first.</p>', captionsOut()], [['Close', closeDlg]]); return }
+  const audible = all.filter(c => !c.p.mute && !marked(P, c, 'mute'));
   const projClips = audible.length ? audible : all;
   const chosen = cur(), chosenIdx = chosen ? all.indexOf(chosen) : -1;
   const sourceSel = document.createElement('select');
@@ -3648,7 +3788,7 @@ async function whisperCaptions() {
   const l1 = document.createElement('label'); l1.textContent = 'Source'; form.append(l1, sourceSel);
   const l2 = document.createElement('label'); l2.textContent = 'Spoken language'; form.append(l2, language);
   const privacy = document.createElement('p'); privacy.className = 'hint'; privacy.textContent = !api.isMac() ? 'Audio is transcribed locally on this PC and is never uploaded. Entire project skips muted tracks/clips and transcribes each source file only once. The first time, the app downloads a roughly 550 MB model.' : 'Audio is transcribed on this Mac and is never uploaded. Entire project skips muted tracks/clips and transcribes each source file only once. The first time, the app downloads a roughly 550 MB model.';
-  dialog('Generate captions', [form, privacy], [['Cancel', closeDlg], ['Continue', () => {
+  dialog('Generate captions', [form, privacy, captionsOut()], [['Cancel', closeDlg], ['Generate', () => {
     const target = sourceSel.value === 'all' ? projClips : [all[+sourceSel.value]];
     const lang = language.value;
     onCloseDlg = null; closeDlg(); void runWhisper(target, lang);
@@ -3767,7 +3907,7 @@ const mb = (b: number) => b > 1e9 ? (b / 1e9).toFixed(2) + ' GB' : b > 1e6 ? (b 
 function projectStem() { return cleanName(projName) || 'Untitled' }
 const projectDir = () => file && file.includes('/') ? file.slice(0, file.lastIndexOf('/')) : '';
 const secs = (s: number) => s >= 60 ? Math.floor(s / 60) + ' min ' + Math.round(s % 60) + ' s' : Math.ceil(s) + ' s';
-export interface ExpOpts { size: number; fps: number; quality: string; codec: string; hw: boolean }
+export interface ExpOpts { size: number; fps: number; quality: string; codec: string; hw: boolean; /** só um trecho, em segundos. Nunca fica guardado nas preferências */ range?: [number, number] }
 /** exportação em andamento ou a última. O Claude acompanha por aqui */
 export interface Job { f: number; n: number; t0: number; state: 'running' | 'done' | 'canceled' | 'failed'; out: string; info?: string; e?: AvantikError; warn: string[]; end: Promise<void> }
 let job: Job | null = null, extractBusy = false;
@@ -3805,6 +3945,7 @@ function runExport(o: ExpOpts, out: string, rows: (number | undefined)[] = [unde
   const pg = document.createElement('div'); pg.className = 'pg'; const bar = document.createElement('i'); pg.append(bar);
   const info = document.createElement('p'); info.textContent = 'Preparing…'; const name = document.createElement('p'); name.className = 'hint'; name.textContent = out.split(/[\\/]/).pop()!;
   dialog('Rendering…', [name, info, pg], [['Cancel', () => api.cancelExport()]]);
+  const sig = master.sigOf(), epoch = projectEpoch;
   const go = async () => {
     let last: any = null, bytes = 0; const left = new Set<string>();
     for (let k = 0; k < rows.length; k++) {
@@ -3817,6 +3958,7 @@ function runExport(o: ExpOpts, out: string, rows: (number | undefined)[] = [unde
       const r: any = await api.exportVideo(json, to, { ...o, size: o.size || undefined, fps: o.fps || undefined, row }); for (const n of r.warn || []) left.add(n);
       if (r.canceled) { J.state = 'canceled'; return } last = r; bytes += r.bytes;
     }
+    if (last.master && rows.length === 1 && !o.range && epoch === projectEpoch) master.took(last.master, sig); // a prévia passa a tocar no volume do arquivo
     J.out = last.out; J.warn = [...left]; J.info = `${last.W}×${last.H}, ${last.fps} frames/s, ${mb(bytes)}, in ${secs((performance.now() - J.t0) / 1000)}.`; J.state = 'done';
   };
   J.end = go().catch(e => { J.state = 'failed'; J.e = AvantikError.from(e, 'EXP-002') }).then(() => { updJobs(); if (info.isConnected) closeDlg() }); return J; // quem fechou o aviso no meio pode estar em outra janela
@@ -3824,7 +3966,7 @@ function runExport(o: ExpOpts, out: string, rows: (number | undefined)[] = [unde
 async function exportVideo() {
   if (job?.state === 'running') return toast('An export is already running');
   if (playing) pause(); shapes.stop(); const soft = await api.softEncode(); // sem x264 e x265 no Mac, só o chip codifica
-  const R = nst.whole(), D = R.data, short = Math.min(R.W, R.H), o = expOpts(soft);
+  const R = nst.whole(), D = R.data, short = Math.min(R.W, R.H), o = expOpts(soft), io = ioRange(R, total(R)); const span_ = () => io && ($('#x_io') as HTMLInputElement | null)?.checked ? io : null, len = () => { const r = span_(); return r ? r[1] - r[0] : total(R) };
   const res: [number, string][] = [[0, `Same as project (${R.W}×${R.H})`], ...RES.filter(x => x[0] !== short)];
   const fld = (id: string, l: string, inner: string) => `<div class="f w"><label for="${id}">${l}</label>${inner}</div>`;
   const body = `${fld('x_res', 'Resolution', `<select id="x_res">${res.map(([n, l]) => `<option value="${n}"${n === o.size ? ' selected' : ''}>${l}</option>`).join('')}</select>`)}
@@ -3832,7 +3974,7 @@ async function exportVideo() {
   ${fld('x_codec', 'Format', `<select id="x_codec">${opt(Object.fromEntries(Object.entries(CODECS).map(([k, v]) => [k, v[0]])), o.codec)}</select>`)}
   ${fld('x_q', 'Quality', `<select id="x_q">${opt(QUAL, o.quality)}</select>`)}
   <label class="opt" id="x_hwl"><input type="checkbox" id="x_hw"${o.hw ? ' checked' : ''}> ${!api.isMac() ? 'Encode with the graphics card (much faster; turn off for the finest quality)' : "Encode with the Mac's chip (much faster; turn off for the finest quality)"}</label>
-  ${D ? `<label class="opt"><input type="checkbox" id="xrows"> One video for each spreadsheet row (${D.rows.length})</label>` : ''}${nst.depth() ? '<p class="hint">The whole project is exported, not only the open nest.</p>' : ''}<p id="x_info"></p>`;
+  ${[...R.vt, ...R.at].some(m => m?.solo) ? '<p class="hint">Solo is on: only the tracks with solo will be heard in the video.</p>' : ''}${io ? `<label class="opt"><input type="checkbox" id="x_io" checked> Only the marked range (${fmt(io[0])} to ${fmt(io[1])})</label>` : ''}${D ? `<label class="opt"><input type="checkbox" id="xrows"> One video for each spreadsheet row (${D.rows.length})</label>` : ''}${nst.depth() ? '<p class="hint">The whole project is exported, not only the open nest.</p>' : ''}<p id="x_info"></p>`;
   const V = (id: string) => ($('#' + id) as HTMLSelectElement).value;
   /** bytes estimados. H.264 em bits por pixel; ProRes a partir de 1080p a 24 quadros/s. Sem vídeo nem áudio, o som conta zero */
   const about = (W: number, H: number, fps: number, dur: number, n: number) => {
@@ -3847,17 +3989,17 @@ async function exportVideo() {
     const pro = o.codec.startsWith('prores'), k = o.size ? o.size / short : 1, ev = (v: number) => Math.round(v * k / 2) * 2, vids = flat(R).clips.some(isMedia);
     const rowsN = ($('#xrows') as HTMLInputElement | null)?.checked && D ? D.rows.length : 1;
     $('#x_hwl').hidden = pro || !soft; ($('#x_q') as HTMLSelectElement).disabled = o.codec === 'prores4444';
-    $('#x_info').textContent = `${ev(R.W)}×${ev(R.H)}, ${o.fps || R.fps} frames/s, ${secs(total(R))}.` + (k > 1 ? ' Shapes and text are redrawn at this resolution and stay sharp.' + (vids ? ' Videos and images are scaled up.' : '') : '') + ` About ${mb(about(ev(R.W), ev(R.H), o.fps || R.fps, total(R), rowsN))}${rowsN > 1 ? ` for ${rowsN} videos` : ''}.`;
+    $('#x_info').textContent = `${ev(R.W)}×${ev(R.H)}, ${o.fps || R.fps} frames/s, ${secs(len())}.` + (k > 1 ? ' Shapes and text are redrawn at this resolution and stay sharp.' + (vids ? ' Videos and images are scaled up.' : '') : '') + ` About ${mb(about(ev(R.W), ev(R.H), o.fps || R.fps, len(), rowsN))}${rowsN > 1 ? ` for ${rowsN} videos` : ''}.`;
   };
   dialog('Export video', [body], [['Cancel', closeDlg], ['Export', async () => {
-    upd(); localStorage.setItem('export2', JSON.stringify(o));
+    upd(); localStorage.setItem('export2', JSON.stringify(o)); const part = span_(); // a janela fecha antes de a exportação começar
     const perRow = !!($('#xrows') as HTMLInputElement | null)?.checked, out = await api.chooseOut(CODECS[o.codec][1], perRow, projectStem(), projectDir()); if (!out) return;
-    const rows = perRow ? D!.rows.map((_, i) => i) : undefined, J = runExport(o, out, rows); await J.end;
+    const rows = perRow ? D!.rows.map((_, i) => i) : undefined, J = runExport({ ...o, range: part || undefined }, out, rows); await J.end;
     if (J.state === 'failed') return showError(J.e, 'EXP-002'); if (J.state === 'canceled') return toast('Export canceled');
     dialog('Video ready', [`<p>${esc(rows && rows.length > 1 ? `${rows.length} videos in ${out}` : J.out)}</p><p>${J.info}</p>`], [[api.isWin() ? 'Show in Explorer' : api.isMac() ? 'Show in Finder' : 'Show in Files', () => { api.reveal(J.out); closeDlg() }], ['Close', closeDlg, true]]);
     for (const n of J.warn) showError('the image did not decode', 'EXP-010', n);
   }, true]]);
-  for (const id of ['x_res', 'x_fps', 'x_codec', 'x_q', 'x_hw']) $('#' + id).onchange = upd; const xr = $('#xrows'); if (xr) xr.onchange = upd; upd();
+  for (const id of ['x_res', 'x_fps', 'x_codec', 'x_q', 'x_hw']) $('#' + id).onchange = upd; for (const id of ['xrows', 'x_io']) { const el = $('#' + id); if (el) el.onchange = upd } upd();
 }
 /** as últimas escolhas de exportação */
 function expOpts(soft: boolean): ExpOpts {
@@ -3966,10 +4108,31 @@ rec.onkeydown = e => {
   if (e.key === 'Escape') { showRec(false); brec.focus() } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); L[(i + (e.key === 'ArrowDown' ? 1 : -1) + L.length) % L.length]?.focus() }
 };
 addEventListener('pointerdown', e => { if (!rec.hidden && !(e.target as HTMLElement).closest('#recents,#brec')) showRec(false) }, true);
-$('#bopen').onclick = open; $('#bsave').onclick = () => save(); $('#bname').onclick = () => promptName('Rename project'); $('#bcap').onclick = exportCaptions; $('#bvid').onclick = exportVideo;
-$('#bwhis').onclick = () => whisperCaptions();
-/** digitando num campo? Num slider, só as setas são dele */
-const inField = (k = '') => { const a = document.activeElement as HTMLInputElement | null; return !!a?.closest?.('input,textarea,select') && (a.type !== 'range' || /^(Arrow|Home|End|Page)/.test(k)) };
+$('#bopen').onclick = open; $('#bsave').onclick = () => save(); $('#bname').onclick = () => promptName('Rename project'); $('#bvid').onclick = exportVideo;
+$('#bwhis').onclick = () => captionsDialog(); $('#bhome').onclick = () => home.show(); $('#bcams').onclick = () => cams.show(!cams.isOpen());
+/** controle em que não se digita: seletor, chave, cor, barra. Escolhido com o mouse, não prende o teclado; alcançado com Tab, sim */
+const picker = (a: Element | null) => !!a && (a.tagName === 'SELECT' || (a.tagName === 'INPUT' && /^(checkbox|radio|color|range|button|file)$/.test((a as HTMLInputElement).type)));
+const SLIDE = /^(Arrow|Home|End|Page)/; // teclas que ajustam uma barra em foco
+let byTab = false;
+/** o teclado é do campo em foco. Sem tecla (comando de menu), só conta onde se digita */
+const inField = (k = '') => { const a = document.activeElement as HTMLInputElement | null; if (!a?.closest?.('input,textarea,select')) return false; return !picker(a) || (!!k && (a.type === 'range' ? SLIDE.test(k) : byTab)) };
+addEventListener('pointerdown', () => { byTab = false }, true);
+/** o mesmo seletor depois de o painel ser refeito: pelo id, ou pelos atributos data- */
+const twin = (s: HTMLSelectElement) => s.id ? document.getElementById(s.id) : [...document.querySelectorAll<HTMLElement>('select')].find(o => { const a = Object.entries(s.dataset); return a.length && a.every(([k, v]) => o.dataset[k] === v) && Object.keys(o.dataset).length === a.length });
+/** ↑ e ↓ num seletor em foco escolhem a opção vizinha na hora, sem abrir a lista */
+function stepSelect(s: HTMLSelectElement, d: number) {
+  let i = s.selectedIndex + d; const off = (o: HTMLOptionElement) => o.disabled || o.hidden || (o.parentElement as HTMLOptGroupElement).disabled; while (s.options[i] && off(s.options[i])) i += d; if (!s.options[i]) return;
+  s.selectedIndex = i; s.dispatchEvent(new Event('input', { bubbles: true })); s.dispatchEvent(new Event('change', { bubbles: true }));
+}
+// escolher uma opção costuma refazer o painel: o foco volta para o seletor novo, e as setas continuam nele
+addEventListener('change', e => { const s = e.target as HTMLSelectElement; if (s?.tagName !== 'SELECT') return; const again = () => { const a = document.activeElement; if (a && a !== document.body) return; const q = s.isConnected ? s : twin(s); if (q && q.offsetParent) q.focus({ preventScroll: true }) }; setTimeout(again); setTimeout(again, 120) }, true);
+addEventListener('keydown', e => {
+  if (e.key === 'Tab') { byTab = true; return }
+  const a = document.activeElement as HTMLInputElement | null;
+  if (a?.tagName === 'SELECT' && /^Arrow(Up|Down)$/.test(e.key) && !e.metaKey && !e.ctrlKey && !e.altKey) { e.preventDefault(); e.stopImmediatePropagation(); stepSelect(a as unknown as HTMLSelectElement, e.key === 'ArrowUp' ? -1 : 1); return }
+  if (byTab || !picker(a) || a!.closest('#dlg,#home,#err') || /^(Shift|Alt|Control|Meta|CapsLock)$/.test(e.key) || (a!.type === 'range' && SLIDE.test(e.key))) return;
+  a!.blur(); if (!e.metaKey && !e.ctrlKey) e.preventDefault(); // senão o Espaço abriria o seletor de novo, e uma letra trocaria a opção
+}, true);
 const openPending = async () => { let r: any; try { r = await api.pending() } catch (e) { showError(e, 'PRJ-003'); return false } if (!r) return false; if (await canClose()) await openRead(r); return true };
 api.onOpenPending(openPending);
 api.onPrepare((path: string, p: number) => { if (clearing) return; for (const [id, m] of Object.entries(P.media)) if (m.path === path && ready[id] && !ready[id].url) { const first = ready[id].pct === undefined; ready[id].pct = p; if (first) renderTL(); else for (const e of $$(`[data-pv="${id}"]`)) e.textContent = `preview ${p}%` } updJobs() });
@@ -4033,8 +4196,17 @@ api.onMenu(async (cmd: string) => {
   if (cmd === 'font') return importFont();
   if (cmd === 'exportVideo') return exportVideo();
   if (cmd === 'extractFrame') return void extractCurrentFrame();
-  if (cmd === 'exportCaptions') return exportCaptions();
-  if (cmd === 'whisper') return whisperCaptions();
+  if (cmd === 'about') return void aboutDialog();
+  if (cmd === 'exportCaptions') return captionsDialog();
+  if (cmd === 'importCaptions') return void chooseSubs();
+  if (cmd === 'addMarker') return marks.add();
+  if (cmd === 'cutBeat') return rhythm.ask();
+  if (cmd === 'voiceover') return void voice.ask();
+  if (cmd === 'multicam') return cams.ask();
+  if (cmd === 'motionPath') { mpath.toggle(); updOverlay(); toast(mpath.isOn() ? 'Motion path on' : 'Motion path off'); return }
+  if (cmd === 'camsView') return cams.show(!cams.isOpen());
+  if (cmd === 'scenes') { const c = cur(); if (c?.type === 'video') askScenes(c); else toast('Select a video clip'); return }
+  if (cmd === 'whisper') return captionsDialog();
   if (cmd === 'dup') return dup('forward');
   if (cmd === 'dupLayer') return dup('layer');
   if ((cmd === 'copyAttrs' || cmd === 'pasteAttrs') && !inField()) return cmd === 'copyAttrs' ? board.copyAttrs() : board.pasteAttrs();
@@ -4089,6 +4261,68 @@ function renameTrack(au: boolean, i: number) {
   const n = document.querySelector(`#rows .row[data-tr="${i}"][data-au="${au ? 1 : ''}"] .tn`);
   n?.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
 }
+const mpath = makePath({
+  t: () => t, ks: () => ks, fps: () => P.fps, playing: () => playing, parent: c => eng.parentWorld(c), flat: c => !world(c)?.H && !eng.parentWorld(c)?.H, locked: c => lockMsg(c),
+  touch: c => { eng.touch(c); updOverlay(); syncInsp() }, commit: () => { commit(); renderTL(); graph.sync() }, go: v => setTime(clamp(v, 0, total(P))),
+});
+const stabs = makeSteady({
+  P: () => P, all: () => nst.seqs().flatMap(s => s.clips), epoch: () => projectEpoch, locked: c => lockMsg(c), toast, fail: (e, about) => showError(e, 'MED-015', about), failLock: (e, about) => showError(e, 'MED-016', about), show: () => { updJobs(); renderInsp() },
+  done: () => { commit(); eng.syncMedia(t, playing); draw(); renderAll() }, run: (f, a, b) => api.stabilize(f, a, b), stop: () => { void api.stabStop() },
+  follow: (f, id, a, b, at, box) => api.lockOn(f, id, a, b, at, box), pick: async c => {
+    if (playing) pause(); shapes.stop(); if (tilted(P, c)) return 'Lock on does not work on clips in 3D'; const on = () => t >= c.start - 1e-6 && t < c.start + c.dur - 1e-6; if (!on()) return 'Put the playhead over this clip';
+    const b = await pickBox(); if (!b) return null; if (!on() || !P.clips.includes(c)) return null; const q = screenBox(P, c, b, t); return q ? { box: q, at: srcAt(c, t - c.start) } : 'Draw the box over the object, inside the video';
+  },
+});
+api.onStab((p: number) => { stabs.tell(p); updJobs() });
+const master = makeMaster({
+  P: () => P, json: () => JSON.stringify(nst.whole()), epoch: () => projectEpoch, commit, show: () => { if (!cur()) renderInsp() }, toast, fail: e => showError(e, 'AUD-012'), busy: () => job?.state === 'running', jobs: () => updJobs(), mix: j => api.measureMix(j),
+});
+const marks = makeMarks({
+  P: () => P, t: () => t, pps: () => pps, total: () => total(P), esc, toast, commit, menu: (x, y, items) => openMenu(x, y, items), key: id => formatCombo(getBinding(id), api.isWin()), dialog, closeDlg, drag: dragLoop, timeAt, ks: () => ks,
+  go: v => { if (playing) pause(); setTime(clamp(v, 0, total(P))) },
+  texts: () => vis(t).filter(c => c.type === 'text' && !P.vt[c.track]?.off).flatMap(c => { const o = world(c); return o ? [[[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([u, v]) => toWorld(o, u * o.w / 2, v * o.h / 2))] : [] }),
+});
+const rhythm = makeRhythm({
+  P: () => P, epoch: () => projectEpoch, locked, toast, fail: (e, about) => showError(e, 'AUD-009', about), busy: () => { updJobs(); renderInsp() }, pcm: (f, d) => api.syncPcm(f, 0, d, 1, false, BEAT_RATE), picks, linkOn: () => linkOn, places: placeMap, park: parkClip,
+  done: () => { closeGaps(); eng.build(P); commit(); renderAll() }, dialog, closeDlg,
+});
+const cams = makeMulticam({
+  P: () => P, t: () => t, playing: () => playing, locked, cur, picks, esc, toast, ready: id => { const R = ready[id]; return { url: R?.vid ? api.fileUrl(P.media[id]?.path || '') : R?.url, pic: pics[id] } },
+  cut: cutOne, detachSound: splitAudio, reparent, sync: syncSelectedByAudio, canSync: canAudioSync, packed: () => packOn, closeGaps, takes: takesOf, clipOf, epoch: () => projectEpoch, seat: c => { if (overlap(c.track, c.start, c.dur, c.id, true)) c.track = freeTrack(c.start, c.dur, c.id, true) },
+  track: (s, d, from, skip) => { const free = (i: number) => !metas(false)[i]?.lock && !P.clips.some(o => !isA(o) && o.track === i && !skip.has(o.id) && s < o.start + o.dur - 1e-6 && s + d > o.start + 1e-6); for (let i = from; i < P.tracks; i++) if (free(i)) return i; return P.tracks++ },
+  done: ids => { eng.build(P); commit(); if (ids) { selectMany(ids); renderAll() } else renderTL(); eng.syncMedia(t, playing); draw() }, dialog, closeDlg,
+});
+const voice = makeVoiceover({
+  P: () => P, epoch: () => projectEpoch, t: () => t, playing: () => playing, play, pause, hush: on => { rig.quiet = on }, esc, toast, dialog: (title, body, btns, end) => { onCloseDlg = () => { onCloseDlg = null; end() }; dialog(title, body, btns) }, closeDlg,
+  register, track: c => freeTrack(c.start, c.dur, c.id, true), placed: c => { P.clips.push(c); eng.build(P); commit(); select(c.id); renderAll(); setTime(c.start) },
+});
+/** cortes de cena: acha no trecho usado pelo clipe e divide, ou só marca */
+let sceneRun: { id: string; pct: number } | null = null; api.onScenes((p: number) => { if (sceneRun) { sceneRun.pct = p; updJobs() } });
+async function findScenes(c: Clip, sens: string): Promise<number[]> { // instantes na timeline, dentro do clipe
+  const s0 = c.srcIn || 0; sceneRun = { id: c.id, pct: 0 }; updJobs();
+  try { const r = await api.scanScenes(P.media[c.media!].path!, s0, srcSpan(c)); return sceneCuts(r, sens, r.fps).map(i => ft(c.start + ltAtSrc(c, i / r.fps))).filter(x => x > c.start + fr() / 2 && x < c.start + c.dur - fr() / 2) } finally { sceneRun = null; updJobs() }
+}
+/** divide o clipe nestes instantes e devolve todos os pedaços */
+function splitScenes(c: Clip, T: number[]): Clip[] { const out = [c]; for (const x of [...new Set(T)].sort((a, b) => a - b)) { const last = out[out.length - 1]; if (x - last.start > 1e-3 && last.start + last.dur - x > 1e-3) out.push(cutOne(last, x)) } return out }
+function askScenes(c: Clip) {
+  if (sceneRun) { toast('Already looking for scene cuts'); return } if (lockMsg(c)) return; if (!c.media || !P.media[c.media]?.path || c.p.freeze) { toast('This clip has no video file'); return }
+  const box = document.createElement('div'), last = localStorage.getItem('sceneSens') || 'medium', names: Record<string, string> = { low: 'Low: only strong changes', medium: 'Medium', high: 'High: subtle changes too' };
+  box.innerHTML = `<div class="f w"><label for="scsens">Sensitivity</label><select id="scsens">${Object.keys(SCENE_SENS).map(k => `<option value="${k}"${k === last ? ' selected' : ''}>${names[k]}</option>`).join('')}</select></div><div class="f w"><label for="scdo">At each cut</label><select id="scdo"><option value="split">Split the clip</option><option value="mark">Add a marker</option></select></div><p class="hint">Finds hard cuts in a finished video. Fades and dissolves are not found.</p>`;
+  dialog('Find scene cuts', [box], [['Cancel', closeDlg], ['Find', async () => {
+    const sens = (box.querySelector('#scsens') as HTMLSelectElement).value, how = (box.querySelector('#scdo') as HTMLSelectElement).value, ep = projectEpoch, id = c.id, was = [c.start, c.dur, c.srcIn, c.media].join(); localStorage.setItem('sceneSens', sens); closeDlg();
+    try {
+      const T = await findScenes(c, sens); if (ep !== projectEpoch) return; const q = byId(P, id); if (!q || [q.start, q.dur, q.srcIn, q.media].join() !== was || locked(q)) { toast('The clip changed, so nothing was split'); return } if (!T.length) { toast('No scene cuts were found'); return } if (playing) pause();
+      if (how === 'mark') { for (const x of T) addMark(P, x); commit(); renderAll() } else { const L = splitScenes(q, T); eng.build(P); commit(); selectMany(L.map(o => o.id)); renderAll() }
+      toast(T.length > 1 ? `${T.length} scene cuts found` : '1 scene cut found');
+    } catch (e) { if (ep === projectEpoch) showError(e, 'MED-014', P.media[c.media!]?.name) }
+  }, true]]);
+}
+/** seção Audio: as batidas do arquivo do clipe */
+function beatsHTML(c: Clip) {
+  const b = c.media ? P.media[c.media]?.beats : undefined, on = rhythm.busy(c.media);
+  return b ? `<div class="acts sm"><span class="hint">${b.t.length} beats, about ${Math.round(b.bpm)} BPM</span><button type="button" id="beatno">Remove beats</button></div>`
+    : `<div class="acts sm"><button type="button" id="beatgo"${on ? ' disabled' : ''}>${on ? 'Finding beats…' : 'Detect beats'}</button></div><p class="hint">Finds the beats of a music clip, so cuts can snap to them.</p>`;
+}
 function addTrackBeside(au: boolean, i: number, above: boolean) {
   const at = au ? (above ? i : i + 1) : (above ? i + 1 : i); insertTrack(at, au); keepTrack(au, at); eng.build(P); commit(); renderTL();
 }
@@ -4109,6 +4343,11 @@ function clipMenu(e: MouseEvent, c: Clip) {
     ...(c.type === 'video' ? [(c.p.mute
       ? { label: 'Restore audio', kbd: 'Z', run: () => { if (!lockMsg(c)) restoreAudio(c) } }
       : { label: 'Detach audio', kbd: 'Z', run: () => { if (!lockMsg(c)) detachAudio(c) } }) as MenuItem] : []),
+    ...((c.type === 'audio' || c.type === 'video') && c.media && !c.p.mute ? [(P.media[c.media]?.beats ? { label: 'Remove beats', run: () => rhythm.forget(c) } : { label: 'Detect beats', run: () => { void rhythm.detect(c) } }) as MenuItem] : []),
+    ...(picks().filter(isMedia).length >= 2 ? [{ label: 'Cut to the beat…', run: () => rhythm.ask() } as MenuItem] : []),
+    ...(c.type === 'video' && c.media && !c.p.freeze ? [{ label: 'Find scene cuts…', run: () => askScenes(c) } as MenuItem] : []),
+    ...(new Set(picks().filter(q => q.type === 'video').map(q => q.media)).size >= 2 ? [{ label: 'Create multicam…', run: () => cams.ask() } as MenuItem] : []),
+    ...(camOf(P, c) ? [{ label: 'Open the multicam window', run: () => cams.show(true) } as MenuItem] : []),
     ...(picks().filter(canAudioSync).length >= 2 ? [{ label: 'Sync clips by audio', run: () => { void syncSelectedByAudio() } } as MenuItem] : []),
     'sep',
     ...(c.type === 'nest' ? [{ label: 'Save as Preset', run: () => { void lib.saveNest(c) } } as MenuItem] : []),
@@ -4133,9 +4372,9 @@ function trackMenu(e: MouseEvent, au: boolean, i: number) {
   if (snd) items.push({ label: m.mute ? 'Unmute' : 'Mute', run: () => { const q: any = metas(au)[i] || (metas(au)[i] = {}); q.mute = !q.mute; eng.build(P); eng.syncMedia(t, playing); commit(); renderTL(); updOverlay() } });
   const hasAudible = P.clips.some(c => isA(c) === au && c.track === i && (c.type === 'audio' || c.type === 'video') && !!c.media && !!P.media[c.media]?.path && !c.p.mute);
   if (hasAudible) items.push({ label: 'Normalize track audio…', run: () => normalizeTrack(au, i) });
-  if (!au) items.push({ label: m.cap ? 'Make regular track' : 'Make caption track', run: () => { if (m.lock) return toast('That track is locked'); const q: any = metas(au)[i] || (metas(au)[i] = {}); q.cap = !q.cap; if (!q.cap) delete q.cap; commit(); eng.build(P); renderTL(); draw(); toast(q.cap ? 'Caption track: it stays in front of the other tracks' : 'Regular track') } });
+  if (!au) items.push({ label: m.cap ? 'Make regular track' : 'Make caption track', run: () => { if (m.lock) return toast('That track is locked'); const q: any = metas(au)[i] || (metas(au)[i] = {}); q.cap = !q.cap; commit(); eng.build(P); renderTL(); draw(); toast(q.cap ? 'Caption track: it stays in front of the other tracks' : 'Regular track') } });
   if (!au) items.push({ label: m.off ? 'Show track' : 'Hide track', run: () => { const q: any = metas(au)[i] || (metas(au)[i] = {}); q.off = !q.off; eng.build(P); commit(); renderTL(); updOverlay() } });
-  if (empty && nTracks(au) > 1) items.push('sep', { label: 'Delete track', run: () => delTrack(au, i) });
+  if (empty && !fixedTrack(P, au, i)) items.push('sep', { label: 'Delete track', run: () => delTrack(au, i) });
   openMenu(e.clientX, e.clientY, items);
 }
 function emptyMenu(e: MouseEvent, au: boolean, i: number) {
@@ -4162,6 +4401,7 @@ function mediaMenu(e: MouseEvent, id: string) {
   const favPaths = ids.map(k => P.media[k]?.path).filter((p): p is string => !!p);
   const items: MenuItem[] = many ? [
     { label: `Add ${ids.length} items to timeline`, kbd: 'Enter', run: () => { void useManyMedia(ids) } },
+    ...(ids.filter(k => P.media[k]?.kind === 'video').length > 1 ? [{ label: 'Create multicam synced by audio…', run: () => cams.pool(ids) } as MenuItem] : []),
     ...(favPaths.length ? [{ label: `Add ${favPaths.length} items to Favorites`, run: () => { void lib.addDropped(favPaths) } } as MenuItem] : []),
     ...(moves.length ? ['sep' as MenuItem, ...moves] : []),
     'sep',
@@ -4211,7 +4451,7 @@ $('#rows').addEventListener('contextmenu', e => {
 });
 $('#tl').addEventListener('contextmenu', e => {
   if ((e.target as HTMLElement).closest('#rows')) return;
-  e.preventDefault();
+  e.preventDefault(); if (marks.context(e)) return;
   const items: MenuItem[] = [];
   if (board.canPaste()) items.push({ label: 'Paste', kbd: '⌘V', run: () => { if (playing) pause(); setTime(timeAt(e.clientX)); board.command('paste') } });
   items.push({ label: 'Add video track', run: () => { keepTrack(false, P.tracks++); commit(); renderTL() } }, { label: 'Add audio track', run: () => { keepTrack(true, P.atracks++); commit(); renderTL() } });
@@ -4262,7 +4502,12 @@ addEventListener('keydown', e => {
     else closeNest();
     return;
   }
+  if (cams.key(e)) { e.preventDefault(); return }
   switch (hit) {
+    case 'toolSlip': shapes.stop(); setTool('slip'); break;
+    case 'toolSlide': shapes.stop(); setTool('slide'); break;
+    case 'toolRoll': shapes.stop(); setTool('roll'); break;
+    case 'voiceover': e.preventDefault(); void voice.ask(); break;
     case 'play': e.preventDefault(); playing ? pause() : play(); break;
     case 'toolSelect': shapes.stop(); setTool('select'); break;
     case 'toolBlade': shapes.stop(); setTool('blade'); break;
@@ -4297,6 +4542,10 @@ addEventListener('keydown', e => {
     case 'fitTL': fitTL(); break;
     case 'fullPreview': e.preventDefault(); fullPreview(); break;
     case 'pen': shapes.startPen(); break;
+    case 'markAdd': if (!e.repeat) marks.add(); break;
+    case 'markIn': marks.range('a'); break;
+    case 'markOut': marks.range('b'); break;
+    case 'markClear': e.preventDefault(); marks.clear(); break;
   }
 });
 new ResizeObserver(() => { if (P) fit() }).observe($('#wrap'));
@@ -4312,7 +4561,7 @@ const mcp = makeMcp({
   reparent, clipOf, split: (ids, at) => { selectMany(ids); split(at); return picks().map(c => c.id) }, del: (ids, ripple) => { selectMany(ids); del(ripple) }, undo, toast, dialog, closeDlg,
   whole: nst.whole, trail: () => nst.depth() ? nst.trail() : [], span: nst.length, shared: c => nst.count(c.nest!), nest: nst.nest, unnest: nst.unnest, detach: nst.detach, openNest, closeNest,
   talkers, heardNow: async c => { const k = heardKey(c); return heardOf.get(k) ?? await readHeard(c) }, listen: async (L, lang) => { await hearFiles(L, lang) }, brandKits: () => brand.kits(), brandRun: (k, on) => brand.run(k, on), brandHas: i => brand.has(P, i),
-  speedOpts, measure, lut: async p => { cubes[p] = parseCube(await api.readLUT(p)) }, loadMedia, clearMediaCache: id => { delete ready[id]; delete peaks[id]; delete films[id]; delete pics[id] }, saveTo, captions,
+  hearBeats: id => rhythm.hear(id), cutToBeat: (L, n) => rhythm.cut(L, n), stabilize: c => stabs.analyze(c), lockOn: (c, b, at) => { const q = tilted(P, c) ? null : screenBox(P, c, b, at); return q ? stabs.chase(c, q, srcAt(c, at - c.start)) : Promise.resolve('The box must be over the video, and the clip not in 3D') }, findScenes, splitScenes, multicam: (L, snd) => cams.build(L, snd), cutClip: cutOne, reel: reelOf, speedOpts, measure, lut: async p => { cubes[p] = parseCube(await api.readLUT(p)) }, loadMedia, clearMediaCache: id => { delete ready[id]; delete peaks[id]; delete films[id]; delete pics[id] }, saveTo, captions,
   mac: () => api.hasLocalAi(), trackMask, trackClip, trackRun: () => trackRun, makeMask, maskRun: () => cutRun,
   whisperReady: async () => !!(await api.whisperStatus())?.ready, hear: (c, lang) => hearClip(c, lang), rescale: (W, H) => { rescale(W, H); fit(); setTimeout(fit) }, splitAudio, capTrack,
   job: () => job, startExport: async (o, out) => { const { hw } = expOpts(await api.softEncode()); return runExport({ size: 0, fps: 0, quality: 'alta', codec: 'h264', ...o, hw }, out) },

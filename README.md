@@ -35,7 +35,7 @@ You do steps 3 and 4 once for each version you download. FFmpeg and the Whisper 
 
 **You need:** Windows 10 or 11 (64-bit) and [FFmpeg](https://ffmpeg.org) installed on `PATH` (for example `winget install Gyan.FFmpeg` or `choco install ffmpeg`).
 
-1. Download the `-win-x64.zip` package from the [latest release](https://github.com/adelthehuman/avantik/releases/latest).
+1. Download the `-win-x64.zip` package from the [0.10.0 release](https://github.com/adelthehuman/avantik/releases/tag/v0.10.0). There is no Windows package for 0.11.0 yet, so some features below are not in it.
 2. Extract the **Avantik** folder anywhere you like and open **Avantik.exe**.
 3. If Windows SmartScreen warns about an unsigned app, click **More info › Run anyway**.
 
@@ -45,7 +45,7 @@ Hardware encoding (AMD AMF, NVIDIA NVENC, Intel QSV, MediaFoundation) and Direct
 
 **You need:** 64-bit Linux (x86_64 or arm64), [FFmpeg](https://ffmpeg.org) installed on `PATH` (for example `sudo apt install ffmpeg`), and `cmake` + `build-essential` if you build Whisper captions locally.
 
-Download the `.deb` or `.AppImage` from the [latest release](https://github.com/adelthehuman/avantik/releases/latest):
+Download the `.deb` or `.AppImage` from the [0.10.0 release](https://github.com/adelthehuman/avantik/releases/tag/v0.10.0). There is no Linux package for 0.11.0 yet, so some features below are not in it:
 
 - **Debian / Ubuntu (`.deb`):** `sudo apt install ./avantik_0.10.0_amd64.deb` (registers the desktop launcher, `.avntk` file association, and Chromium sandbox).
 - **Universal (`AppImage`):** `chmod +x Avantik-0.10.0-linux-x86_64.AppImage && ./Avantik-0.10.0-linux-x86_64.AppImage`.
@@ -56,16 +56,27 @@ Hardware encoding (NVIDIA NVENC, VAAPI, Intel QSV) and offline ONNX AI models (p
 
 **Timeline**
 - Multi-track timeline with split, snapping and up to 200 steps of undo
-- Tracks you can name, reorder, hide, mute and lock, at three heights, showing thumbnails, waveforms or both. Tracks left empty go away on their own
+- Tracks you can name, reorder, hide, mute, solo and lock, at three heights, showing thumbnails, waveforms or both. Three video and three audio tracks are always there; extra tracks left empty go away on their own
 - Ripple delete closes the gap, and dragging a box selects many clips
 - Q trims the start of a clip and W trims the end, and the gap stays. On the first video track, Q also deletes clips on other tracks that start in the part you removed
 - A blade tool that splits only the clip you click, ⇧ click with the blade to split every track at the clicked position, and ⇧C to split every track at the playhead
 - Two duplicate modes: forward on the same track (⌘D) or on another layer at the same timestamp (⇧⌘D), plus Z to detach or restore a video's audio without deleting extracted clips
 - **Link** makes other tracks follow the first video track, and **No gaps** keeps that track packed. Dropping, dragging from another track, or duplicating forward on V1 pushes clips ahead cleanly
 - Clip speed from 0.25x to 4x with optional offline **Optical flow (0.5x)** (Apple Vision on Mac, RIFE 4.9 ONNX on Windows and Linux — synthesizing 2× smooth intermediate frames for both preview and export), **Freeze frame / Extend frame**, **Reverse** video & audio, plus curved **Speed ramps** (0.1x–10x) with presets, draggable Bézier handles, automatic duration matching, and frame-accurate preview and export (with pitch-preserved or varispeed audio)
+- **Markers** with names and colors that clips snap to, and an in/out range to export only part of the timeline
+- **Slip, slide and roll** tools, to refine a cut without moving the rest
+- **Stabilization** for shaky handheld footage, with a tripod mode, computed on your own computer
+- **Lock on**: draw a box around a face or an object and it stays pinned in one spot while the world moves around it
+- **Motion path**: see the route of an animated clip on the preview and drag its keyframes
+- **Multicam**: line up to 9 cameras by their sound, from the timeline or straight from the media pool (several takes make several multicams), then cut between them by clicking or with the number keys, even during playback
+- **Voiceover recording** at the playhead, with a countdown
+- **Scene detection**, on your computer: split a finished video at its hard cuts
+- Transitions shown over the cut on the timeline, with edges you drag to change their length
+- **Beat detection**, on your computer: cuts snap to the music, and **Cut to the beat** lines up a whole selection of photos and videos
 - Nested timelines, up to 3 levels deep, that you can save as reusable presets
 - Keyboard shortcuts that feel familiar if you come from CapCut, plus copy and paste for clips and for their look
 - Editing shortcuts can be changed in Settings. J, K and L play and step, ↑ and ↓ jump between cuts, and sound can play while you scrub
+- **Safe zones** on the preview for Reels, TikTok and Shorts, with a warning when a text falls under the app's buttons
 - Full-screen preview, and a preview you can keep on top or at the side
 - Horizontal, vertical, square, 4:5 and 4K projects, or any custom ratio or size, matching the aspect ratio of the first media dropped onto an empty timeline and switching automatically between top and side preview when orientation changes
 
@@ -79,6 +90,7 @@ Hardware encoding (NVIDIA NVENC, VAAPI, Intel QSV) and offline ONNX AI models (p
 - Keyframes, animation presets, **Procedural animation** (stackable parametric behaviors like Float, Orbit, Pendulum, Bounce, Spin, Pulse, Wiggle, Blink and Scroll, plus safe per-property math expressions), parenting (a clip can follow another one), nulls and 3D with camera and real WebGL2 3D extrusion & bevels (text, shapes, media — with one-click Match fill color)
 - A graph editor for keyframe curves, with custom Bézier easing
 - Animated number counters on text, and shake on any clip or as an effect layer
+- **Animation fps** per clip, nest or effect layer: animate on twos (15 fps motion in a 30 fps project) while cuts, sound and footage stay at full rate
 - **Timer**: a clock you style like any text. It counts real seconds, up or down, from zero or from any time, with or without milliseconds
 - **Color bars and 1 kHz tone** (SMPTE HD, SMPTE, EBU 75%, full field) and **TV static** with white noise, in one click
 - Shapes with a configurable **Repeater** (offset, rotation, scale, opacity falloff, Behind / In front order), a pen tool, SVG import, and text in any font installed on your computer, imported from a file or from Google Fonts — with **Text on custom path** (arc, circle, wave, or editable Bézier curves with keyframeable offset), letter/word in & out animations, continuous loops, and per-word timing animations (synced to Whisper captions or clip duration) with presets
@@ -99,6 +111,7 @@ Hardware encoding (NVIDIA NVENC, VAAPI, Intel QSV) and offline ONNX AI models (p
 **Sound**
 - **Sync clips by audio**: select two or more video or audio clips, such as cameras and a separate microphone, and Avantik lines them up by their sound, even at different speeds. It runs on your computer
 - Volume keyframes, fade in and fade out
+- **Master audio**: a loudness target (LUFS) and a look-ahead peak limiter for the whole mix, heard in the preview and applied to the export
 - Audio normalization for a clip or a whole track (LUFS and peak targets, with peak ceiling protection), **channel routing** (Stereo, Collapse to mono L+R, Left as mono, Right as mono), automatic de-click micro-crossfades when audio clips touch, and equal-power crossfades when overlapping audio clips on the same track
 - EQ, compressor (with voice, podcast, music, punch and limiter presets), reverb and distortion, identical in preview and export, with a mix level meter
 - Voice isolation, on-device (Apple on Mac, HTDemucs ONNX on Windows): keep only the voice, or remove it and keep the music and ambience
@@ -109,7 +122,8 @@ Hardware encoding (NVIDIA NVENC, VAAPI, Intel QSV) and offline ONNX AI models (p
 - **Edit by transcript**: read the speech as text, delete words to cut the video on every track, and find and remove pauses, hesitations and repeated words, all on your computer
 - A captions list that follows the timeline: edit in place, ⌘Enter for a second line, Enter to split a caption at the word Whisper heard
 - Caption tracks that always stay in front of every other track, one button to give every caption the position and scale of the one you placed, and an ALL CAPS toggle that keeps the original text
-- Export captions as `.srt` or `.txt`
+- Import `.srt` and `.vtt` captions as editable text clips
+- Export captions as `.srt` or `.txt`, or copy them as plain text
 
 **The app**
 - An opening panel with your latest projects and their thumbnails: open, duplicate, render, package or delete
@@ -180,8 +194,8 @@ The app also accepts these, with limits:
 
 ## Coming next
 
-- 🤝 An AI co-editor panel inside the app, with focus markers and shared presets
-- 🎙️ More local, token-free tools, such as beat detection
+- 🤝 An AI co-editor panel inside the app, with shared presets
+- 🎙️ More local, token-free tools
 
 ## Your files are yours
 
@@ -229,7 +243,7 @@ To connect Claude, open **File › Claude Connection…**, turn it on and copy t
 
 ## Local Whisper captions
 
-Click **Whisper captions**, or choose **File › Generate Captions with Whisper…**, to transcribe a video clip on the timeline. Avantik groups Whisper's word timings into short phrases and adds one editable text clip per phrase on a caption track, following the clip's in-point and speed. If the clip has **Isolate voice** on, Whisper hears only the voice. The **Captions** list, on the left bar, shows them in timeline order to edit, split or delete. **Export captions** saves them as SRT.
+Click **Generate captions**, or choose **File › Generate Captions…**, to transcribe a video clip on the timeline. Avantik groups Whisper's word timings into short phrases and adds one editable text clip per phrase on a caption track, following the clip's in-point and speed. If the clip has **Isolate voice** on, Whisper hears only the voice. The **Captions** list, on the left bar, shows them in timeline order to edit, split or delete. The same window copies them as plain text or saves them as `.srt` or `.txt`.
 
 On first use, Avantik downloads the multilingual `large-v3-turbo-q5_0` model (about 550 MB) and checks its hash. On macOS, [whisper.cpp](https://github.com/ggml-org/whisper.cpp) v1.9.6 with Metal ships inside the app (or builds on first use if compiled without `whisper/build.sh`, requiring Git and Xcode command line tools); on Windows, the prebuilt Vulkan/CPU engine downloads once alongside the model; on Linux, `whisper.cpp` builds automatically with CMake (CUDA/Vulkan when available, otherwise CPU). Everything stays in `~/Library/Application Support/Avantik/Whisper` (macOS), `%APPDATA%\Avantik\Whisper` (Windows) or `~/.config/Avantik/Whisper` (Linux), and the audio never leaves your computer. Word timing comes from whisper.cpp's DTW alignment, which stays steady over background music. Review the captions before delivery: the model can still mishear a word.
 
