@@ -222,7 +222,7 @@ export const BASE: Record<string, any> = {
   /** motion blur: ligado, e o obturador (1 = 180°) */ mb: false, mbA: 1,
   /** quadros por segundo da animação (0 = os do projeto). Num aninhado, vale para tudo o que se move dentro. Não é keyframe */ afps: 0,
   /** tremor: no clipe, soma na posição e na rotação; na camada de efeito, vai para os elementos das pistas de baixo. skI, skS, skX, skY e skR aceitam keyframe */
-  skOn: false, skI: 0, skS: 8, skX: 1, skY: 1, skR: 0, skSeed: 1, skSm: 0, skMb: false,
+  skOn: false, skI: 0, skS: 8, skX: 1, skY: 1, skR: 0, skSeed: 1, skSm: 0, skMb: false, /** motion blur do tremor (1 = 180°; 2 liga o rastro de um quadro ao do outro) */ skMbA: 2,
   // 3D: inclinação, giro, profundidade, perspectiva, ponto de fuga (objeto ou tela), espessura e chanfro
   rx: 0, ry: 0, z: 0, persp: 1400, pvo: 'self', th: 0, thBev: 0, thC: '#7a2413',
 };
@@ -472,7 +472,7 @@ function normLook(p: any) {
   p.skI = clamp(Math.max(0, numOr(p.skI, 0)), 0, 4000); p.skS = clamp(Math.max(0, numOr(p.skS, 8)), 0, 80);
   p.skX = clamp(numOr(p.skX, 1), 0, 2); p.skY = clamp(numOr(p.skY, 1), 0, 2); p.skR = clamp(Math.max(0, numOr(p.skR, 0)), 0, 180);
   const seed = Math.round(numOr(p.skSeed, 1)); p.skSeed = seed >= 1 && seed <= 1e9 ? seed : 1;
-  p.skSm = clamp(numOr(p.skSm, 0), 0, 1); p.skMb = !!p.skMb;
+  p.skSm = clamp(numOr(p.skSm, 0), 0, 1); p.skMb = !!p.skMb; p.skMbA = clamp(numOr(p.skMbA, 2), 0, 4);
   p.afps = clamp(Math.round(numOr(p.afps, 0)), 0, 60);
   p.flk = clamp(numOr(p.flk, 0), 0, 1); p.flkS = clamp(Math.max(0, numOr(p.flkS, 12)), 0, 60);
   p.ckOn = !!p.ckOn;

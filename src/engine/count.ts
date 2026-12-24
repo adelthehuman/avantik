@@ -136,7 +136,7 @@ export function flickerBright(c: Clip, lt: number): number {
 
 export function sample(phase: number, salt: number, sm: number): number {
   if (!isFinite(phase) || phase < 0) phase = 0;
-  const i = Math.floor(phase), f = phase - i, a = noiseAt(i, salt);
+  const i = Math.floor(phase + 1e-4), f = Math.max(0, phase - i), a = noiseAt(i, salt); // a folga: num quadro que cai bem na troca, o arredondamento do tempo não escolhe o lado
   if (!(sm > 0) || f === 0) return a;
   const b = noiseAt(i + 1, salt), s = f * f * (3 - 2 * f), soft = a + (b - a) * s;
   return a + (soft - a) * sm;
@@ -186,30 +186,48 @@ function inMask(c: Clip, x: number, y: number, w: number, h: number, lt: number)
  * Tremor das camadas de efeito acima deste clipe. A camada em si não se move: o deslocamento vai para os
  * elementos sem pai nas pistas de baixo, dentro da área, na mesma timeline. Um filho acompanha o pai.
  */
-export function layerShake(P: Project, c: Clip, t: number, now = t): { x: number; y: number; r: number } | null {
-  if (c.parent || c.type === 'audio' || c.type === 'fx' || !isFinite(t)) return null;
-  const scope = c.up?.id || '', here = placeOf(P, c, t);
+export function layerShake(P: Project, c: Clip, t: number): { x: number; y: number; r: number } | null {
+  const L = shakers(P, c, t); if (!L.length) return null;
   let x = 0, y = 0, r = 0, any = false;
+  for (const fx of L) { const s = shakeOffset(fx, heldT(fx, t) - fx.start); if (s) { x += s.x; y += s.y; r += s.r; any = true } }
+  return any ? { x, y, r } : null;
+}
+/** camadas de tremor que alcançam este clipe no instante t */
+function shakers(P: Project, c: Clip, t: number): Clip[] {
+  if (c.parent || c.type === 'audio' || c.type === 'fx' || !isFinite(t)) return [];
+  const scope = c.up?.id || '', here = placeOf(P, c, t), L: Clip[] = [];
   for (const fx of P.clips) {
     if (fx.type !== 'fx' || !fx.p.skOn || fx.track <= c.track || (fx.up?.id || '') !== scope || marked(P, fx, 'off')) continue;
     const [a, b] = liveSpan(P, fx);
     if (t < a - 1e-6 || t >= b) continue;
-    if (!underLayer(P, fx, here.x, here.y, t)) continue;
-    const s = shakeOffset(fx, heldT(fx, stepped(fx) ? now : t) - fx.start);
-    if (!s) continue;
-    x += s.x; y += s.y; r += s.r; any = true;
+    if (underLayer(P, fx, here.x, here.y, t)) L.push(fx);
   }
+  return L;
+}
+/** Tremor do próprio clipe mais o das camadas acima. A camada de efeito não entra no próprio deslocamento. */
+export function clipShake(P: Project, c: Clip, t: number): { x: number; y: number; r: number } | null {
+  let x = 0, y = 0, r = 0, any = false;
+  const add = (s: { x: number; y: number; r: number } | null) => { if (!s) return; x += s.x; y += s.y; r += s.r; any = true };
+  if (c.type !== 'fx' && c.p.skOn && canShake(c.type)) add(shakeOffset(c, heldT(c, t) - c.start));
+  add(layerShake(P, c, t));
   return any ? { x, y, r } : null;
 }
 /**
- * Tremor do próprio clipe mais o das camadas acima. A camada de efeito não entra no próprio deslocamento.
- * `now` é o quadro da tela quando t é uma amostra do motion blur: um tremor em menos quadros não anda dentro do obturador.
+ * Tremor dentro do obturador, para o motion blur. O tremor anda aos saltos quando a suavização não é total: amostrar o
+ * valor de cada instante juntaria as cópias em dois lugares, e a imagem ficaria dupla. Aqui o caminho é contínuo, em
+ * linha reta do quadro anterior a este e deste ao próximo. `f` é a distância do quadro `now`, em quadros: 0 é a posição dele.
+ * Um tremor em menos quadros não anda enquanto a pose está parada, e nada atravessa o começo e o fim de cada tremor.
  */
-export function clipShake(P: Project, c: Clip, t: number, now = t): { x: number; y: number; r: number } | null {
-  let x = 0, y = 0, r = 0, any = false;
-  const add = (s: { x: number; y: number; r: number } | null) => { if (!s) return; x += s.x; y += s.y; r += s.r; any = true };
-  if (c.type !== 'fx' && c.p.skOn && canShake(c.type)) add(shakeOffset(c, heldT(c, stepped(c) ? now : t) - c.start));
-  add(layerShake(P, c, t, now));
+export function sweepShake(P: Project, c: Clip, now: number, f: number): { x: number; y: number; r: number } | null {
+  let x = 0, y = 0, r = 0, any = false; const d = 1 / P.fps, k = Math.abs(f);
+  const add = (q: Clip) => {
+    const o = shakeOffset(q, heldT(q, now) - q.start); if (!o) return; x += o.x; y += o.y; r += o.r; any = true;
+    if (!k || stepped(q)) return;
+    const [a, b] = liveSpan(P, q), u = now + (f < 0 ? -d : d); if (u < a - 1e-5 || u >= b - 1e-5) return;
+    const n = shakeOffset(q, u - q.start); if (n) { x += (n.x - o.x) * k; y += (n.y - o.y) * k; r += (n.r - o.r) * k }
+  };
+  if (c.type !== 'fx' && c.p.skOn && canShake(c.type)) add(c);
+  for (const fx of shakers(P, c, now)) add(fx);
   return any ? { x, y, r } : null;
 }
 /** há alguma camada ligada que pode atingir este clipe. O quadro decide se o centro está dentro da área */
@@ -225,21 +243,22 @@ export function hasShakeBlur(P: Project, c: Clip): boolean {
   const top = topOf(P, c), scope = top.up?.id || '';
   return P.clips.some(fx => fx.type === 'fx' && fx.p.skOn && fx.p.skMb && fx.track > top.track && (fx.up?.id || '') === scope);
 }
-/** no instante t, há um tremor com motion blur agindo sobre este clipe? */
-export function shakeBlurAt(P: Project, c: Clip, t: number): boolean {
-  if (c.type === 'audio' || c.type === 'fx' || c.type === 'null' || !isFinite(t)) return false;
+/** no instante t, a força do motion blur do tremor que age sobre este clipe (1 = obturador de 180°). 0 é sem borrão; com vários, vale o maior */
+export function shakeBlurAt(P: Project, c: Clip, t: number): number {
+  let amt = 0; const amtOf = (q: Clip) => { const n = +q.p.skMbA; return isFinite(n) ? n : 2 };
+  if (c.type === 'audio' || c.type === 'fx' || c.type === 'null' || !isFinite(t)) return 0;
   if (c.p.skOn && c.p.skMb && canShake(c.type)) {
     const [a, b] = liveSpan(P, c);
-    if (t >= a - 1e-5 && t < b - 1e-5) return true;
+    if (t >= a - 1e-5 && t < b - 1e-5) amt = amtOf(c);
   }
   const top = topOf(P, c);
-  if (top.parent || top.type === 'audio' || top.type === 'fx') return false;
+  if (top.parent || top.type === 'audio' || top.type === 'fx') return amt;
   const scope = top.up?.id || '', here = placeOf(P, top, t);
   for (const fx of P.clips) {
     if (fx.type !== 'fx' || !fx.p.skOn || !fx.p.skMb || fx.track <= top.track || (fx.up?.id || '') !== scope || marked(P, fx, 'off')) continue;
     const [a, b] = liveSpan(P, fx);
     if (t < a - 1e-5 || t >= b - 1e-5) continue;
-    if (underLayer(P, fx, here.x, here.y, t)) return true;
+    if (underLayer(P, fx, here.x, here.y, t)) amt = Math.max(amt, amtOf(fx));
   }
-  return false;
+  return amt;
 }

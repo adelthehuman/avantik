@@ -53,6 +53,7 @@ export const ENGINE_CSS = `
 .hf-root .aux{position:absolute;left:0;top:0;pointer-events:none}
 .hf-root .mbg{position:absolute;inset:0;isolation:isolate;pointer-events:none}
 .hf-root .gh{position:absolute;inset:0;mix-blend-mode:plus-lighter}
+.hf-root .gp{isolation:isolate}
 .hf-root .mbon>:not(.mbg):not(.aux){opacity:0}
 .hf-root .x3d{position:absolute;left:0;top:0;pointer-events:none}
 .hf-root .x3d-src{visibility:hidden!important;pointer-events:none}
@@ -132,7 +133,7 @@ export type Entry = { c: Clip; V: HTMLElement; G?: HTMLElement; /** animações 
   /** 3D: pv = câmera da árvore (só no clipe do topo), K = escala em profundidade, Q = contêiner de filhos, x3d = canvas WebGL2 da extrusão */ pv?: HTMLElement; K?: HTMLElement; Q?: HTMLElement; x3d?: HTMLCanvasElement;
   /** track matte: invólucro de máscara no espaço da composição e o SVG vivo */ tmWrap?: HTMLElement; tm?: { bg: Element; g: Element; defs: Element; fEl?: Element; cv?: HTMLCanvasElement; sig: string };
   /** posição do clipe em qualquer instante, para motion blur e máscaras */ pt?: Pose;
-  /** motion blur: amostras, ou filtro quando não dá para copiar */ gh?: { g: HTMLElement; L: HTMLElement[] }; bf?: { el: HTMLElement; was: string };
+  /** motion blur: amostras, ou filtro quando não dá para copiar */ gh?: { g: HTMLElement; L: HTMLElement[]; /** cópia de cada lugar da árvore */ S: HTMLElement[]; /** pares */ N: Map<string, HTMLElement> }; bf?: { el: HTMLElement; was: string };
   /** peças da máscara */ mk?: { m: Element; bg: Element; bl: Element; sh: Element; f: Element; sig: string };
   /** som à parte do quadro: vídeo que toca num elemento de vídeo (com transparência) e tem a voz separada */ snd?: HTMLMediaElement };
 

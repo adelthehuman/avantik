@@ -1611,7 +1611,7 @@ const RANGE: Record<string, (c: Clip) => [number, number]> = {
   vol: () => [0, 200], fi: c => [0, Math.min(10, c.dur)], fo: c => [0, Math.min(10, c.dur)], cT: () => [-60, 0], cR: () => [1, 20], cA: () => [0, 200], cL: () => [10, 1000], cK: () => [0, 30], cM: () => [0, 24],
   rvMix: () => [0, 100], rvRoom: () => [0, 100], rvDecay: () => [.05, 8], rvDamp: () => [0, 100], dsDrive: () => [0, 100], dsTone: () => [0, 100], dsMix: () => [0, 100],
   blur: () => [0, 60], bright: () => [0, 200], contrast: () => [0, 200], sat: () => [0, 200], hue: () => [-180, 180], gray: () => [0, 100], sepia: () => [0, 100], invert: () => [0, 100], shA: () => [0, 100], shX: () => [-100, 100], shY: () => [-100, 100], shB: () => [0, 120], shN: () => [1, 3], lh: () => [50, 300],
-  mX: () => [-100, 100], mY: () => [-100, 100], mW: () => [1, 200], mH: () => [1, 200], mRot: () => [-180, 180], mRad: () => [0, 300], mFe: () => [0, 200], mbA: () => [0, 200],
+  mX: () => [-100, 100], mY: () => [-100, 100], mW: () => [1, 200], mH: () => [1, 200], mRot: () => [-180, 180], mRad: () => [0, 300], mFe: () => [0, 200], mbA: () => [0, 200], skMbA: () => [0, 400],
   n0: () => [-1000, 1000], n1: () => [-1000, 1000], nAt: c => [0, Math.max(.1, +c.dur || 1)], nDur: c => [0, Math.max(.1, +c.dur || 1)], nDec: () => [0, 6], nPad: () => [0, 8],
   skI: () => [0, 80], skS: () => [0, 24], skX: () => [0, 200], skY: () => [0, 200], skR: () => [0, 45], skSeed: () => [1, 999], skSm: () => [0, 100],
   stab: () => [1, 100], stabZ: () => [100, 160], lkZ: () => [100, 400],
@@ -1687,7 +1687,7 @@ function shakeBody(c: Clip) {
     : '<p class="hint">The same frame always lands on the same offset. Shake at 0 leaves the clip on its position. Shake speed at 0 holds one offset. The offset adds to position and rotation, and it follows parents and 3D.</p>';
   if (!c.p.skOn) return chk('skOn', 'Enable shake') + hint;
   return chk('skOn', 'Enable shake') + num('skI', 'Shake') + num('skS', 'Shake speed', .1) + num('skX', 'Horizontal %', 1, 100) + num('skY', 'Vertical %', 1, 100) + num('skR', 'Rotation', .1)
-    + num('skSeed', 'Seed', 1, 1, false) + num('skSm', 'Smoothing %', 1, 100, false) + chk('skMb', 'Motion blur') + '<p class="hint" id="sknow"></p>' + hint;
+    + num('skSeed', 'Seed', 1, 1, false) + num('skSm', 'Smoothing %', 1, 100, false) + chk('skMb', 'Motion blur') + (c.p.skMb ? num('skMbA', 'Blur amount %', 5, 100, false) : '') + '<p class="hint" id="sknow"></p>' + hint;
 }
 /** só ritmos abaixo do projeto: igual ou acima não muda nada na tela */
 function afpsBody(c: Clip) {
@@ -2089,7 +2089,7 @@ function setLayer(c: Clip, k: string) {
   for (const q of LAYK) { delete c.kf[q]; c.p[q] = BASE[q] }
   for (const q of ['skI', 'skS', 'skX', 'skY', 'skR', ...WHEEL_KEYS]) delete c.kf[q];
   for (const q of WHEEL_KEYS) c.p[q] = (WHEELS_DEF as any)[q];
-  c.p.skOn = false; c.p.skI = BASE.skI; c.p.skS = BASE.skS; c.p.skX = BASE.skX; c.p.skY = BASE.skY; c.p.skR = BASE.skR; c.p.skMb = BASE.skMb;
+  c.p.skOn = false; c.p.skI = BASE.skI; c.p.skS = BASE.skS; c.p.skX = BASE.skX; c.p.skY = BASE.skY; c.p.skR = BASE.skR; c.p.skMb = BASE.skMb; c.p.skMbA = BASE.skMbA;
   Object.assign(c.p, LAYERS[k][1]);
 }
 function preset3D(c: Clip, k: string) {
@@ -2367,6 +2367,7 @@ $('#insp').addEventListener('change', e => {
   if (el.hasAttribute('data-ease')) { const lt = t - c.start; for (const p of Object.keys(c.kf)) { const i = keyIdx(c, p, lt); if (i >= 0) setEase(c.kf[p][i], el.value) } }
   if (['nMode', 'nBack', 'nMs'].includes(el.dataset.p!)) renderInsp();
   if (el.dataset.p === 'num') { if (c.p.num) { openSecs.add('Counter'); if (!(+c.p.nDur > 0)) c.p.nDur = Math.max(+c.dur, 1 / 30) } renderInsp() }
+  if (el.dataset.p === 'skMb') renderInsp();
   if (el.dataset.p === 'skOn') { if (c.p.skOn && canShake(c.type)) { openSecs.add('Shake'); if (!(+c.p.skI > 0) && !c.kf.skI?.length) c.p.skI = 18 } renderInsp() }
   if (el.dataset.p === 'ckOn') { if (c.p.ckOn) openSecs.add('Chroma key'); renderInsp() }
   if (el.id === 'procadd') {

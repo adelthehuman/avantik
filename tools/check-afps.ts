@@ -1,7 +1,7 @@
 // Animação com menos quadros que o projeto (afps): passos, herança do aninhado, tremor e curvas.
 import { strict as A } from 'node:assert';
 import { flat, heldT, mk, normProject, onFrame, stepped } from '../src/engine/model';
-import { clipShake, shakeOffset } from '../src/engine/count';
+import { clipShake, shakeOffset, sweepShake } from '../src/engine/count';
 import { Node, Reel } from '../src/engine/anim';
 import { checkProp } from '../src/mcp/spec';
 import { PT } from '../src/i18n/pt';
@@ -37,7 +37,7 @@ for (const skS of [2, 4, 8, 25]) {
   const v = mk('rect', { track: 0, start: 0, dur: 5 }), fx = mk('fx', { track: 1, start: 0, dur: 5, afps: 15, skOn: true, skI: 20, skS: 9, skSm: 1 });
   const P = normProject({ W: 1920, H: 1080, fps: F, tracks: 2, clips: [v, fx] }), [V, X] = P.clips;
   A.ok(jumps(t => clipShake(P, V, t)!.x.toFixed(4)).every(i => i % 2 === 0)); A.equal(heldT(V, at(3)), at(3));
-  A.deepEqual(clipShake(P, V, at(4) - .005, at(4)), clipShake(P, V, at(4)));
+  A.deepEqual(sweepShake(P, V, at(4), .3), clipShake(P, V, at(4)));
   X.p.afps = 0; A.equal(clipShake(P, V, at(5))!.x, shakeOffset(X, at(5))!.x);
 }
 // a trilha recebe o tempo travado, e os passos ao vivo, o de verdade
