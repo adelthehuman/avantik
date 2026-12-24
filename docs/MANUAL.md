@@ -60,6 +60,7 @@ O Claude pode ler e editar o projeto aberto, importar arquivos, salvar e exporta
 - **Cortes:** tira um ou vários trechos de uma vez, em todas as pistas, e fecha o espaço. A fala perde exatamente aquele trecho; legendas, artes, música e efeitos sonoros que atravessam o corte só encurtam. Quem começa dentro do corte e segue depois também só encurta. Se houver pista travada depois do corte, ele recusa, para nada sair de sincronia. Com No gaps ligado, a primeira pista de vídeo emenda de novo depois.
 - **Ligação, sem espaços e pastas:** o Claude não liga esses modos. `get_project` diz se Link e No gaps estão ligados. Com a ligação, mover um clipe da V1 move os clipes das outras pistas que começam dentro dele, e apagar uma mídia da V1 apaga esses clipes. Sem espaços, a V1 fica emendada. `trim_clips` na V1 também apaga quem começa no trecho tirado. Um vídeo colocado na V1 empurra os clipes da frente. `set_media_bins` organiza as pastas da janela de mídias; apagar a pasta não apaga os arquivos. `import_media` pode colocar a mídia nova numa pasta que já existe. `update_clips` com `media` troca o arquivo do clipe quando é do mesmo tipo e cabe; um arquivo mais curto recusa o pedido inteiro.
 - **Velocidade:** muda a de clipes de vídeo e áudio, com a mesma regra do painel.
+- **Split view:** `split_view` cria a partir de mídias ou de clipes da timeline, lê e muda divisão, linhas (com keyframes), espaço, cor e cada célula: mídia, começo, atraso, enquadramento, zoom, volume e o que acontece no fim. Os campos estão em `describe_properties` com o tipo `nest`.
 - **Aninhados:** junta, desfaz, abre e separa. As ferramentas enxergam só a timeline aberta; a exportação e o salvamento são sempre do projeto inteiro.
 - **Aviso na barra de cima:** "MCP: waiting" (ligada, ninguém conectado), "MCP connected", "MCP is working" ou "MCP: not working" (não conseguiu ligar). Some quando está desligada. Ao lado dele, um indicador discreto de atividades só aparece quando há tarefas em segundo plano rodando (geração de proxy/cache, recorte de fundo, isolamento de voz, fluxo óptico, rastreamento, normalização, reversão, ampliação, Whisper, empacotamento ou exportação), mostrando o nome da tarefa, a porcentagem e quantas tarefas estão na fila.
 - **Onde passa:** por um soquete/pipe local que só o seu usuário abre. O que o Claude lê, inclusive quadros e legendas, vai para a sua conta do Claude.
@@ -244,6 +245,20 @@ Também dá para começar pela janela de mídias: selecione os vídeos (⌘ ou �
 - Se a câmera escolhida parou de gravar antes do fim do clipe, a anterior cobre o resto. Voltar à câmera de antes emenda os pedaços.
 - Cada pedaço é um clipe comum: dá para aparar, usar Roll, pôr transição e mudar a cor. Um corte novo copia a aparência do corte mais próximo da mesma câmera. Trocar a câmera de um clipe tira os keyframes dele.
 - As câmeras precisam estar em velocidade normal ao criar.
+
+## Split view
+
+**Split view**, na barra da esquerda, põe de 2 a 9 vídeos e fotos lado a lado num clipe só. Escolha uma divisão na janelinha (clique, ou arraste para a timeline). Com dois ou mais vídeos ou fotos selecionados, **Create Split view** (no inspetor, no botão direito ou nessa janelinha) junta todos no lugar deles: quem aparecia ao mesmo tempo continua sincronizado, e quem estava em sequência passa a começar junto.
+
+- **Encher:** solte mídia em cima de uma célula, da janela de mídias ou do Finder. Numa célula cheia, troca. Vários arquivos de uma vez enchem as vazias em ordem e, se faltar lugar, a divisão cresce. Soltar no clipe, na timeline, enche a próxima célula livre. O primeiro vídeo define a duração de um Split view recém-criado.
+- **Linhas:** arraste na prévia para aumentar uma célula e diminuir a outra. A bolinha do cruzamento move as duas direções. As linhas grudam nas posições comuns; **Alt** solta. O losango de **Lines** grava keyframes: ponha um, ande na timeline e arraste de novo para animar. **Even out** iguala tudo e tira a animação.
+- **Controles:** número de células, divisão, **Gap** (espaço), **Border** (borda em volta), **Corners** (cantos) e a cor do espaço, que pode ficar transparente. Uma divisão com menos células guarda os clipes que não cabem; eles voltam numa maior.
+- **Editar uma célula:** dois cliques nela. O painel e a tira embaixo da prévia passam a ser só dela. Esc, ou um clique fora, sai. **Delete** tira a mídia da célula.
+- **Enquadrar:** arraste a imagem dentro da célula (a parte cortada aparece fraca em volta) e use a rolagem ou a pinça para o zoom. **Show it all** mostra a imagem inteira, com faixas. Dois cliques voltam para o centro. Zoom, X e Y aceitam keyframes. O ponto escolhido continua no centro quando as linhas mudam.
+- **Onde o vídeo começa:** a tira mostra o arquivo inteiro, com o trecho usado aceso. Arraste o trecho: a célula muda na hora, e nem as outras nem o clipe na timeline se mexem. Com a tira clicada, as setas andam um quadro, e com ⇧ um segundo. **Set start here** faz o quadro da tela virar o primeiro.
+- **Delay** faz a célula entrar depois; até lá, ela mostra o primeiro quadro ou fica vazia. Quando o vídeo acaba, segura o último quadro, repete ou fica vazia. A repetição vai até 100 vezes. Cada célula tem volume e mudo próprios.
+- Na timeline ele é um clipe comum: tem posição, efeitos, animações e transições, e aparar o começo adianta todas as células juntas. Um pedaço cortado ou duplicado tem conteúdo próprio. **Turn into separate clips** devolve os clipes às pistas.
+- As células tocam numa velocidade constante: a rampa de velocidade fica de fora. O Split view não abre como timeline e conta como um nível de aninhado. Em 3D, as linhas não aparecem na prévia; use o painel.
 
 ## Cortes de cena
 

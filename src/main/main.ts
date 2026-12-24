@@ -854,8 +854,8 @@ export async function renderVideo(json: string, out: string, opts: ExportOpts, p
         const info = await probe(file), mx = (p: string) => Math.max(c.p[p], ...(c.kf?.[p] || []).map((k: any) => k.v)), startF = firstOf(c), left = Math.max(1 / fps, Math.min(span(c)[1], b / fps) - startF / fps);
         const startLt = Math.max(0, startF / fps - c.start), endLt = Math.min(c.dur, Math.max(startLt + 1 / fps, Math.min(span(c)[1], b / fps) - c.start));
         const reader = c.p.freeze
-          ? new Frames(file, info, { raw: isGraded(c), speed: 1, at: Math.max(0, +c.p.freezeT || 0), dur: 2 / fps, fps, scale: Math.max(mx('w') / info.w, mx('h') / info.h) * maxScale(P, c) * k })
-          : new Frames(file, info, { raw: isGraded(c), speed: rate(c), at: Math.max(0, srcAt(c, startLt) - off), dur: left, fps, scale: Math.max(mx('w') / info.w, mx('h') / info.h) * maxScale(P, c) * k, ...(hasRamp(c) ? { ramp: { srcEnd: Math.max(0, srcAt(c, endLt) - off) } } : {}) });
+          ? new Frames(file, info, { raw: isGraded(c), speed: 1, at: Math.max(0, +c.p.freezeT || 0), dur: 2 / fps, fps, scale: Math.max(mx('w') / info.w, mx('h') / info.h) * Math.max(1, mx('pnZ') || 1) * maxScale(P, c) * k })
+          : new Frames(file, info, { raw: isGraded(c), speed: rate(c), at: Math.max(0, srcAt(c, startLt) - off), dur: left, fps, scale: Math.max(mx('w') / info.w, mx('h') / info.h) * Math.max(1, mx('pnZ') || 1) * maxScale(P, c) * k, ...(hasRamp(c) ? { ramp: { srcEnd: Math.max(0, srcAt(c, endLt) - off) } } : {}) });
         return { R: reader, I: info, fl };
       })(); R.catch(() => { }) /* aberto antes da hora: quem pede o quadro recebe o erro */; readers.set(c.id, R); return R;
     };

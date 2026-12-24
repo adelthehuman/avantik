@@ -2,6 +2,7 @@
 // O editor trabalha sempre num Project comum (`P`). Com um aninhado aberto, P é uma vista dele: os clipes e as pistas são os do
 // aninhado, e mídias, fontes, cores e quadros por segundo são os do projeto. whole() junta tudo de volta para salvar e desfazer.
 import { clockOn } from '../engine/clock';
+import { expand } from '../engine/split';
 import { Clip, f3, fillTracks, fixedTrack, hasRamp, isA, Key, levels, mk, NEST_MAX, Project, Seq, sliceRamp, srcAt, topOf, TrackMeta, uid, unsolo, used, XF } from '../engine/model';
 
 const SEQ = ['W', 'H', 'tracks', 'atracks', 'vt', 'at', 'clips', 'marks', 'io'] as const, ALL = ['fps', 'bg', 'media', 'fonts', 'css', 'data', 'luts', 'nests', 'bins', 'brand', 'cams', 'master'] as const;
@@ -30,7 +31,7 @@ export function makeNests(X: Ctx) {
   const snap = () => JSON.stringify(path.length ? { ...whole(), open: path } : whole());
   /** tira do projeto os aninhados que não aparecem mais em lugar nenhum */
   function prune() { const N = P().nests, W = whole(), live = used(W.nests, W.clips); for (const o of path) live.add(o.n); for (const id in N) if (!live.has(id)) delete N[id] }
-  function open(c: Clip) { const R = whole(); if (!c.nest || !R.nests[c.nest] || path.length >= NEST_MAX) return false; top = R; path = [...path, { c: c.id, n: c.nest }]; X.set(view(R, c.nest)); return true }
+  function open(c: Clip) { const R = whole(); if (!c.nest || !R.nests[c.nest] || R.nests[c.nest].split || path.length >= NEST_MAX) return false; /* um Split view se edita na prévia */ top = R; path = [...path, { c: c.id, n: c.nest }]; X.set(view(R, c.nest)); return true }
   /** volta n níveis. Devolve os clipes que estavam abertos, do mais interno para o de fora */
   function close(n = 1): string[] { const out: string[] = []; while (n-- > 0 && path.length) { const R = whole(); out.push(path.pop()!.c); top = path.length ? R : null; X.set(top ? view(R, path[path.length - 1].n) : R) } return out }
   /** onde cada nível aberto está na timeline de fora, do mais externo para o mais interno */
@@ -63,9 +64,11 @@ export function makeNests(X: Ctx) {
   /** tira as pistas que ficaram vazias e não têm nome */
   function tidy(T: number[], au: boolean) { for (const k of [...T].sort((x, y) => y - x)) { const p = P(), M = au ? p.at : p.vt; if (!fixedTrack(p, au, k) && !M[k]?.name && !p.clips.some(c => isA(c) === au && c.track === k)) X.cutTrack(k, au) } }
 
+  /** o conteúdo de um aninhado para soltar na timeline. O de um Split view vira clipes comuns, já no lugar de cada célula */
+  function plain(S: Seq, c: Clip): Seq { if (!S.split) return clone(S); const L = clone(expand(P(), S, c)); for (const k of L) delete k.cell; return { W: S.W, H: S.H, tracks: Math.max(1, ...L.map(k => k.track + 1)), atracks: 1, vt: [], at: [], clips: L } }
   /** devolve os clipes do aninhado à timeline. `lost`: o que pode ter mudado, por não caber nos clipes soltos */
   function unnest(c: Clip): { ids: string[]; lost: string } {
-    const p = P(), Q = clone(p.nests[c.nest!]), a = c.start, b = c.start + c.dur, off = c.start - (c.srcIn || 0), ids: Record<string, string> = {}, gone = new Set<string>(); for (const k of Q.clips) ids[k.id] = uid();
+    const p = P(), S = p.nests[c.nest!], Q = plain(S, c), a = c.start, b = c.start + c.dur, off = c.start - (c.srcIn || 0), ids: Record<string, string> = {}, gone = new Set<string>(); for (const k of Q.clips) ids[k.id] = uid();
     const moved = [...XF].some(k => c.kf[k]?.length) || Math.abs(c.p.x - p.W / 2) > E || Math.abs(c.p.y - p.H / 2) > E || c.p.rot || c.p.scale !== 1 || c.p.rx || c.p.ry || c.p.z || c.parent || Q.W !== p.W || Q.H !== p.H;
     const D = mk('nest').p, lost = ['op', 'blur', 'bright', 'contrast', 'sat', 'hue', 'gray', 'blend', 'mask', 'shA', 'mb', 'css', 'fi', 'fo'].some(k => c.p[k] !== D[k] || !!c.kf[k]?.length) || !!c.kf.vol?.length || c.inA.k !== 'none' || c.outA.k !== 'none' 
     const is3 = Q.clips.some(k => ['rx', 'ry', 'z'].some(q => k.p[q] || k.kf[q]?.length));
@@ -106,8 +109,10 @@ export function makeNests(X: Ctx) {
   }
   /** passa a ter conteúdo próprio: mudar este não muda mais os outros */
   function detach(c: Clip) { const id = uid(); P().nests[id] = clone(P().nests[c.nest!]); c.nest = id }
+  /** cada Split view tem o conteúdo só dele: um pedaço cortado, duplicado ou colado ganha uma cópia */
+  function apart() { const had = new Set<string>(); for (const q of seqs()) for (const c of q.clips) { if (!c.nest || !P().nests[c.nest]?.split) continue; if (had.has(c.nest)) detach(c); had.add(c.nest) } }
   const shift = (c: Clip, d: number) => { for (const a of Object.values(c.kf)) for (const q of a as Key[]) q.t = r6(q.t - d) };
   /** duração do conteúdo: até onde dá para esticar o clipe */
-  const length = (c: Clip) => { const q = c.nest && P().nests[c.nest]; return q ? Math.max(f3(1 / P().fps), ...q.clips.map(k => k.start + k.dur)) : 1e9 };
-  return { whole, seqs, load, snap, prune, open, close, trail, count, nest, unnest, detach, length, depth: () => path.length };
+  const length = (c: Clip) => { const q = c.nest && P().nests[c.nest]; return q && !q.split ? Math.max(f3(1 / P().fps), ...q.clips.map(k => k.start + k.dur)) : 1e9 };
+  return { whole, seqs, load, snap, prune, open, close, trail, count, nest, unnest, detach, apart, length, room: () => level() + 1 <= NEST_MAX, depth: () => path.length };
 }

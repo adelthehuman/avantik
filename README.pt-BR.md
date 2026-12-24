@@ -69,6 +69,7 @@ A codificação por placa de vídeo (NVIDIA NVENC, VAAPI, Intel QSV) e os modelo
 - **Lock on**: desenhe uma caixa em volta de um rosto ou objeto e ele fica preso num ponto enquanto o mundo se mexe em volta
 - **Cartela de cor**: encaixe uma grade sobre a cartela filmada na cena (ColorChecker Classic, Passport e Digital SG, SpyderCheckr 24, 48 e Photo, o cartão sem marca numerado de 001 a 024, ou um cartão cinza) e as cores do vídeo são corrigidas com um clique, antes da cor criativa e com controle de intensidade
 - **Caminho do movimento**: veja na prévia por onde um clipe animado passa e arraste os keyframes
+- **Split view**: de 2 a 9 vídeos e fotos lado a lado num clipe só. Solte a mídia nas células, arraste as linhas para mudar os tamanhos, enquadre e dê zoom em cada uma, escolha onde cada vídeo começa e anime tudo isso
 - **Multicâmera**: alinhe até 9 câmeras pelo som, na timeline ou direto da janela de mídias (várias tomadas viram várias multicâmeras), e corte entre elas com um clique ou com as teclas de número, até durante a reprodução
 - **Gravação de narração** no cursor, com contagem
 - **Detecção de cenas**, no próprio computador: divide um vídeo pronto nos cortes secos

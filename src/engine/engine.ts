@@ -7,7 +7,7 @@ import {
   Clip, Project, Xf, EF, easeFn, XF, FILTERS, SHAPES, raw, compose, rgba, usesFilter, polyClip, fillText,
   set3D, topOf, Hom, flat, span, marked, kv, WHEEL_KEYS, PIN_KEYS,
   BASE, MASKK, isMedia, isA, trackMeta, shapePath, byId, FONTS_GOOGLE, FONTQ, clamp, speedAt, srcAt,
-  cropRect, cropPlace, flipAt, liveSpan, transHold, transAt, holdLt, heldT, halftoneParams, textPathD, repeaterSteps,
+  cropRect, cropPlace, lookAt, flipAt, liveSpan, transHold, transAt, holdLt, heldT, halftoneParams, textPathD, repeaterSteps,
 } from './model';
 import { pathD } from './path';
 import { bulgeDispMap, cornerPinCSS, hasPin, mosaicDispMap, rippleDispMap, swirlDispMap, turbDispMap } from './pin';
@@ -310,6 +310,15 @@ export class Engine {
     }
   }
 
+  /**
+   * Um Split view mudou por dentro (linhas, enquadramento, começo de um vídeo): refaz só as células dele. Se mudou quais
+   * pedaços existem, reconstrói tudo
+   */
+  resplit() {
+    const N = flat(this.src).clips, O = this.P.clips; if (N.length !== O.length || N.some((c, i) => c.id !== O[i].id || c.media !== O[i].media || c.type !== O[i].type)) return this.build(this.src);
+    const L: Entry[] = []; N.forEach((c, i) => { const o = O[i]; if (!o.up || !this.src.nests[o.up.nest || '']?.split) return; const up = o.up; Object.assign(o, c); o.up = up; const e = this.els.get(o.id); if (e) L.push(e) });
+    this.rebuildCaches(); for (const e of L) { e.placeSig = ''; this.style(e) } this.arm(); this.render(this.t);
+  }
   /** atualiza um clipe sem reconstruir o resto (usado ao arrastar e editar) */
   touch(c: Clip) {
     const e = this.els.get(c.id);
@@ -317,7 +326,7 @@ export class Engine {
     if (!e || e.c !== c || e.kids !== kids || (e.c.parent || null) !== (c.parent || null) || e.V.tagName === 'SPAN' !== (c.type === 'audio') || this.sig !== this.sig3(this.P)) return this.build(this.src);
     this.rebuildCaches(); e.placeSig = '';
     this.style(e); this.arm();
-    this.render(this.t);
+    if (c.nest && this.src.nests[c.nest]?.split) this.resplit(); else this.render(this.t);
     // camada de efeito com tremor ligada: atualiza ao vivo o deslocamento (e o motion blur) dos clipes abaixo dela mesmo com o tempo parado
     if (c.type === 'fx') { this.nudgeAll(this.t); this.finish(this.t) }
   }
@@ -999,7 +1008,7 @@ export class Engine {
         const tspans = lines.map((ln, i) => `<tspan x="${ax.toFixed(1)}" y="${(y0 + i * lineH).toFixed(1)}" dominant-baseline="central">${escXml(ln || ' ')}</tspan>`).join('');
         bodyParts.push(`<g transform="${xf}" opacity="${op.toFixed(4)}"><text font-family="${escXml(sp.font)}, system-ui, sans-serif" font-weight="${sp.weight}"${sp.ital ? ' font-style="italic"' : ''} font-size="${sz.toFixed(2)}" letter-spacing="${ls.toFixed(2)}" text-anchor="${anchor}" fill="${grad.fill}"${sw > 0 ? ` stroke="${stc}" stroke-width="${sw}" paint-order="stroke fill"` : ''}>${tspans}</text></g>`);
       } else if (isMedia(src)) {
-        const sz = this.srcSize(srcE), box = cropPlace(sp.fit || 'cover', w, h, sz.w, sz.h, cropRect(sp)), fl = flipAt(sp, box);
+        const sz = this.srcSize(srcE), box = cropPlace(sp.fit || 'cover', w, h, sz.w, sz.h, cropRect(sp), lookAt(src, this.held(src, t) - src.start)), fl = flipAt(sp, box);
         const rad = Math.max(0, this.val(srcE.V, '--rad') || sp.rad || 0);
         let href = '';
         if (srcE.cv && srcE.cv.width > 0 && srcE.cv.height > 0) {
@@ -1102,7 +1111,7 @@ export class Engine {
     for (const e of this.els.values()) {
       const c = e.c; if (!e.cv || !(c.type === 'video' || (c.type === 'image' && (isGraded(c) || c.p.cut))) || marked(this.P, c, 'off')) continue;
       const [a, b] = this.spanOf(c), show = t >= a - 1e-5 && t < b - 1e-5; if (!show && !(this.playing && a < b && t < a && t > a - .8)) continue; // abre o próximo clipe um pouco antes
-      const o = show ? this.world(c) : null, lt = holdLt(c, Math.max(t, a), this.P.fps); let s = Math.abs(o?.scale || 1); for (let u = show ? c.up : undefined; u; u = u.up) s *= Math.abs(this.world(u)?.scale || 1);
+      const o = show ? this.world(c) : null, lt = holdLt(c, Math.max(t, a), this.P.fps); let s = Math.abs(o?.scale || 1); for (let u = show ? c.up : undefined; u; u = u.up) s *= Math.abs(this.world(u)?.scale || 1); s *= lookAt(c, lt)?.[2] || 1;
       L.push({ c, cv: e.cv, media: e.media, img: c.type === 'image' ? e.img : undefined, t: srcAt(c, lt), lt, show, w: (o?.w || c.p.w) * s, h: (o?.h || c.p.h) * s, after: () => { copyGhosts(e); if (e.x3d) this.draw3D(e); if (this.isTmSource(c)) { const up = c.up?.id || ''; for (const o2 of this.els.values()) if (o2.tm && o2.c.p.tmTrack === c.track && (o2.c.up?.id || '') === up) this.drawTrackMatte(o2, this.t, true) } } });
     }
     host.sync(L, this.playing);
@@ -1117,12 +1126,12 @@ export class Engine {
   }
   /** põe a mídia inteira dentro da caixa, do mesmo jeito na prévia e na exportação */
   private place(e: Entry) {
-    const c = e.c, w = Math.max(1, this.val(e.V, 'width')), h = Math.max(1, this.val(e.V, 'height')), src = this.srcSize(e);
-    const sig = `${w}|${h}|${src.w}|${src.h}|${c.p.fit}|${c.p.crL},${c.p.crT},${c.p.crR},${c.p.crB}|${c.p.flipX},${c.p.flipY}`;
+    const c = e.c, w = Math.max(1, this.val(e.V, 'width')), h = Math.max(1, this.val(e.V, 'height')), src = this.srcSize(e), look = lookAt(c, this.held(c, isFinite(this.t) ? this.t : 0) - c.start);
+    const sig = `${look}|${w}|${h}|${src.w}|${src.h}|${c.p.fit}|${c.p.crL},${c.p.crT},${c.p.crR},${c.p.crB}|${c.p.flipX},${c.p.flipY}`;
     if (e.placeSig === sig) return;
     const el = e.frm?.querySelector('.media') as HTMLElement | null; if (!el) return;
     e.placeSig = sig;
-    const box = cropPlace(c.p.fit || 'cover', w, h, src.w, src.h, cropRect(c.p));
+    const box = cropPlace(c.p.fit || 'cover', w, h, src.w, src.h, cropRect(c.p), look);
     el.style.width = box.w + 'px'; el.style.height = box.h + 'px'; el.style.left = box.x + 'px'; el.style.top = box.y + 'px'; el.style.transform = c.p.flipX || c.p.flipY ? `scale(${c.p.flipX ? -1 : 1},${c.p.flipY ? -1 : 1})` : '';
   }
   /** a transição escreve no invólucro depois do flush, para não brigar com os keyframes de x, y e escala */

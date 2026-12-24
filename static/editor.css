@@ -567,3 +567,21 @@ body:has(#home:not([hidden])) #cams{display:none}
 .about{text-align:center;padding:4px 12px 8px}.about h2{margin:8px 0 0;font-size:22px}.about small{color:var(--mut)}.about p{max-width:340px;margin:16px auto 10px;line-height:1.5}
 .about .sign{display:inline-block;padding:2px 14px 6px;font:400 34px/1.2 "Snell Roundhand","Savoye LET","Segoe Script","Brush Script MT",cursive;color:var(--acc2);transform:rotate(-4deg)}
 #capn:not([hidden]){display:flex;align-items:center;gap:8px;margin:0 12px 8px;font-size:12px;color:var(--mut)}#capn span{flex:1}
+/* Split view: linhas e lugares vazios por cima da prévia, tira do vídeo e painel */
+#svov{position:absolute;inset:0;pointer-events:none}.svb,#svghost{position:absolute}#svghost{opacity:.35;pointer-events:none}#svghost[hidden],#svstrip[hidden]{display:none}
+.svc{position:absolute;display:grid;place-items:center;overflow:hidden;font-size:12.5px;color:#fff;text-align:center}
+.svc.none{background:rgb(40 40 46/.82);border:1.5px dashed rgb(255 255 255/.45)}.svc.on{border:2px solid var(--acc)}.svc.hot{border:2px solid var(--acc);background:rgb(var(--accr)/.4)}
+.svd{position:absolute;pointer-events:auto}.svd.x{width:16px;margin-left:-8px;cursor:ew-resize}.svd.y{height:16px;margin-top:-8px;cursor:ns-resize}
+.svd::before{content:'';position:absolute;background:var(--acc);opacity:.55}.svd.x::before{left:7px;width:2px;top:0;bottom:0}.svd.y::before{top:7px;height:2px;left:0;right:0}
+.svd::after{content:'';position:absolute;background:#fff;border:1.5px solid var(--acc);border-radius:5px;left:50%;top:50%;transform:translate(-50%,-50%)}.svd.x::after{width:7px;height:30px}.svd.y::after{width:30px;height:7px}.svd.x.off::after{top:25%}.svd.y.off::after{left:25%}.svd:hover::before{opacity:1}
+.svx{position:absolute;width:18px;height:18px;margin:-9px;border-radius:50%;background:#fff;border:2px solid var(--acc);pointer-events:auto;cursor:move}
+#wrap.sv{padding-bottom:84px}
+#svstrip{position:absolute;left:12px;right:12px;bottom:8px;height:74px;display:flex;flex-direction:column;gap:6px}
+.svt{position:relative;flex:none;height:42px;border-radius:6px;overflow:hidden;background:var(--pan2);cursor:grab;touch-action:none}.svt:active{cursor:grabbing}.svt canvas{position:absolute;inset:0;width:100%;height:100%}
+.svt b{position:absolute;top:0;bottom:0;background:rgba(0,0,0,.68)}.sva{left:0}.svz{right:0}.svw{position:absolute;top:0;bottom:0;border:2px solid var(--acc);border-radius:5px;min-width:6px}.svnow{position:absolute;top:0;bottom:0;width:2px;margin-left:-1px;background:#fff}
+.svl{display:flex;align-items:center;gap:12px;font-size:12.5px;color:var(--mut);font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden}.svl em{flex:1;font-style:normal;overflow:hidden;text-overflow:ellipsis}.svl button{min-height:24px;padding:0 10px;font-size:12.5px}
+.svly{display:flex;flex-wrap:wrap;gap:5px;margin:8px 0}.svly button{padding:4px;min-height:0;line-height:0;color:var(--mut)}.svly button:hover{color:var(--ink)}.svly button[aria-pressed=true]{border-color:var(--acc);color:var(--acc2)}.svly svg{width:36px;height:26px;fill:currentColor}
+.svr{display:grid;grid-template-columns:16px 1fr;gap:8px;align-items:center}.svr .svly{margin:3px 0}.svr b{color:var(--mut);font-weight:600}
+.svn button{flex:1;padding:0}.svn button[aria-pressed=true]{border-color:var(--acc);color:var(--acc2)}
+.svcs{display:grid;gap:4px;margin:8px 0}.svcs button{display:flex;gap:8px;align-items:center;text-align:left;min-height:28px;padding:0 9px;font-size:12.5px;overflow:hidden}.svcs b{color:var(--mut)}.svcs span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.svfl{color:var(--mut);font-size:12.5px}.svkf{display:flex;gap:8px;align-items:center}.svkf button:not(.kb){min-height:28px;padding:0 9px;font-size:12.5px}.svname{margin:8px 0 0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

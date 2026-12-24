@@ -69,6 +69,7 @@ Hardware encoding (NVIDIA NVENC, VAAPI, Intel QSV) and offline ONNX AI models (p
 - **Lock on**: draw a box around a face or an object and it stays pinned in one spot while the world moves around it
 - **Color checker**: line up a grid with a chart filmed in the scene (ColorChecker Classic, Passport and Digital SG, SpyderCheckr 24, 48 and Photo, the unbranded card numbered 001 to 024, or a gray card) and the footage colors are corrected with one click, before the creative grade and with a strength slider
 - **Motion path**: see the route of an animated clip on the preview and drag its keyframes
+- **Split view**: 2 to 9 videos and photos side by side in one clip. Drop media into the cells, drag the lines to resize, reframe and zoom inside each cell, choose where each video starts, and animate all of it
 - **Multicam**: line up to 9 cameras by their sound, from the timeline or straight from the media pool (several takes make several multicams), then cut between them by clicking or with the number keys, even during playback
 - **Voiceover recording** at the playhead, with a countdown
 - **Scene detection**, on your computer: split a finished video at its hard cuts
