@@ -116,6 +116,22 @@ export class VideoHost {
   reset() { for (const s of this.st.values()) s.src?.close(); this.st.clear(); this.hold = null; this.playing = false }
   /** redesenha tudo (LUT carregado, tamanho da janela) */
   repaint() { for (const s of this.st.values()) { s.sig = ''; this.paint(s) } }
+  /** pinta o quadro mostrado como sai do arquivo: só a conversão de HDR, sem cor, máscara nem estabilização. null: o quadro da playhead ainda não chegou */
+  async plain(c: Clip, img?: HTMLImageElement): Promise<ImageData | null> {
+    for (let n = 0; n < 60; n++) {
+      let src: any = null, sw = 0, sh = 0, W = 0, H = 0, rot = 0, hdr: Vid['hdr'] = '', deep = false; const s = img ? undefined : this.st.get(c.id);
+      if (img) { if (img.complete && img.naturalWidth) { src = img; sw = W = img.naturalWidth; sh = H = img.naturalHeight } }
+      else if (s?.vid && s.src?.cur) { const v = s.vid, late = Math.max(0, s.it.t - s.t0) - s.src.time(); if (late > -.02 && late < .12) { src = s.src.cur; sw = v.sw; sh = v.sh; W = v.w; H = v.h; rot = v.rot; hdr = v.hdr; deep = v.deep } }
+      else if (s && !s.vid && s.it.media?.tagName === 'VIDEO') { const m = s.it.media as HTMLVideoElement; if (m.readyState > 1 && m.videoWidth && !m.seeking) { src = m; sw = W = m.videoWidth; sh = H = m.videoHeight } }
+      const hl = hdr ? this.H.hdrLut(hdr) : null;
+      if (src && (!hdr || hl)) {
+        const k = Math.min(1, 3840 / Math.max(W, H)), w = Math.max(2, Math.round(W * k)), h = Math.max(2, Math.round(H * k)), b = this.painter.paint(src, { w, h, sw, sh, rot, hdr, hdrLut: hl, grade: null, deep });
+        if (b) { const x = new OffscreenCanvas(w, h).getContext('2d', { willReadFrequently: true })!; x.drawImage(b, 0, 0); b.close(); return x.getImageData(0, 0, w, h) }
+      }
+      await new Promise(r => setTimeout(r, 50));
+    }
+    return null;
+  }
   private paint(s: St) {
     const { it } = s, c = it.c; if (!it.show) return;
     let src: any, sw = 0, sh = 0, W = 0, H = 0, rot = 0, hdr: Vid['hdr'] = '', deep = false, id: any;

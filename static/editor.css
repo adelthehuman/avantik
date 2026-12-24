@@ -342,6 +342,7 @@ body.side.graphon #graph{grid-area:graph}
 
 /* velocidade */
 .tc .sp{position:relative;z-index:1;font-style:normal;font-size:10.5px;font-weight:700;line-height:15px;padding:1px 5px;margin:3px 0 0 5px;border-radius:4px;background:rgba(0,0,0,.62);color:#fff;flex:none}.tc .sp.ramp{background:var(--acc)}.tc .sp+.nm{margin-left:0}.compact .tc .sp{margin-top:2px;line-height:14px}
+.flips{margin:0}.flips button{flex:1}.flips button[aria-pressed=true]{color:var(--acc2);border-color:var(--acc)}
 .sps{margin:0 0 10px}.sps button{flex:1;padding:0 4px}.sps button[aria-pressed=true]{color:var(--acc2);border-color:var(--acc)}
 /* Settings */
 #dlgB h3.sett{margin:16px 0 6px;font:700 12px Inter,sans-serif;text-transform:uppercase;letter-spacing:.06em;color:var(--mut)}

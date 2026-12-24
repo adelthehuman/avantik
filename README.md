@@ -67,6 +67,7 @@ Hardware encoding (NVIDIA NVENC, VAAPI, Intel QSV) and offline ONNX AI models (p
 - **Slip, slide and roll** tools, to refine a cut without moving the rest
 - **Stabilization** for shaky handheld footage, with a tripod mode, computed on your own computer
 - **Lock on**: draw a box around a face or an object and it stays pinned in one spot while the world moves around it
+- **Color checker**: line up a grid with a chart filmed in the scene (ColorChecker Classic, Passport and Digital SG, SpyderCheckr 24, 48 and Photo, the unbranded card numbered 001 to 024, or a gray card) and the footage colors are corrected with one click, before the creative grade and with a strength slider
 - **Motion path**: see the route of an animated clip on the preview and drag its keyframes
 - **Multicam**: line up to 9 cameras by their sound, from the timeline or straight from the media pool (several takes make several multicams), then cut between them by clicking or with the number keys, even during playback
 - **Voiceover recording** at the playhead, with a countdown
@@ -100,7 +101,7 @@ Hardware encoding (NVIDIA NVENC, VAAPI, Intel QSV) and offline ONNX AI models (p
 - CSV-driven versions, like data-driven After Effects templates
 
 **Picture**
-- Crop, rounded corners and **outline stroke around media clips**, offline **2× / 4× native Upscale** (Lanczos + adaptive detail sharpening), GPU chroma key (green/blue screen or any color with spill suppression), and person cutout on video and photos (on-device: Apple Vision on Mac, local ONNX on Windows and Linux)
+- Crop, horizontal and vertical flip, rounded corners and **outline stroke around media clips**, offline **2× / 4× native Upscale** (Lanczos + adaptive detail sharpening), GPU chroma key (green/blue screen or any color with spill suppression), and person cutout on video and photos (on-device: Apple Vision on Mac, local ONNX on Windows and Linux)
 - Offline face and object tracking: a mask or a whole clip (text, image, shape) follows, so you can blur or pixelate a face that moves, or pin a label to it
 - **Fit and blur**: show the whole video or photo over an enlarged, blurred copy of itself, to fill the frame
 - **Mosaic** effect with adjustable, keyframeable squares, to hide a face or a license plate

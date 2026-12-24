@@ -67,6 +67,7 @@ A codificação por placa de vídeo (NVIDIA NVENC, VAAPI, Intel QSV) e os modelo
 - Ferramentas **Slip, slide e roll**, para refinar um corte sem mexer no resto
 - **Estabilização** de vídeo tremido, com modo tripé, calculada no próprio computador
 - **Lock on**: desenhe uma caixa em volta de um rosto ou objeto e ele fica preso num ponto enquanto o mundo se mexe em volta
+- **Cartela de cor**: encaixe uma grade sobre a cartela filmada na cena (ColorChecker Classic, Passport e Digital SG, SpyderCheckr 24, 48 e Photo, o cartão sem marca numerado de 001 a 024, ou um cartão cinza) e as cores do vídeo são corrigidas com um clique, antes da cor criativa e com controle de intensidade
 - **Caminho do movimento**: veja na prévia por onde um clipe animado passa e arraste os keyframes
 - **Multicâmera**: alinhe até 9 câmeras pelo som, na timeline ou direto da janela de mídias (várias tomadas viram várias multicâmeras), e corte entre elas com um clique ou com as teclas de número, até durante a reprodução
 - **Gravação de narração** no cursor, com contagem
@@ -100,7 +101,7 @@ A codificação por placa de vídeo (NVIDIA NVENC, VAAPI, Intel QSV) e os modelo
 - Versões a partir de uma planilha CSV, como os modelos com dados do After Effects
 
 **Imagem**
-- Recorte, cantos arredondados e **contorno em volta de clipes de mídia**, **Ampliação nativa 2× / 4×** offline (Lanczos + nitidez adaptativa), chroma key na placa de vídeo (fundo verde, azul ou qualquer cor com redução de vazamento), e recorte de pessoa em vídeo e foto (no próprio computador: Apple Vision no Mac, ONNX local no Windows e no Linux)
+- Recorte, espelhamento horizontal e vertical, cantos arredondados e **contorno em volta de clipes de mídia**, **Ampliação nativa 2× / 4×** offline (Lanczos + nitidez adaptativa), chroma key na placa de vídeo (fundo verde, azul ou qualquer cor com redução de vazamento), e recorte de pessoa em vídeo e foto (no próprio computador: Apple Vision no Mac, ONNX local no Windows e no Linux)
 - Rastreamento de rosto e objeto, sem internet: uma máscara ou um clipe inteiro (texto, imagem, forma) acompanha, e dá para desfocar ou pixelar um rosto em movimento, ou prender uma etiqueta nele
 - **Ajustar com fundo desfocado**: mostra o vídeo ou a foto inteira sobre uma cópia ampliada e desfocada, para preencher o quadro
 - Efeito **Mosaico**, com quadradinhos de tamanho ajustável e com keyframes, para esconder um rosto ou uma placa

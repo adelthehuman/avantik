@@ -51,6 +51,7 @@ export const CATALOG = {
   'MED-014': ['The scene cuts could not be found', 'Avantik could not read the frames of this video.', 'Check that the file still opens and plays, then try again.'],
   'MED-015': ['The video could not be stabilized', 'Avantik could not follow the camera movement in this video.', 'Check that the file still opens and plays, then try again.'],
   'MED-016': ['The subject could not be locked', 'Avantik could not read the frames of this video.', 'Check that the file still opens and plays, then try again.'],
+  'MED-017': ['The colors could not be matched', 'Avantik could not read the picture under the color chart.', 'Check that the file still opens and shows on the preview, then try again.'],
 
   'AUD-001': ['The sound could not be read', 'The picture works, but the sound of this file does not play in the preview.', 'Convert the sound to AAC or WAV and import the file again.'],
   'AUD-002': ['The waveform could not be drawn', 'The clip shows without its waveform on the timeline.', 'Nothing to do. If the clip is also silent, convert the sound to WAV.'],
