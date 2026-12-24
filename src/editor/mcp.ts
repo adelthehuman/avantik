@@ -1,6 +1,6 @@
 // Conexão com o Claude, do lado do editor: executa as ferramentas no projeto aberto e mostra o estado na barra de cima.
 // Cada pedido de mudança é tudo ou nada e vira um passo só do desfazer. Passa pelas mesmas funções que a pessoa usa.
-import { ANIM, BASE, byId, Clip, CUT_Q, CutQ, EASES, mkPath, f3, hasRamp, isA, isDesc, isMedia, isVisual, kv, MASKK, mk, NEST_MAX, normBez, onFrame, parseCSV, PRESETS, Project, rampRange, rate, sliceRamp, SPEED, speedAt, srcAt, srcSpan, SHAPES, total, TrackMeta, TRANS, TYPES, uid } from '../engine/model';
+import { ANIM, BASE, byId, Clip, CUT_Q, CutQ, EASES, mkPath, f3, hasRamp, isA, isDesc, isMedia, flipClip, isVisual, kv, MASKK, mk, NEST_MAX, normBez, onFrame, parseCSV, PRESETS, Project, rampRange, rate, sliceRamp, SPEED, speedAt, srcAt, srcSpan, SHAPES, total, TrackMeta, TRANS, TYPES, uid } from '../engine/model';
 import { BARS_MAX, STATIC_MAX, STATIC_MIN, TONE_MIN } from '../engine/bars';
 import { clockText, isClock } from '../engine/clock';
 import { barsClips, staticClip } from './generate';
@@ -78,6 +78,7 @@ export function makeMcp(X: Ctx) {
       const [p, v] = checkProp(c.type, k, o[k]);
       if (c.kf[p]?.length) no(`"${p}" of clip ${c.id} has keyframes. Change it with set_keyframes.`);
       if (p === 'lut' && v && !P().luts[v]) no(`There is no LUT "${v}". get_project lists the LUTs; import_media adds .cube files.`);
+      if (p === 'flipX' || p === 'flipY') { if (c.p[p] !== v) flipClip(c, p); continue } // o recorte e a máscara viram junto, como no botão
       if (p === 'tmTrack') {
         const ti = Math.round(v);
         if (ti >= 0 && (ti >= P().tracks || ti === c.track)) no(`tmTrack ${ti} must be another video track (0 to ${P().tracks - 1}, excluding this clip's track V${c.track + 1}), or -1 for none.`);

@@ -1,7 +1,7 @@
 // Renderizador WebGL2 compartilhado para extrusão 3D real (texto, formas, imagens e vídeos).
 // Usa um único contexto WebGL2 (evita o limite de contextos do Chromium) com Z-buffer por hardware,
 // iluminação de estúdio Blinn-Phong e transferência direta para o <canvas class="x3d"> de cada clipe.
-import { Clip, cropPlace, cropRect, isMedia, SHAPES } from './model';
+import { Clip, cropPlace, cropRect, flipAt, isMedia, SHAPES } from './model';
 import { buildExtrudedMesh, buildMVP, extractContours, Mesh3D, Pt, shapeContours, VERT_STRIDE } from './mesh3d';
 import { note } from '../errors';
 
@@ -457,6 +457,7 @@ export class Extrude3D {
       ctx.roundRect(0, 0, w, h, r);
       ctx.clip();
     }
+    const fl = flipAt(c.p, box); if (fl) ctx.transform(...fl);
     ctx.drawImage(src, box.x, box.y, box.w, box.h);
     ctx.restore();
 
@@ -569,7 +570,8 @@ export class Extrude3D {
         const box = cropPlace(p.fit || 'cover', w, h, srcW, srcH, cropRect(p));
         ctx.save();
         ctx.scale(os, os);
-        ctx.drawImage(mediaSrc!, box.x, box.y, box.w, box.h);
+        const fl = flipAt(p, box); if (fl) { ctx.save(); ctx.transform(...fl) }
+        ctx.drawImage(mediaSrc!, box.x, box.y, box.w, box.h); if (fl) ctx.restore();
         const sw = +p.sw || 0;
         if (sw > 0 && !transparentImg) {
           const r = Math.max(0, Math.min(live.rad || 0, w * 0.5, h * 0.5));
@@ -610,7 +612,7 @@ export class Extrude3D {
     }
     if (c.type === 'image') {
       const ready = mediaSrc instanceof HTMLImageElement ? (mediaSrc.complete && mediaSrc.naturalWidth > 0 ? mediaSrc.src : '0') : mediaSrc && mediaSrc.width > 0 ? `${mediaSrc.width}x${mediaSrc.height}:${p.cut ? 1 : 0}:${p.ckOn ? 1 : 0}` : '0';
-      return `i|${w.toFixed(1)}x${h.toFixed(1)}|${live.rad.toFixed(1)}|${p.fit}|${p.crL},${p.crT},${p.crR},${p.crB}|${srcW}x${srcH}|${ready}|${th}|${bev}`;
+      return `i|${w.toFixed(1)}x${h.toFixed(1)}|${live.rad.toFixed(1)}|${p.fit}|${p.crL},${p.crT},${p.crR},${p.crB}|${p.flipX},${p.flipY}|${srcW}x${srcH}|${ready}|${th}|${bev}`;
     }
     if (c.type === 'path') {
       return `p|${w.toFixed(1)}x${h.toFixed(1)}|${p.nofill ? 1 : 0}|${(+p.sw || 0).toFixed(1)}|${th}|${bev}|${JSON.stringify(p.path || [])}`;
@@ -629,7 +631,7 @@ export class Extrude3D {
     if (c.type === 'image') {
       if (p.cut || p.ckOn || p.lut || p.gExp || p.gCon || p.gHi || p.gSh || p.gTemp || p.gTint || p.gSat) return '';
       const src = args.mediaSrc instanceof HTMLImageElement ? args.mediaSrc.src + ':' + args.mediaSrc.naturalWidth : '';
-      return `im|${src}|${args.w.toFixed(1)}x${args.h.toFixed(1)}|${p.fit}|${p.crL},${p.crT},${p.crR},${p.crB}|${p.stroke}|${(+p.sw || 0).toFixed(1)}|${live.rad.toFixed(1)}`;
+      return `im|${src}|${args.w.toFixed(1)}x${args.h.toFixed(1)}|${p.fit}|${p.crL},${p.crT},${p.crR},${p.crB}|${p.flipX},${p.flipY}|${p.stroke}|${(+p.sw || 0).toFixed(1)}|${live.rad.toFixed(1)}`;
     }
     return `fx|${p.ftype}|${live.fill}|${live.fill2}|${live.fill3}|${p.use3 ? 1 : 0}|${live.ang.toFixed(1)}|${p.stroke}|${(+p.sw || 0).toFixed(1)}|${text || ''}|${live.size.toFixed(1)}|${live.ls.toFixed(1)}|${fontRev}`;
   }

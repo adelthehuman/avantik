@@ -1,6 +1,7 @@
 // Modelo de dados do projeto: clipes, keyframes, presets e a matemática de tempo.
 // Tudo aqui é puro (sem DOM) para rodar no editor e no renderizador.
 
+import { normCheck } from './checker';
 import { Sub, pathD, parsePath, mapPath, normPath, roundRect } from './path';
 import { normExpr, normProc, type ProcItem } from './proc';
 import { normBeats, normIo, normMarks } from './marks';
@@ -79,7 +80,7 @@ export const isVisual = (c: Clip) => c.type !== 'audio' && c.type !== 'null';
 
 // propriedades animáveis (keyframes)
 export const ANIM = ['x', 'y', 'w', 'h', 'rot', 'scale', 'op', 'fill', 'fill2', 'fill3', 'ang', 'size', 'rad', 'ls',
-  'blur', 'bright', 'contrast', 'sat', 'hue', 'gray', 'sepia', 'invert', 'vol', 'rx', 'ry', 'z', 'persp', 'gExp', 'gCon', 'gHi', 'gSh', 'gTemp', 'gTint', 'gSat', 'lutMix', 'ckSim', 'ckSm', 'ckSp',
+  'blur', 'bright', 'contrast', 'sat', 'hue', 'gray', 'sepia', 'invert', 'vol', 'rx', 'ry', 'z', 'persp', 'gExp', 'gCon', 'gHi', 'gSh', 'gTemp', 'gTint', 'gSat', 'lutMix', 'chkMix', 'ckSim', 'ckSm', 'ckSp',
   'wLr', 'wLg', 'wLb', 'wLy', 'wMr', 'wMg', 'wMb', 'wMy', 'wHr', 'wHg', 'wHb', 'wHy',
   'cpTLx', 'cpTLy', 'cpTRx', 'cpTRy', 'cpBLx', 'cpBLy', 'cpBRx', 'cpBRy',
   'fTemp', 'rgb', 'glow', 'vig', 'grain', 'sharp', 'post', 'scan', 'bars', 'ht', 'htS', 'htCol', 'flk', 'flkS', 'hal', 'halS', 'halT', 'halH', 'fg', 'fgS', 'fgC', 'fgW',
@@ -172,6 +173,8 @@ export const GRADE_DEF = { gExp: 0, gCon: 0, gHi: 0, gSh: 0, gTemp: 0, gTint: 0,
 /** rodas de cor Lift / Gamma / Gain (sombras, meios-tons, realces): RGB zero-soma e luminância, -1 a 1 */
 export const WHEELS_DEF = { wLr: 0, wLg: 0, wLb: 0, wLy: 0, wMr: 0, wMg: 0, wMb: 0, wMy: 0, wHr: 0, wHg: 0, wHb: 0, wHy: 0 };
 export const WHEEL_KEYS = Object.keys(WHEELS_DEF) as (keyof typeof WHEELS_DEF)[];
+/** cartela de cor (checker.ts): a correção achada, ou null, e quanto dela vale. Vem antes da cor criativa */
+export const CHECK_DEF = { chk: null, chkMix: 1 };
 /** chroma key (grade.ts): fundo verde/azul/qualquer cor, na placa de vídeo */
 export const CHROMA_DEF = { ckOn: false, ckCol: '#00b140', ckSim: .35, ckSm: .15, ckSp: .5 };
 /** animação de texto: loop contínuo e ritmo por palavra (textanim.ts) */
@@ -212,10 +215,10 @@ export const BASE: Record<string, any> = {
   ...TEXT_ANIM_DEF, ...TPATH_DEF, ...REP_DEF,
   blur: 0, bright: 1, contrast: 1, sat: 1, hue: 0, gray: 0, sepia: 0, invert: 0, blend: 'normal',
   shX: 0, shY: 12, shB: 30, shC: '#000000', shA: 0, shN: 1, css: '', fit: 'cover',
-  /** recorte da mídia: fração cortada de cada lado (0 a 0,9). Não é keyframe */ crL: 0, crT: 0, crR: 0, crB: 0,
+  /** recorte da mídia: fração cortada de cada lado (0 a 0,9). Não é keyframe */ crL: 0, crT: 0, crR: 0, crB: 0, /** imagem espelhada na horizontal e na vertical, em foto e vídeo. Não é keyframe */ flipX: false, flipY: false,
   /** recorte de pessoa, em vídeo ou foto: ligado, e a qualidade da máscara já gerada. Não é keyframe */ cut: false, cutQ: '', ...STAB_DEF, ...LOCK_DEF,
   vol: 1, fi: 0, fo: 0, mute: false, /** modo de canais: '' (estéreo), 'mono' (L+R), 'left' (E em mono), 'right' (D em mono) */ chMode: '', /** quadro congelado: segura o instante freezeT da mídia (sem som, duração livre) */ freeze: false, freezeT: 0, /** o tom muda junto com a velocidade */ vari: false, /** fluxo óptico (Apple Vision, 2× quadros) para câmera lenta fluida */ optFlow: false,
-  /** voz separada pelo Mac: '' deixa o som como está, 'isolate' fica só a voz, 'remove' tira a voz. Não é keyframe */ voice: '', ...FX_DEF, ...GRADE_DEF, ...WHEELS_DEF, ...CHROMA_DEF, ...LAYER_DEF, ...PIN_DEF, ...TM_DEF, ital: false, /** texto em maiúsculas só na tela: o texto guardado não muda */ upper: false, ...MASK_DEF,
+  /** voz separada pelo Mac: '' deixa o som como está, 'isolate' fica só a voz, 'remove' tira a voz. Não é keyframe */ voice: '', ...FX_DEF, ...GRADE_DEF, ...WHEELS_DEF, ...CHROMA_DEF, ...CHECK_DEF, ...LAYER_DEF, ...PIN_DEF, ...TM_DEF, ital: false, /** texto em maiúsculas só na tela: o texto guardado não muda */ upper: false, ...MASK_DEF,
   /** motion blur: ligado, e o obturador (1 = 180°) */ mb: false, mbA: 1,
   /** quadros por segundo da animação (0 = os do projeto). Num aninhado, vale para tudo o que se move dentro. Não é keyframe */ afps: 0,
   /** tremor: no clipe, soma na posição e na rotação; na camada de efeito, vai para os elementos das pistas de baixo. skI, skS, skX, skY e skR aceitam keyframe */
@@ -475,7 +478,8 @@ function normLook(p: any) {
   p.ckOn = !!p.ckOn;
   if (typeof p.ckCol !== 'string' || !/^#[0-9a-f]{6}$/i.test(p.ckCol)) p.ckCol = '#00b140';
   p.ckSim = clamp(numOr(p.ckSim, .35), 0, 1); p.ckSm = clamp(numOr(p.ckSm, .15), 0, 1); p.ckSp = clamp(numOr(p.ckSp, .5), 0, 1);
-  p.optFlow = !!p.optFlow;
+  p.chk = normCheck(p.chk); p.chkMix = clamp(numOr(p.chkMix, 1), 0, 1);
+  p.optFlow = !!p.optFlow; p.flipX = !!p.flipX; p.flipY = !!p.flipY;
   p.freeze = !!p.freeze; p.freezeT = Math.max(0, numOr(p.freezeT, 0));
   p.chMode = p.chMode === 'mono' || p.chMode === 'left' || p.chMode === 'right' ? p.chMode : '';
   p.txLoop = typeof p.txLoop === 'string' ? p.txLoop : '';
@@ -807,6 +811,16 @@ export function cropPlace(fit: string, boxW: number, boxH: number, srcW: number,
   else { const sx = bw / (sw * cw), sy = bh / (sh * ch), s = fit === 'contain' ? Math.min(sx, sy) : Math.max(sx, sy); fw = sw * s; fh = sh * s }
   const winW = fw * cw, winH = fh * ch;
   return { w: fw, h: fh, x: (bw - winW) / 2 - u0 * fw, y: (bh - winH) / 2 - v0 * fh };
+}
+/** espelha a imagem em volta do centro do lugar dela (cropPlace), como matriz a b c d e f. null: nada a espelhar. O recorte vale para os lados já vistos na tela */
+export function flipAt(p: Record<string, any>, b: { x: number; y: number; w: number; h: number }): [number, number, number, number, number, number] | null {
+  return p.flipX || p.flipY ? [p.flipX ? -1 : 1, 0, 0, p.flipY ? -1 : 1, p.flipX ? 2 * b.x + b.w : 0, p.flipY ? 2 * b.y + b.h : 0] : null;
+}
+/** vira o clipe de mídia: a imagem, e com ela o recorte e a máscara, que continuam sobre a mesma parte. Posição e giro do clipe não mudam */
+export function flipClip(c: Clip, k: 'flipX' | 'flipY') {
+  const p = c.p, x = k === 'flipX', [a, b] = x ? ['crL', 'crR'] : ['crT', 'crB']; p[k] = !p[k]; [p[a], p[b]] = [p[b], p[a]];
+  if (!p.mask) return; for (const m of [x ? 'mX' : 'mY', 'mRot']) { p[m] = -p[m] || 0; for (const q of c.kf[m] || []) q.v = -q.v || 0 }
+  if (p.mPath) p.mPath = mapPath(p.mPath, (u, v) => x ? [1 - u, v] : [u, 1 - v]);
 }
 /** há solo nesta timeline, e não é na pista deste clipe */
 export const unsolo = (S: { vt: TrackMeta[]; at: TrackMeta[] }, c: Clip) => !(isA(c) ? S.at : S.vt)?.[c.track]?.solo && !!(S.vt?.some(m => m?.solo) || S.at?.some(m => m?.solo));

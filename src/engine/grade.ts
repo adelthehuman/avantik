@@ -1,14 +1,15 @@
 // Cor: LUT de HDR, ajustes e LUT do usuário num único shader, o mesmo na prévia e na exportação.
 import type { Clip } from './model';
 import { clamp, kv, GRADE_DEF, WHEEL_KEYS } from './model';
+import { Baked, bake } from './checker';
 import { AvantikError } from '../errors';
 
 export interface Cube { n: number; data: Float32Array; min: number[]; max: number[] }
 export interface WheelLGG { lift: [number, number, number]; gamma: [number, number, number]; gain: [number, number, number]; active: boolean }
-export interface Grade { exp: number; con: number; temp: number; tint: number; hi: number; sh: number; sat: number; mix: number; ckOn: number; ckR: number; ckG: number; ckB: number; ckSim: number; ckSm: number; ckSp: number; wOn: number; wLift: [number, number, number]; wGam: [number, number, number]; wGain: [number, number, number] }
+export interface Grade { exp: number; con: number; temp: number; tint: number; hi: number; sh: number; sat: number; mix: number; ckOn: number; ckR: number; ckG: number; ckB: number; ckSim: number; ckSm: number; ckSp: number; wOn: number; wLift: [number, number, number]; wGam: [number, number, number]; wGain: [number, number, number]; /** correção pela cartela de cor (checker.ts) e quanto dela vale */ chk: Baked | null; chkId: number; chkMix: number }
 export const GKEYS = Object.keys(GRADE_DEF).filter(k => k !== 'lut' && k !== 'lutMix');
 export const hasWheels = (c: Clip) => WHEEL_KEYS.some(k => Math.abs(+c.p[k] || 0) > 1e-4 || !!c.kf[k]?.length);
-export const isGraded = (c: Clip) => (c.type === 'video' || c.type === 'image') && (!!c.p.lut || !!c.p.ckOn || hasWheels(c) || GKEYS.some(k => c.p[k] || c.kf[k]?.length));
+export const isGraded = (c: Clip) => (c.type === 'video' || c.type === 'image') && (!!c.p.lut || !!c.p.chk || !!c.p.ckOn || hasWheels(c) || GKEYS.some(k => c.p[k] || c.kf[k]?.length));
 
 const SQRT3 = Math.sqrt(3), SQRT3_2 = SQRT3 * 0.5;
 /** converte a posição (px, py) no disco unitário da roda (R=-120°, G=0°, B=+120°) em deslocamento RGB de soma zero */
@@ -59,12 +60,13 @@ export const gradeAt = (c: Clip, lt: number): Grade => {
   const [ckR, ckG, ckB] = hexRgb(c.p.ckCol);
   const wp: Record<string, number> = {};
   for (const k of WHEEL_KEYS) wp[k] = +kv(c, k, lt) || 0;
-  const wh = wheelsFrom(wp);
+  const wh = wheelsFrom(wp), chk = c.p.chk ? bake(c.p.chk) : null;
   return {
     exp: kv(c, 'gExp', lt), con: kv(c, 'gCon', lt), temp: kv(c, 'gTemp', lt), tint: kv(c, 'gTint', lt),
     hi: kv(c, 'gHi', lt), sh: kv(c, 'gSh', lt), sat: kv(c, 'gSat', lt), mix: kv(c, 'lutMix', lt),
     ckOn: c.p.ckOn ? 1 : 0, ckR, ckG, ckB, ckSim: clamp(+kv(c, 'ckSim', lt) || 0, 0, 1), ckSm: clamp(+kv(c, 'ckSm', lt) || 0, 0, 1), ckSp: clamp(+kv(c, 'ckSp', lt) || 0, 0, 1),
     wOn: wh.active ? 1 : 0, wLift: wh.lift, wGam: wh.gamma, wGain: wh.gain,
+    chk, chkId: chk?.id || 0, chkMix: clamp(+kv(c, 'chkMix', lt), 0, 1),
   };
 };
 /** mesma conta YCbCr + supressão de vazamento do shader, para conferências fora da GPU */
@@ -109,8 +111,8 @@ in vec2 p;out vec2 u;void main(){u=vec2(p.x*.5+.5,.5-p.y*.5);gl_Position=vec4(p,
 /** raw: RGB de 16 bits por canal. yuv: os planos do decodificador (NV12 ou P010), convertidos aqui mesmo. */
 const FS = (raw: boolean, yuv = false) => `#version 300 es
 precision highp float;precision highp int;precision highp sampler3D;precision highp usampler2D;
-in vec2 u;out vec4 o;uniform ${raw || yuv ? 'usampler2D' : 'sampler2D'} src;${yuv ? 'uniform usampler2D uvs;uniform vec4 ycc;uniform vec3 rng;vec2 C(ivec2 p,ivec2 m){return vec2(texelFetch(uvs,clamp(p,ivec2(0),m),0).rg);}' : ''}uniform sampler3D hl,ul;uniform int rot,hdr,useU;uniform vec2 step_;uniform int taps;
-uniform float hn,un,ex,con,hi,sh,sat,mx,ckSim,ckSm,ckSp;uniform int ckOn,wOn;uniform vec3 wb,umin,umax,ckCol,wLift,wGam,wGain;
+in vec2 u;out vec4 o;uniform ${raw || yuv ? 'usampler2D' : 'sampler2D'} src;${yuv ? 'uniform usampler2D uvs;uniform vec4 ycc;uniform vec3 rng;vec2 C(ivec2 p,ivec2 m){return vec2(texelFetch(uvs,clamp(p,ivec2(0),m),0).rg);}' : ''}uniform sampler3D hl,ul,cl;uniform int rot,hdr,useU;uniform vec2 step_;uniform int taps;
+uniform float hn,un,cn,cm,ex,con,hi,sh,sat,mx,ckSim,ckSm,ckSp;uniform int ckOn,wOn;uniform vec3 wb,umin,umax,ckCol,wLift,wGam,wGain;
 #define TET(F) vec3 F(vec3 c){c=clamp(c,0.,1.)*(N-1.);vec3 b=min(floor(c),N-2.),f=c-b;ivec3 i=ivec3(b);vec3 a=T(0,0,0),h=T(1,1,1);\\
 if(f.r>f.g){if(f.g>f.b)return (1.-f.r)*a+(f.r-f.g)*T(1,0,0)+(f.g-f.b)*T(1,1,0)+f.b*h;if(f.r>f.b)return (1.-f.r)*a+(f.r-f.b)*T(1,0,0)+(f.b-f.g)*T(1,0,1)+f.g*h;return (1.-f.b)*a+(f.b-f.r)*T(0,0,1)+(f.r-f.g)*T(1,0,1)+f.g*h;}\\
 if(f.b>f.g)return (1.-f.b)*a+(f.b-f.g)*T(0,0,1)+(f.g-f.r)*T(0,1,1)+f.r*h;if(f.b>f.r)return (1.-f.g)*a+(f.g-f.b)*T(0,1,0)+(f.b-f.r)*T(0,1,1)+f.r*h;return (1.-f.g)*a+(f.g-f.r)*T(0,1,0)+(f.r-f.b)*T(1,1,0)+f.b*h;}
@@ -122,6 +124,11 @@ TET(hdrLut)
 #define N un
 #define T(x,y,z) texelFetch(ul,i+ivec3(x,y,z),0).rgb
 TET(userLut)
+#undef N
+#undef T
+#define N cn
+#define T(x,y,z) texelFetch(cl,i+ivec3(x,y,z),0).rgb
+TET(chart)
 const vec3 LW=vec3(.2126,.7152,.0722);
 vec2 cbcr(vec3 c){return vec2(-.168736*c.r-.331264*c.g+.5*c.b,.5*c.r-.418688*c.g-.081312*c.b);}
 vec3 hlgIn(vec3 e){return mix((exp((e-.55991073)/.17883277)+.28466892)/12.,e*e/3.,lessThanEqual(e,vec3(.5)));}
@@ -138,8 +145,8 @@ ${yuv ? ` vec2 q=rot==1?vec2(u.y,1.-u.x):rot==2?1.-u:rot==3?vec2(1.-u.y,u.x):u;i
     : ` vec2 q=rot==1?vec2(u.y,1.-u.x):rot==2?1.-u:rot==3?vec2(1.-u.y,u.x):u;vec4 c=vec4(0);float W=0.;
  for(int j=0;j<taps;j++)for(int i=0;i<taps;i++){vec4 v=texture(src,q+((vec2(i,j)+.5)/float(taps)-.5)*step_);c+=vec4(v.rgb*v.a,v.a);W+=1.;}c/=W;if(c.a>0.)c.rgb/=c.a;`}
  vec3 x=clamp(c.rgb,0.,1.);bool lin=ex!=0.||wb!=vec3(1.);vec3 g=wb*exp2(ex);
- if(hdr>0){if(lin)x=hdr==1?hlgOut(min(hlgIn(x)*g,1.)):pqOut(min(pqIn(x)*g,1.));x=hdrLut(x);}
- else if(lin)x=pow(clamp(gain(pow(x,vec3(2.2)),g),0.,1.),vec3(1./2.2));
+ if(hdr>0){if(lin)x=hdr==1?hlgOut(min(hlgIn(x)*g,1.)):pqOut(min(pqIn(x)*g,1.));x=hdrLut(x);if(cm>0.)x=mix(x,chart(x),cm);}
+ else{if(cm>0.)x=mix(x,chart(x),cm);if(lin)x=pow(clamp(gain(pow(x,vec3(2.2)),g),0.,1.),vec3(1./2.2));}
  if(ckOn>0){vec2 kcc=cbcr(ckCol),pcc=cbcr(x);float d=distance(pcc,kcc),t0=ckSim*.55,t1=t0+max(.001,ckSm*.35);c.a*=smoothstep(t0,t1,d);if(ckSp>0.&&length(kcc)>1e-4){float sp=1.-smoothstep(t0,t1+.22*ckSp,d);x=mix(x,vec3(dot(x,LW)),clamp(sp*ckSp,0.,1.));}}
  if(con>0.)x=mix(x,x*x*(3.-2.*x),con);else if(con<0.)x=mix(x,.25+x*.5,-con);
  if(wOn>0)x=pow(clamp(x*wGain+wLift*(1.-x),0.,1.),wGam);
@@ -177,7 +184,7 @@ export class Painter {
     const gl = this.gl; if (this.lost) return null;
     if (this.cv.width !== o.w || this.cv.height !== o.h) { this.cv.width = o.w; this.cv.height = o.h } gl.viewport(0, 0, o.w, o.h);
     const raw = 'data' in src, yuv = 'yuv' in src, { P, u } = this.pr[yuv ? 2 : raw ? 1 : 0], none = [...this.cubes.keys()][0], g = o.grade, hdr = o.hdr && o.hdrLut ? (o.hdr === 'hlg' ? 1 : 2) : 0;
-    this.cube(hdr ? o.hdrLut! : none, 1); this.cube(o.lut || none, 2); gl.useProgram(P); gl.activeTexture(gl.TEXTURE0);
+    this.cube(hdr ? o.hdrLut! : none, 1); this.cube(o.lut || none, 2); this.cube(g?.chk?.cube || none, 4); gl.useProgram(P); gl.activeTexture(gl.TEXTURE0);
     if (yuv) {
       const { w, h, full } = src, d = src.yuv, deep = d instanceof Uint16Array, T = deep ? gl.UNSIGNED_SHORT : gl.UNSIGNED_BYTE, m = deep ? 256 : 1, [kr, kb] = KRB[src.matrix] || KRB.bt709; // P010: os 10 bits ficam no alto dos 16
       gl.bindTexture(gl.TEXTURE_2D, this.raw); gl.texImage2D(gl.TEXTURE_2D, 0, deep ? gl.R16UI : gl.R8UI, w, h, 0, gl.RED_INTEGER, T, d, 0);
@@ -186,7 +193,7 @@ export class Painter {
     } else if (raw) { gl.bindTexture(gl.TEXTURE_2D, this.raw); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16UI, src.w, src.h, 0, gl.RGBA_INTEGER, gl.UNSIGNED_SHORT, src.data) }
     else { gl.bindTexture(gl.TEXTURE_2D, this.tex); if (o.deep) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, gl.RGBA, gl.HALF_FLOAT, src as any); else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, src as any) }
     const side = (o.rot || 0) % 2 === 1, rx = o.sw / (side ? o.h : o.w), ry = o.sh / (side ? o.w : o.h), r = Math.max(rx, ry); // sw/sh: tamanho no arquivo, antes de girar
-    gl.uniform1i(u('src'), 0); gl.uniform1i(u('hl'), 1); gl.uniform1i(u('ul'), 2); gl.uniform1i(u('rot'), o.rot || 0); gl.uniform1i(u('hdr'), hdr); gl.uniform1i(u('useU'), o.lut ? 1 : 0);
+    gl.uniform1i(u('src'), 0); gl.uniform1i(u('hl'), 1); gl.uniform1i(u('ul'), 2); gl.uniform1i(u('cl'), 4); gl.uniform1f(u('cn'), g?.chk?.cube.n || 2); gl.uniform1f(u('cm'), g?.chk ? g.chkMix : 0); gl.uniform1i(u('rot'), o.rot || 0); gl.uniform1i(u('hdr'), hdr); gl.uniform1i(u('useU'), o.lut ? 1 : 0);
     gl.uniform1i(u('taps'), r > 1.01 ? Math.min(4, Math.max(2, Math.ceil(r / 2))) : 1); gl.uniform2f(u('step_'), Math.max(1, rx) / o.sw, Math.max(1, ry) / o.sh);
     gl.uniform1f(u('hn'), hdr ? o.hdrLut!.n : 2); gl.uniform1f(u('un'), o.lut?.n || 2); gl.uniform3fv(u('umin'), o.lut?.min || [0, 0, 0]); gl.uniform3fv(u('umax'), o.lut?.max || [1, 1, 1]);
     gl.uniform1f(u('ex'), g?.exp || 0); gl.uniform1f(u('con'), g?.con || 0); gl.uniform1f(u('hi'), g?.hi || 0); gl.uniform1f(u('sh'), g?.sh || 0); gl.uniform1f(u('sat'), g?.sat || 0); gl.uniform1f(u('mx'), g ? g.mix : 1); gl.uniform3fv(u('wb'), g && (g.temp || g.tint) ? whiteBal(g) : [1, 1, 1]);

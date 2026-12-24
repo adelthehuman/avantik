@@ -2,7 +2,7 @@
 import { Engine } from '../engine/engine';
 import {
   Clip, Project, Key, ANIM, BASE, FX_DEF, GRADE_DEF, WHEELS_DEF, WHEEL_KEYS, PIN_DEF, PIN_KEYS, TM_MODES, TPATH_MODES, TPATH_DEF, REP_DEF, CHROMA_DEF, LAYER_DEF, TEXT_ANIM_DEF, TYPES, PRESETS, EASES, SHAPES,
-  isA, trackMeta, TrackMeta, mk, normProject, kv, raw, total, nextTimelineEvent, byId, isDesc, isMedia, isVisual, topOf, flat, span, NEST_MAX, homAp, homInv, homMul, compose, inv, clamp, f3, r2, uid, parseCSV, align, onFrame, rate, SPEED, srcAt, srcSpan, hasRamp, heldT, rampIntegral, rampRange, sliceRamp, TRANS,
+  isA, trackMeta, TrackMeta, mk, normProject, kv, raw, total, nextTimelineEvent, byId, isDesc, isMedia, flipClip, isVisual, topOf, flat, span, NEST_MAX, homAp, homInv, homMul, compose, inv, clamp, f3, r2, uid, parseCSV, align, onFrame, rate, SPEED, srcAt, srcSpan, hasRamp, heldT, rampIntegral, rampRange, sliceRamp, TRANS,
   COLOR, setEase, cleanName, CutQ, capsUp, findCaps, transHold, marked, unsolo, ltAtSrc,
   dropEmptyTracks, fixedTrack, moveMattes,
 } from '../engine/model';
@@ -22,6 +22,7 @@ import { makeMarks } from './marks';
 import { makeRhythm } from './rhythm';
 import { makeMaster } from './master';
 import { makePath } from './path';
+import { makeChecker } from './checker';
 import { makeSteady } from './steady';
 import { stabAt } from '../engine/stab';
 import { makeMulticam } from './multicam';
@@ -45,7 +46,7 @@ import { VideoHost, Vid, config } from './player';
 import { Reel } from './reel';
 import * as fonts from './fonts';
 import { maskBox, usesBlur } from '../engine/motion';
-import { Box, follow as followFace, followKeys, unseed, keysFor, maskBoxIn, Plan, screenBox, Seen, shared, spotIn, startAt, steady, tilted, TRACKED, under as videoUnder } from '../engine/track';
+import { Box, follow as followFace, followKeys, unseed, keysFor, maskBoxIn, Plan, screenBox, clipToFile, fileToClip, Seen, shared, spotIn, startAt, steady, tilted, TRACKED, under as videoUnder } from '../engine/track';
 import { aimCounter, canShake, countText, shakeOffset } from '../engine/count';
 import { captionClipName, groupCaptionWords, mapClipWords, TEXT_COMBOS, TEXT_LOOPS, TEXT_ONLY_PRESETS, WORD_ANIMS, type TimedWord } from '../engine/textanim';
 import { normPath, parsePath, mapPath, Sub } from '../engine/path';
@@ -600,9 +601,9 @@ function updOverlay() {
   const pinPts = ip ? pinWorldPts(c!) : null;
   const pinSvg = pinPts ? `<polygon points="${pinPts.map(([x, y]) => `${(x * ks).toFixed(1)},${(y * ks).toFixed(1)}`).join(' ')}" fill="none" stroke="#ffffff" stroke-opacity="0.7" stroke-width="3" stroke-dasharray="6 4"/><polygon points="${pinPts.map(([x, y]) => `${(x * ks).toFixed(1)},${(y * ks).toFixed(1)}`).join(' ')}" fill="none" stroke="var(--acc)" stroke-width="1.8" stroke-dasharray="6 4"/>`
     + pinPts.map(([x, y], i) => `<circle cx="${(x * ks).toFixed(1)}" cy="${(y * ks).toFixed(1)}" r="9" fill="rgba(16,16,20,.88)" stroke="#ffffff" stroke-width="2"/><circle cx="${(x * ks).toFixed(1)}" cy="${(y * ks).toFixed(1)}" r="5" fill="var(--acc)"/><text x="${(x * ks + 13).toFixed(1)}" y="${(y * ks + 4).toFixed(1)}" fill="#ffffff" stroke="rgba(0,0,0,.85)" stroke-width="3" paint-order="stroke" font-size="11" font-weight="700" font-family="system-ui,sans-serif">${PIN_TAGS[i]}</text>`).join('') : '';
-  const nhAll = nh + pinSvg + (c && picks().length === 1 && !ip && !inMask(c) && !inCrop(c) && !shapes.active() ? mpath.svg(c) : '');
+  const nhAll = nh + pinSvg + (c && picks().length === 1 && !ip && !inMask(c) && !inCrop(c) && !shapes.active() ? mpath.svg(c) : '') + (picks().length === 1 && !shapes.active() ? chart.svg(c) : '');
   if (nhAll !== lastNulls) { lastNulls = nhAll; $('#nulls').innerHTML = nhAll }
-  if (!c || picks().length > 1 || t < c.start || t >= c.start + c.dur || c.type === 'audio' || shapes.active() || ip) { b.hidden = true; return }
+  if (!c || picks().length > 1 || t < c.start || t >= c.start + c.dur || c.type === 'audio' || shapes.active() || ip || chart.on(c)) { b.hidden = true; return }
   const im = inMask(c), ic = inCrop(c); b.classList.toggle('msk', im); b.classList.toggle('crop', ic); b.classList.toggle('round', im && c.p.mask === 'ellipse'); const o: any = im ? maskWorld(c) : world(c); if (!o) { b.hidden = true; return }
   b.hidden = false;
   if (o.H) { // em 3D a moldura acompanha a perspectiva do clipe
@@ -728,6 +729,7 @@ $('#ov').addEventListener('pointerdown', e => {
       if (best >= 0) { if (!lockMsg(pc!)) startPin(e, pc!, best, Pp); return }
     }
   }
+  if (picks().length === 1 && chart.down(e, cur(), Pp)) return;
   if (h) { const c = cur(); if (c && !lockMsg(c)) startXf(e, c, h, Pp); return }
   if (picks().length === 1 && !e.shiftKey && mpath.down(e, cur(), Pp, pt)) return;
   const hits = hitsAt(Pp[0], Pp[1]); let c = hits[0] || null;
@@ -747,7 +749,8 @@ $('#ov').addEventListener('pointermove', e => {
     const pts = pinWorldPts(pc!);
     const near = !!pts?.some(([x, y]) => Math.hypot(x - Pp[0], y - Pp[1]) * ks < 20);
     $('#ov').style.cursor = near ? 'grab' : '';
-  } else { const on = picks().length === 1 && !shapes.active() && !!mpath.hit(cur(), Pp); if (on !== ($('#ov').style.cursor === 'grab')) $('#ov').style.cursor = on ? 'grab' : '' }
+  } else if (picks().length === 1 && chart.on(pc)) $('#ov').style.cursor = chart.hit(pc, Pp) >= 0 ? 'grab' : 'default';
+  else { const on = picks().length === 1 && !shapes.active() && !!mpath.hit(cur(), Pp); if (on !== ($('#ov').style.cursor !== '')) $('#ov').style.cursor = on ? 'grab' : '' }
 });
 $('#ov').addEventListener('dblclick', e => {
   const Pp = pt(e as PointerEvent); if (shapes.dbl(Pp)) return;
@@ -957,7 +960,7 @@ function trimTo(side: 'q' | 'w') {
 }
 // ---------- aninhados ----------
 /** troca a timeline aberta, sem virar um passo do desfazer */
-function swap(at: number, id: string | null = null) { sel = id; multi = new Set(id ? [id] : []); maskEd = null; cropEd = null; pinEd = null; last = snap(); eng.build(P); fit(); renderAll(); setTime(clamp(Math.round(at * P.fps) / P.fps, 0, total(P))); autosave(); updBtns() }
+function swap(at: number, id: string | null = null) { sel = id; multi = new Set(id ? [id] : []); maskEd = null; cropEd = null; pinEd = null; chart.stop(); last = snap(); eng.build(P); fit(); renderAll(); setTime(clamp(Math.round(at * P.fps) / P.fps, 0, total(P))); autosave(); updBtns() }
 const leave = () => { if (playing) pause(); shapes.stop(); commit() };
 function openNest(c: Clip) { leave(); const at = t - c.start + (c.srcIn || 0); if (!nst.open(c)) { toast(`Nests can go ${NEST_MAX} levels deep at most`); return } swap(at) }
 /** volta n níveis, com a playhead no mesmo instante do vídeo */
@@ -1030,7 +1033,7 @@ function del(ripple: boolean) {
 }
 function select(id: string | null) { selectMany(id ? [id] : []) }
 function selectMany(ids: string[], main: string | null = ids[ids.length - 1] || null) {
-  sel = main; multi = new Set(ids); if (maskEd !== main) maskEd = null; if (cropEd !== main) cropEd = null; if (pinEd !== main) pinEd = null; if (shapes.editingId() && (ids.length !== 1 || shapes.editingId() !== main)) shapes.stop();
+  sel = main; multi = new Set(ids); if (maskEd !== main) maskEd = null; if (cropEd !== main) cropEd = null; if (pinEd !== main) pinEd = null; if (!chart.open(main)) chart.stop(); if (shapes.editingId() && (ids.length !== 1 || shapes.editingId() !== main)) shapes.stop();
   renderInsp(); for (const el of $$('.tc')) el.classList.toggle('sel', isSel(el.dataset.id!)); updOverlay(); graph.sync(); caps.sync(); script.sync();
 }
 /** ⇧ ou ⌘ + clique: põe ou tira um clipe da seleção */
@@ -1603,7 +1606,7 @@ const kb = (p: string, l: string) => `<button class="kb" data-k="${p}" aria-labe
 const RANGE: Record<string, (c: Clip) => [number, number]> = {
   x: c => c.parent ? [-P.W, P.W] : [0, P.W], y: c => c.parent ? [-P.H, P.H] : [0, P.H], w: () => [1, P.W * 1.5], h: () => [1, P.H * 1.5], size: () => [8, 500], rot: () => [-180, 180], scale: () => [0, 3], op: () => [0, 100],
   rx: () => [-180, 180], ry: () => [-180, 180], z: () => [-2000, 1000], persp: () => [200, 4000], th: () => [0, 200], thBev: () => [0, 30], ls: () => [-20, 60], ang: () => [0, 360], rad: c => [0, Math.max(1, Math.round(Math.min(c.p.w, c.p.h) / 2))], sw: () => [0, 60],
-  lutMix: () => [0, 100], gExp: () => [-3, 3], gCon: () => [-100, 100], gHi: () => [-100, 100], gSh: () => [-100, 100], gTemp: () => [-100, 100], gTint: () => [-100, 100], gSat: () => [-100, 100],
+  chkMix: () => [0, 100], lutMix: () => [0, 100], gExp: () => [-3, 3], gCon: () => [-100, 100], gHi: () => [-100, 100], gSh: () => [-100, 100], gTemp: () => [-100, 100], gTint: () => [-100, 100], gSat: () => [-100, 100],
   ckSim: () => [0, 100], ckSm: () => [0, 100], ckSp: () => [0, 100],
   vol: () => [0, 200], fi: c => [0, Math.min(10, c.dur)], fo: c => [0, Math.min(10, c.dur)], cT: () => [-60, 0], cR: () => [1, 20], cA: () => [0, 200], cL: () => [10, 1000], cK: () => [0, 30], cM: () => [0, 24],
   rvMix: () => [0, 100], rvRoom: () => [0, 100], rvDecay: () => [.05, 8], rvDamp: () => [0, 100], dsDrive: () => [0, 100], dsTone: () => [0, 100], dsMix: () => [0, 100],
@@ -1626,7 +1629,7 @@ const chk = (p: string, l: string) => `<label class="f w"><span>${l}</span><inpu
 const sel_ = (p: string, l: string, o: Record<string, string>, v: any) => `<div class="f w"><label for="i_${p}">${l}</label><select id="i_${p}" data-p="${p}">${opt(o, v)}</select></div>`;
 const sec = (title: string, body: string, open = true) => body ? `<details class="sec" data-sec="${esc(title)}"${open ? ' open' : ''}><summary>${title}</summary>${body}</details>` : '';
 const BLENDS: Record<string, string> = { normal: 'Normal', multiply: 'Multiply', screen: 'Screen', overlay: 'Overlay', darken: 'Darken', lighten: 'Lighten', 'color-dodge': 'Color dodge', 'color-burn': 'Color burn', 'soft-light': 'Soft light', 'hard-light': 'Hard light', difference: 'Difference', exclusion: 'Exclusion', hue: 'Hue', saturation: 'Saturation', color: 'Color', luminosity: 'Luminosity' };
-const openSecs = new Set(['Master audio', 'Stabilization', 'Lock on', 'Transform', 'Timer', 'Film', 'Fill', 'Shadow', 'Text', 'Text animation', 'In and out animation', 'Audio', 'Media', 'Person', 'Color wheels', 'Color and LUT', 'Chroma key', '3D', 'Equalizer', 'Compressor', 'Reverb', 'Distortion', 'Layer effects', 'Area', 'Mask', 'Motion blur', 'Transition', 'Data (CSV)']);
+const openSecs = new Set(['Master audio', 'Stabilization', 'Lock on', 'Transform', 'Timer', 'Film', 'Fill', 'Shadow', 'Text', 'Text animation', 'In and out animation', 'Audio', 'Media', 'Person', 'Color checker', 'Color wheels', 'Color and LUT', 'Chroma key', '3D', 'Equalizer', 'Compressor', 'Reverb', 'Distortion', 'Layer effects', 'Area', 'Mask', 'Motion blur', 'Transition', 'Data (CSV)']);
 /** abas do painel: a escolhida vale para os próximos clipes que também a tenham */
 let tab = 'ctl';
 const TABS: [string, string][] = [['ctl', 'Controls'], ['col', 'Color'], ['fx', 'Effects'], ['au', 'Audio']];
@@ -1657,6 +1660,9 @@ function rampTo(c: Clip, normCurve: Key[] | null) {
   follow(); graph.sync(); ramp.draw();
 }
 
+const flipRow = (c: Clip) => `<div class="f w"><label>Flip</label><div class="acts sm flips"><button type="button" data-flip="flipX" aria-pressed="${!!c.p.flipX}" title="Mirror the picture left to right">Horizontal</button><button type="button" data-flip="flipY" aria-pressed="${!!c.p.flipY}" title="Turn the picture upside down">Vertical</button></div></div>`;
+/** quem dá o estado dos botões Flip: o clipe principal, ou a primeira mídia da seleção */
+const flipLead = () => { const c = cur(), L = picks().filter(isMedia), F = L.filter(o => !locked(o)); return c && F.includes(c) ? c : F[0] || L[0]; };
 const txtIn = (p: string, l: string) => `<div class="f w"><label for="i_${p}">${l}</label><input id="i_${p}" data-p="${p}" maxlength="32" spellcheck="false" autocomplete="off"></div>`;
 function counterBody(c: Clip) {
   const hint = '<p class="hint">The number replaces the text while this is on. Font, size, color and alignment stay. Times are seconds from the start of this clip.</p>';
@@ -1732,7 +1738,7 @@ function textAnimBody(c: Clip, pres: Record<string, string>) {
 function renderInsp() {
   const I = $('#insp'), c = cur(); updMB();
   if (!c) { renderProject(); return }
-  const many = picks().length; if (many > 1) { I.dataset.at = ''; I.innerHTML = `<h3>${many} clips selected</h3><p class="hint">Drag any of them to move them all, on the timeline or on the preview. ⇧ click adds or removes a clip.</p>${picks().some(canSpeed) ? speedHTML(picks().filter(canSpeed)) : ''}<div class="acts"><button id="idup">Duplicate forward</button><button id="idupl">Duplicate to layer</button><button id="idel">Delete</button></div>`; return }
+  const many = picks().length; if (many > 1) { I.dataset.at = ''; I.innerHTML = `<h3>${many} clips selected</h3><p class="hint">Drag any of them to move them all, on the timeline or on the preview. ⇧ click adds or removes a clip.</p>${picks().some(canSpeed) ? speedHTML(picks().filter(canSpeed)) : ''}${flipLead() ? flipRow(flipLead()!) : ''}<div class="acts"><button id="idup">Duplicate forward</button><button id="idupl">Duplicate to layer</button><button id="idel">Delete</button></div>`; return }
   const tx = c.type === 'text', md = isMedia(c), au = c.type === 'audio', nu = c.type === 'null', shp = SHAPES.has(c.type), ne = c.type === 'nest', same = ne ? nst.count(c.nest!) : 0;
   const pres = Object.fromEntries(Object.entries(PRESETS).filter(([k]) => c.type === 'fx' ? ['none', 'fade', 'blurIn', 'wipe', 'pop'].includes(k) : !TEXT_ONLY_PRESETS.has(k) || tx));
   const parents = [...P.clips].filter(o => o !== c && !isDesc(P, o, c) && o.type !== 'audio' && o.type !== 'fx').sort((a, b) => b.track - a.track);
@@ -1781,7 +1787,8 @@ function renderInsp() {
   if (tx) h += sec('Text animation', textAnimBody(c, pres), openSecs.has('Text animation'));
   if (tx && !c.p.num) h += sec('Counter', counterBody(c), openSecs.has('Counter'));
   if (lay) h += sec('Area', `<p class="hint">The effects change everything on the tracks below, inside this area.</p>` + sel_('area', 'Shape', { rect: 'Rectangle', ellipse: 'Ellipse' }, c.p.area) + num('x', 'X') + num('y', 'Y') + num('w', 'Width') + num('h', 'Height') + num('rot', 'Rotation') + (c.p.area === 'ellipse' ? '' : num('rad', 'Corners')) + '<div class="acts sm"><button id="lfull">Cover the whole frame</button></div>', openSecs.has('Area'));
-  else if (!au) h += sec('Transform', num('x', 'X') + num('y', 'Y') + (tx ? num('size', 'Size') : ne ? '' : num('w', 'Width') + num('h', 'Height')) + num('rot', 'Rotation') + num('scale', 'Scale', .05) + (nu ? '' : num('op', 'Opacity %', 1, 100)), openSecs.has('Transform'));
+  else if (!au) h += sec('Transform', num('x', 'X') + num('y', 'Y') + (tx ? num('size', 'Size') : ne ? '' : num('w', 'Width') + num('h', 'Height')) + num('rot', 'Rotation') + num('scale', 'Scale', .05) + (nu ? '' : num('op', 'Opacity %', 1, 100))
+    + (md ? flipRow(c) : ''), openSecs.has('Transform'));
   if (shp || tx) h += sec('Fill', `${sel_('ftype', 'Type', { solid: 'Solid color', linear: 'Linear gradient', radial: 'Radial gradient', conic: 'Conic gradient' }, c.p.ftype)}
     ${col('fill', c.p.ftype === 'solid' ? 'Color' : 'Color 1')}${c.p.ftype !== 'solid' ? (c.p.use3 ? col('fill3', 'Middle color') : '') + col('fill2', c.p.use3 ? 'End color' : 'Color 2') + chk('use3', 'Three colors') : ''}${['linear', 'conic'].includes(c.p.ftype) ? num('ang', 'Angle') : ''}
     ${c.type === 'path' ? chk('nofill', 'Outline only') + `<label class="f w"><span>Closed shape</span><input type="checkbox" data-closed${(c.p.path || []).every((q: any) => q.c) ? ' checked' : ''}></label>` : ''}
@@ -1845,6 +1852,7 @@ function renderInsp() {
       + (nu ? '<p class="hint">Parent clips to this null, then turn it or push it in: it works like a camera.</p>' : ne ? '' : num('th', 'Thickness', 1, 1, false) + num('thBev', 'Bevel', .5, 1, false) + col('thC', 'Side color', false) + (shp || tx ? '<div class="acts sm" style="margin-top:0"><button type="button" id="thmatch">Match fill color</button></div>' : '')), openSecs.has('3D'));
   }
   T.ctl += h; h = '';
+  if (md) h += sec('Color checker', chart.html(c, num), openSecs.has('Color checker'));
   if (md || lay) {
     const ltNow = t - c.start, inClip = ltNow >= 0 && ltNow <= c.dur;
     const kfHas = WHEEL_KEYS.some(k => !!c.kf[k]?.length);
@@ -2368,6 +2376,8 @@ $('#insp').addEventListener('change', e => {
     (c.proc ||= []).push(item); openSecs.add('Procedural animation'); eng.touch(c); commit(); renderInsp(); updOverlay();
     previewSpan(c.start, Math.min(c.start + c.dur, c.start + 2.5)); return;
   }
+  if (el.id === 'chktone') return; // o clique já fez tudo
+  if (el.id === 'chkind') { chart.pick(el.value); return }
   if (el.id === 'exprp') { exprPick = el.value; renderInsp(); return }
   if (el.dataset.pf || el.id === 'expri') { commit(); renderTL(); return }
   if (el.dataset.fb) { commit(); renderTL(); return }
@@ -2405,6 +2415,11 @@ $('#insp').addEventListener('click', e => {
   if (tg.id === 'crped') { if (inCrop(c)) { cropEd = null; renderInsp(); updOverlay(); return } if (t < c.start || t >= c.start + c.dur) { toast('Put the playhead inside the clip to crop it'); return } shapes.stop(); maskEd = null; pinEd = null; cropEd = c.id; renderInsp(); updOverlay(); return }
   if (tg.id === 'pinzero') { if (lockMsg(c)) return; for (const q of PIN_KEYS) { delete c.kf[q]; c.p[q] = (PIN_DEF as any)[q] } eng.touch(c); commit(); renderTL(); renderInsp(); updOverlay(); return }
   if (tg.dataset.repord) { if (lockMsg(c)) return; c.p.repOrder = tg.dataset.repord === 'front' ? 'front' : 'behind'; eng.touch(c); commit(); renderInsp(); draw(); return }
+  if (tg.dataset.flip) {
+    const k = tg.dataset.flip as 'flipX' | 'flipY', lead = flipLead(); if (!lead) return; const to = !lead.p[k], all = picks().filter(isMedia), L = all.filter(o => !locked(o) && !!o.p[k] !== to); // vários escolhidos ficam todos iguais
+    if (all.every(locked)) { lockMsg(all[0]); return }
+    for (const o of L) { flipClip(o, k); eng.touch(o) } commit(); renderInsp(); updOverlay(); draw(); $(`[data-flip="${k}"]`)?.focus(); return
+  }
   if (tg.id === 'tpdraw') { if (!lockMsg(c)) drawOwnTextPath(c); return }
   if (tg.id === 'tpedit') { if (!lockMsg(c) && c.p.tPath === 'custom' && c.p.tPathData) { maskEd = null; cropEd = null; pinEd = null; shapes.editTextPath(c) } return }
   if (tg.id === 'tpzero') { if (lockMsg(c)) return; delete c.kf.tPathOff; delete c.kf.tPathBend; Object.assign(c.p, TPATH_DEF); eng.touch(c); commit(); renderTL(); renderInsp(); updOverlay(); return }
@@ -2477,6 +2492,7 @@ $('#insp').addEventListener('click', e => {
   if (tg.id === 'camopen') { cams.show(true); return }
   if (tg.id === 'stabgo') { void stabs.start(c); return }
   if (tg.id === 'stabno') { stabs.stop(); return }
+  if (tg.id.startsWith('chk') && chart.click(tg.id, c)) return;
   if (tg.id === 'lkgo') { void stabs.lock(c); return }
   if (tg.id === 'lkoff') { if (lockMsg(c)) return; delete c.lockOn; commit(); eng.syncMedia(t, playing); draw(); renderInsp(); return }
   if (tg.id === 'staboff') { if (lockMsg(c)) return; c.p.stab = 0; eng.touch(c); commit(); renderInsp(); return }
@@ -4273,6 +4289,16 @@ const stabs = makeSteady({
     const b = await pickBox(); if (!b) return null; if (!on() || !P.clips.includes(c)) return null; const q = screenBox(P, c, b, t); return q ? { box: q, at: srcAt(c, t - c.start) } : 'Draw the box over the object, inside the video';
   },
 });
+const chart = makeChecker({
+  P: () => P, t: () => t, ks: () => ks, esc, toast, locked: c => lockMsg(c), epoch: () => projectEpoch, point: pt, show: () => renderInsp(), ov: () => updOverlay(), fail: (e, about) => showError(e, 'MED-017', about),
+  toFile: (c, x, y) => { const o: any = world(c); if (!o) return null; const [a, b] = toLocal(o, x, y); return clipToFile(P, c, a, b, t) }, toScreen: (c, x, y) => { const o: any = world(c); if (!o) return null; const [a, b] = fileToClip(P, c, x, y, t); return toWorld(o, a, b) as [number, number] },
+  pixels: async c => {
+    if (c.type === 'video') { eng.syncMedia(t, false); return vhost.plain(c) }
+    const u = c.media ? P.media[c.media]?.path ? ready[c.media]?.url : P.media[c.media]?.url : null; if (!u) return null; const im = new Image(); im.src = u; await im.decode(); return vhost.plain(c, im);
+  },
+  clear: () => { if (playing) pause(); shapes.stop(); maskEd = null; cropEd = null; pinEd = null; openSecs.add('Color checker') }, free: () => tab === 'col' && !maskEd && !cropEd && !pinEd && !shapes.active(),
+  done: L => { for (const c of L) eng.touch(c); eng.syncMedia(t, playing); vhost.repaint(); commit(); renderTL(); renderInsp(); draw(); updOverlay() },
+});
 api.onStab((p: number) => { stabs.tell(p); updJobs() });
 const master = makeMaster({
   P: () => P, json: () => JSON.stringify(nst.whole()), epoch: () => projectEpoch, commit, show: () => { if (!cur()) renderInsp() }, toast, fail: e => showError(e, 'AUD-012'), busy: () => job?.state === 'running', jobs: () => updJobs(), mix: j => api.measureMix(j),
@@ -4494,7 +4520,8 @@ addEventListener('keydown', e => {
   }
   if (shapes.key(K)) { e.preventDefault(); return }
   if (K === 'Escape') {
-    if (maskEd) { maskEd = null; renderInsp(); updOverlay() }
+    if (chart.stop()) { renderInsp(); updOverlay() }
+    else if (maskEd) { maskEd = null; renderInsp(); updOverlay() }
     else if (cropEd) { cropEd = null; renderInsp(); updOverlay() }
     else if (pinEd) { pinEd = null; renderInsp(); updOverlay() }
     else if (tool !== 'select') setTool('select');

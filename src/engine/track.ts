@@ -18,8 +18,11 @@ function media(P: Project, v: Clip, t: number) {
 }
 /** a estabilização move a imagem dentro do quadro: as caixas do Vision são do arquivo, e a tela mostra o quadro já corrigido */
 const fixOf = (P: Project, v: Clip, t: number): { F: Fix; ar: number } | null => { const m = P.media[v.media || ''], F = stabAt(m, v, v.p.freeze ? Math.max(0, +v.p.freezeT || 0) : srcAt(v, t - v.start)); return F && { F, ar: stabRatio(m, v) } };
-const seen = (P: Project, v: Clip, b: Box, t: number): Box => { const q = fixOf(P, v, t); if (!q) return b; const [x, y] = stabPoint(q.F, q.ar, b.x, b.y), k = Math.hypot(q.F[0], q.F[1]); return { x, y, w: b.w * k, h: b.h * k } };
-const inFile = (P: Project, v: Clip, b: Box, t: number): Box => { const q = fixOf(P, v, t); if (!q) return b; const [x, y] = unstabPoint(q.F, q.ar, b.x, b.y), k = Math.hypot(q.F[0], q.F[1]); return { x, y, w: b.w / k, h: b.h / k } };
+/** clipe espelhado (flipX, flipY): o arquivo e a tela têm os lados trocados. A conta é a mesma na ida e na volta */
+const flipped = (v: Clip, b: Box): Box => v.p.flipX || v.p.flipY ? { ...b, x: v.p.flipX ? 1 - b.x : b.x, y: v.p.flipY ? 1 - b.y : b.y } : b;
+const seen = (P: Project, v: Clip, b: Box, t: number): Box => flipped(v, fixed(P, v, b, t));
+const fixed = (P: Project, v: Clip, b: Box, t: number): Box => { const q = fixOf(P, v, t); if (!q) return b; const [x, y] = stabPoint(q.F, q.ar, b.x, b.y), k = Math.hypot(q.F[0], q.F[1]); return { x, y, w: b.w * k, h: b.h * k } };
+const inFile = (P: Project, v: Clip, b: Box, t: number): Box => { b = flipped(v, b); const q = fixOf(P, v, t); if (!q) return b; const [x, y] = unstabPoint(q.F, q.ar, b.x, b.y), k = Math.hypot(q.F[0], q.F[1]); return { x, y, w: b.w / k, h: b.h / k } };
 const size = (c: Clip, t: number) => ({ w: Math.max(1, kv(c, 'w', t - c.start)), h: Math.max(1, kv(c, 'h', t - c.start)) });
 
 /** o vídeo que a máscara de c acompanha no instante t: ele mesmo, ou o de cima entre os que estão embaixo dele, de preferência sob a máscara */
@@ -141,6 +144,9 @@ export function screenBox(P: Project, v: Clip, b: { x: number; y: number; width:
   const m = media(P, v, t), o = placeOf(P, v, t), [x, y] = inv(o, b.x, b.y), k = Math.abs(o.scale) || 1e-3, { x: cx, y: cy, w, h } = inFile(P, v, { x: (x - m.x) / m.w, y: (y - m.y) / m.h, w: b.width / k / m.w, h: b.height / k / m.h }, t);
   const x0 = Math.max(0, cx - w / 2), y0 = Math.max(0, cy - h / 2), x1 = Math.min(1, cx + w / 2), y1 = Math.min(1, cy + h / 2); return x1 - x0 < .01 || y1 - y0 < .01 ? null : { x: (x0 + x1) / 2, y: (y0 + y1) / 2, w: x1 - x0, h: y1 - y0 };
 }
+/** ponto dentro do clipe (pixels, a partir do centro dele) como ponto do arquivo (0 a 1), e de volta, com recorte e estabilização */
+export function clipToFile(P: Project, v: Clip, x: number, y: number, t: number): [number, number] { const m = media(P, v, t), q = inFile(P, v, { x: (x - m.x) / m.w, y: (y - m.y) / m.h, w: 0, h: 0 }, t); return [q.x, q.y] }
+export function fileToClip(P: Project, v: Clip, x: number, y: number, t: number): [number, number] { const m = media(P, v, t), q = seen(P, v, { x, y, w: 0, h: 0 }, t); return [m.x + q.x * m.w, m.y + q.y * m.h] }
 /** o centro de c como ponto do arquivo de v */
 export function spotIn(P: Project, v: Clip, c: Clip, t: number): { x: number; y: number } { const m = media(P, v, t), o = placeOf(P, c, t), [x, y] = inv(placeOf(P, v, t), o.x, o.y), q = inFile(P, v, { x: (x - m.x) / m.w, y: (y - m.y) / m.h, w: 0, h: 0 }, t); return { x: q.x, y: q.y } }
 /**

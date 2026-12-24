@@ -1,5 +1,5 @@
 // Confere o rastreamento: escolha do rosto, buracos, cortes, e a conta que leva a caixa do arquivo até a máscara.
-import { Clip, dropEmptyTracks, kv, mk, normProject } from '../src/engine/model';
+import { Clip, dropEmptyTracks, flipClip, kv, mk, normProject } from '../src/engine/model';
 import { Box, Path, boxOn, follow, followKeys, keysFor, screenBox, spotIn, unseed, maskBoxIn, startAt, steady, thin, toClip, under } from '../src/engine/track';
 import { TOOLS, INSTRUCTIONS, Refuse, checkArgs } from '../src/mcp/spec';
 let failed = 0; const ok = (v: unknown, s: string) => { if (!v) { failed++; console.error('falhou: ' + s) } }, near = (a: number, b: number, s: string, e = .2) => ok(Math.abs(a - b) <= e, `${s}: ${a} ≠ ${b}`);
@@ -34,6 +34,15 @@ ok(thin(Array.from({ length: 50 }, (_, i) => ({ t: i, v: i * 2 })), .1).length =
   const sb = screenBox(Q, o, { x: 250, y: 500, width: 100, height: 200 }, 1)!; near(sb.x, .25, 'caixa da tela no arquivo', 1e-9); near(sb.h, .2, 'altura', 1e-9); ok(screenBox(Q, o, { x: -300, y: 0, width: 10, height: 10 }, 1) === null, 'fora do quadro'); tx.parent = null; near(spotIn(Q, o, tx, 1).x, .05, 'ponto do clipe no arquivo', .05);
 }
 { const L = [B(.9, .5), B(.2, .5), B(.3, .5), B(.9, .9), B(.5, .5)]; near(unseed(L, 0)[0]!.x, .1, 'a caixa desenhada sai do começo', 1e-9); near(unseed(L, 3)[3]!.x, .4, 'e do meio', 1e-9); ok(unseed([B(.1, .1)], 0)[0]!.x === .1, 'sozinha, fica') }
+// ---------- clipe espelhado ----------
+{
+  const Q = normProject({ W: 1000, H: 1000, fps: 10 }); Q.media = { m: { w: 1000, h: 1000, kind: 'video', name: 'm', path: '/m', dur: 60 } } as any;
+  const v = mk('video', { start: 0, dur: 4, track: 0, media: 'm', w: 1000, h: 1000, x: 500, y: 500 }, 1000, 1000); Q.clips = [v]; flipClip(v, 'flipX');
+  near(toClip(Q, v, v, B(.2, .3), 1).x, 300, 'o que está à esquerda no arquivo aparece à direita', 1e-6); near(toClip(Q, v, v, B(.2, .3), 1).y, -200, 'a altura fica', 1e-6);
+  near(screenBox(Q, v, { x: 800, y: 300, width: 100, height: 100 }, 1)!.x, .2, 'e de volta para o arquivo', 1e-9); flipClip(v, 'flipY'); near(screenBox(Q, v, { x: 800, y: 300, width: 100, height: 100 }, 1)!.y, .7, 'de cabeça para baixo', 1e-9);
+  Object.assign(v.p, { mask: 'rect', mX: 10, mY: 5, mRot: 20, crL: .1, crR: 0 }); v.kf = { mX: [{ t: 0, v: 4 }, { t: 1, v: -8 }] } as any; const was = JSON.stringify([v.p, v.kf]); flipClip(v, 'flipX');
+  ok(!v.p.flipX && v.p.flipY && v.p.mX === -10 && v.p.mY === 5 && v.p.mRot === -20 && v.p.crR === .1 && v.p.crL === 0 && v.kf.mX[1].v === 8, 'recorte e máscara viram junto'); flipClip(v, 'flipX'); ok(JSON.stringify([v.p, v.kf]) === was, 'duas vezes volta ao começo');
+}
 // ---------- pistas vazias ----------
 {
   const Q = normProject({ tracks: 5, atracks: 3 }), a = mk('rect', { track: 1 }), b = mk('rect', { track: 4, tmTrack: 1, tmMode: 'alpha' }), s = mk('audio', { track: 2 }); Q.clips = [a, b, s]; Q.vt = [{}, {}, { keep: true }, {}, { name: 'x' }]; Q.atracks = 5; s.track = 4;

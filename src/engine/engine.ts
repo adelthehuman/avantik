@@ -7,7 +7,7 @@ import {
   Clip, Project, Xf, EF, easeFn, XF, FILTERS, SHAPES, raw, compose, rgba, usesFilter, polyClip, fillText,
   set3D, topOf, Hom, flat, span, marked, kv, WHEEL_KEYS, PIN_KEYS,
   BASE, MASKK, isMedia, isA, trackMeta, shapePath, byId, FONTS_GOOGLE, FONTQ, clamp, speedAt, srcAt,
-  cropRect, cropPlace, liveSpan, transHold, transAt, holdLt, heldT, halftoneParams, textPathD, repeaterSteps,
+  cropRect, cropPlace, flipAt, liveSpan, transHold, transAt, holdLt, heldT, halftoneParams, textPathD, repeaterSteps,
 } from './model';
 import { pathD } from './path';
 import { bulgeDispMap, cornerPinCSS, hasPin, mosaicDispMap, rippleDispMap, swirlDispMap, turbDispMap } from './pin';
@@ -998,7 +998,7 @@ export class Engine {
         const tspans = lines.map((ln, i) => `<tspan x="${ax.toFixed(1)}" y="${(y0 + i * lineH).toFixed(1)}" dominant-baseline="central">${escXml(ln || ' ')}</tspan>`).join('');
         bodyParts.push(`<g transform="${xf}" opacity="${op.toFixed(4)}"><text font-family="${escXml(sp.font)}, system-ui, sans-serif" font-weight="${sp.weight}"${sp.ital ? ' font-style="italic"' : ''} font-size="${sz.toFixed(2)}" letter-spacing="${ls.toFixed(2)}" text-anchor="${anchor}" fill="${grad.fill}"${sw > 0 ? ` stroke="${stc}" stroke-width="${sw}" paint-order="stroke fill"` : ''}>${tspans}</text></g>`);
       } else if (isMedia(src)) {
-        const sz = this.srcSize(srcE), box = cropPlace(sp.fit || 'cover', w, h, sz.w, sz.h, cropRect(sp));
+        const sz = this.srcSize(srcE), box = cropPlace(sp.fit || 'cover', w, h, sz.w, sz.h, cropRect(sp)), fl = flipAt(sp, box);
         const rad = Math.max(0, this.val(srcE.V, '--rad') || sp.rad || 0);
         let href = '';
         if (srcE.cv && srcE.cv.width > 0 && srcE.cv.height > 0) {
@@ -1015,9 +1015,9 @@ export class Engine {
           if (im?.src) href = im.src;
         }
         if (!href) continue;
-        sigParts.push(`md|${src.id}|${xf}|${w.toFixed(1)},${h.toFixed(1)}|${op.toFixed(3)}|${rad.toFixed(1)}|${box.x.toFixed(1)},${box.y.toFixed(1)},${box.w.toFixed(1)},${box.h.toFixed(1)}|${srcE.cv ? 'cv' : href}`);
+        sigParts.push(`md|${src.id}|${xf}|${w.toFixed(1)},${h.toFixed(1)}|${op.toFixed(3)}|${rad.toFixed(1)}|${box.x.toFixed(1)},${box.y.toFixed(1)},${box.w.toFixed(1)},${box.h.toFixed(1)}|${sp.flipX},${sp.flipY}|${srcE.cv ? 'cv' : href}`);
         defsParts.push(`<clipPath id="${cid}"><rect x="0" y="0" width="${w.toFixed(2)}" height="${h.toFixed(2)}" rx="${rad.toFixed(2)}"/></clipPath>`);
-        bodyParts.push(`<g transform="${xf} translate(${(-w / 2).toFixed(2)} ${(-h / 2).toFixed(2)})" opacity="${op.toFixed(4)}" clip-path="url(#${cid})"><image href="${escXml(href)}" x="${box.x.toFixed(2)}" y="${box.y.toFixed(2)}" width="${box.w.toFixed(2)}" height="${box.h.toFixed(2)}" preserveAspectRatio="none"/></g>`);
+        bodyParts.push(`<g transform="${xf} translate(${(-w / 2).toFixed(2)} ${(-h / 2).toFixed(2)})" opacity="${op.toFixed(4)}" clip-path="url(#${cid})"><image href="${escXml(href)}" x="${box.x.toFixed(2)}" y="${box.y.toFixed(2)}" width="${box.w.toFixed(2)}" height="${box.h.toFixed(2)}"${fl ? ` transform="matrix(${fl.join(' ')})"` : ''} preserveAspectRatio="none"/></g>`);
       }
     }
     const sig = sigParts.join('||');
@@ -1117,12 +1117,12 @@ export class Engine {
   /** põe a mídia inteira dentro da caixa, do mesmo jeito na prévia e na exportação */
   private place(e: Entry) {
     const c = e.c, w = Math.max(1, this.val(e.V, 'width')), h = Math.max(1, this.val(e.V, 'height')), src = this.srcSize(e);
-    const sig = `${w}|${h}|${src.w}|${src.h}|${c.p.fit}|${c.p.crL},${c.p.crT},${c.p.crR},${c.p.crB}`;
+    const sig = `${w}|${h}|${src.w}|${src.h}|${c.p.fit}|${c.p.crL},${c.p.crT},${c.p.crR},${c.p.crB}|${c.p.flipX},${c.p.flipY}`;
     if (e.placeSig === sig) return;
     const el = e.frm?.querySelector('.media') as HTMLElement | null; if (!el) return;
     e.placeSig = sig;
     const box = cropPlace(c.p.fit || 'cover', w, h, src.w, src.h, cropRect(c.p));
-    el.style.width = box.w + 'px'; el.style.height = box.h + 'px'; el.style.left = box.x + 'px'; el.style.top = box.y + 'px';
+    el.style.width = box.w + 'px'; el.style.height = box.h + 'px'; el.style.left = box.x + 'px'; el.style.top = box.y + 'px'; el.style.transform = c.p.flipX || c.p.flipY ? `scale(${c.p.flipX ? -1 : 1},${c.p.flipY ? -1 : 1})` : '';
   }
   /** a transição escreve no invólucro depois do flush, para não brigar com os keyframes de x, y e escala */
   private armTrans(e: Entry, R: Reel) {
