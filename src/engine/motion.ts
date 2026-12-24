@@ -2,7 +2,7 @@
 // o da tela, então cada clipe ganha uma "pose" (anim.ts): os mesmos movimentos em números, em qualquer
 // instante. O motor desenha as duas depois das animações, e tudo sai igual na prévia e na exportação.
 import { Clip, Project, Hom, byId, homAp, homMul, topOf, MASKK, liveSpan, transHold, transAt, heldT, stepped } from './model';
-import { clipShake, hasShakeBlur } from './count';
+import { clipShake, hasShakeBlur, shakeBlurAt, sweepShake } from './count';
 import { pathD } from './path';
 import type { Entry } from './engine';
 
@@ -16,18 +16,18 @@ export const needsPose = (P: Project) => P.clips.some(c => usesMask(c) || usesBl
 
 type Get = (id: string) => Entry | undefined;
 type Pose = Record<string, number>;
-/** pose no instante amostrado, com o tremor e a transição daquele instante (não os do quadro atual). O que anima em menos quadros fica na pose da tela, `now` */
-const at = (P: Project, e: Entry, u: number, now: number): Pose => {
-  const t = stepped(e.c) ? heldT(e.c, now) : u, o = e.pt!.at(t), s = clipShake(P, e.c, u, now), tr = transAt(P, e.c, t);
+/** pose no instante amostrado (`sk`: quantos quadros o tremor anda por segundo de obturador), com o tremor e a transição daquele instante (não os do quadro atual). O que anima em menos quadros fica na pose da tela, `now` */
+const at = (P: Project, e: Entry, u: number, now: number, sk = 0): Pose => {
+  const t = stepped(e.c) ? heldT(e.c, now) : u, o = e.pt!.at(t), s = sk ? sweepShake(P, e.c, now, (u - now) * sk) : clipShake(P, e.c, now), tr = transAt(P, e.c, t);
   if (s) { o.x += s.x; o.y += s.y; o.rotation += s.r }
   if (tr.on) { o.x += tr.dx; o.y += tr.dy; o.rotation += tr.rot; o.scale *= tr.s }
   return o;
 };
 
 /** plano do clipe -> tela no instante t (a mesma conta do engine.hom, mas a partir das poses) */
-function hom(P: Project, get: Get, d3: Set<string>, c: Clip, t: number, now: number): { H: Hom; p: Pose } | null {
+function hom(P: Project, get: Get, d3: Set<string>, c: Clip, t: number, now: number, sk = 0): { H: Hom; p: Pose } | null {
   const chain: [Entry, Pose][] = []; let k: Clip | undefined = c, n = 0;
-  while (k && n++ < 64) { const q = get(k.id); if (!q?.pt) return null; chain.unshift([q, at(P, q, t, now)]); k = byId(P, k.parent) }
+  while (k && n++ < 64) { const q = get(k.id); if (!q?.pt) return null; chain.unshift([q, at(P, q, t, now, sk)]); k = byId(P, k.parent) }
   const p = chain[chain.length - 1][1];
   if (!d3.has(c.id)) {
     let H: Hom = [1, 0, 0, 0, 1, 0, 0, 0, 1];
@@ -92,16 +92,27 @@ function affine(H: Hom, pts: [number, number][]): number[] {
   return [X[0], Y[0], X[1], Y[1], X[2], Y[2]];
 }
 
+/**
+ * Cópias somadas aos pares, em árvore: metade de cada uma, depois metade de cada par, até `MAXN`. Numa soma direta, cada
+ * cópia entraria com 1/N e seria arredondada em 8 bits, e um degradê (parede, céu) viraria faixas de N níveis; em pares, o erro é de 1.
+ */
+const MAXN = 16;
+function slot(e: Entry, i: number): HTMLElement {
+  const G = e.gh!; if (G.S[i]) return G.S[i];
+  let p = G.g; for (let z = MAXN / 2; z > 1; z /= 2) { const k = `${z}_${Math.floor(i / z)}`; let d = G.N.get(k); if (!d) { d = document.createElement('div'); d.className = 'gh gp'; p.append(d); G.N.set(k, d) } p = d }
+  const d = document.createElement('div'); d.className = 'gh'; for (const q of own(e.V)) { const n = q.cloneNode(true) as Element; clean(n); d.append(n) } p.append(d); G.L.push(d); return G.S[i] = d;
+}
+
 /** motion blur: várias cópias do conteúdo, cada uma na posição de um instante do obturador, somadas com peso igual */
 export function blur(P: Project, get: Get, d3: Set<string>, e: Entry, t: number) {
-  const { c, V } = e, [la, lb] = liveSpan(P, c), amp = usesBlur(c) ? (c.p.mbA ?? 1) : 1;
+  const { c, V } = e, [la, lb] = liveSpan(P, c), sa = shakeBlurAt(P, c, t), mine = usesBlur(c) ? (c.p.mbA ?? 1) : 1, amp = mine || (sa ? .02 : 0), sk = Math.max(sa, usesBlur(c) ? mine : 0) / (amp || 1) * P.fps; // o tremor tem a força dele
   const w2 = .25 * amp / P.fps; let a = Math.max(la, t - w2), b = Math.min(lb, t + w2);
   for (const q of cuts(P, c)) { if (q <= t + 1e-4) a = Math.max(a, q + 1e-4); else b = Math.min(b, q - 1e-4) }
   if (b - a < 1e-4) return stopBlur(e);
   const R = hom(P, get, d3, c, t, t), I = R && invH(R.H); if (!R || !I) return stopBlur(e);
   const tx = c.type === 'text', w = tx ? V.offsetWidth : R.p.width, h = tx ? V.offsetHeight : R.p.height;
   /** plano do clipe no instante u, já com o tamanho daquele instante */
-  const plane = (u: number): Hom | null => { const q = hom(P, get, d3, c, u, t); if (!q) return null; const sx = tx ? q.p.fontSize / R.p.fontSize : q.p.width / (w || 1), sy = tx ? sx : q.p.height / (h || 1); return homMul(q.H, [sx, 0, 0, 0, sy, 0, 0, 0, 1]) };
+  const plane = (u: number): Hom | null => { const q = hom(P, get, d3, c, u, t, sk); if (!q) return null; const sx = tx ? q.p.fontSize / R.p.fontSize : q.p.width / (w || 1), sy = tx ? sx : q.p.height / (h || 1); return homMul(q.H, [sx, 0, 0, 0, sy, 0, 0, 0, 1]) };
   // quanto os cantos andam durante o obturador, em pixels da composição
   const pts = seen(c.fr?.[0] || P.W, c.fr?.[1] || P.H, R.H, I, w, h), M = pts.length; if (!M) return stopBlur(e);
   const S = TT.map(k => { const H = plane(a + (b - a) * k)!; return pts.map(([x, y]) => homAp(H, x, y)) }), L = pts.map(() => 0); let dx = 0, dy = 0;
@@ -118,19 +129,20 @@ export function blur(P: Project, get: Get, d3: Set<string>, e: Entry, t: number)
     const a = Math.atan2(R.H[3], R.H[0]), C = Math.abs(Math.cos(a)), s = Math.abs(Math.sin(a)), u = dirBlur(e, (dx * C + dy * s) / k0 * .29, (dx * s + dy * C) / k0 * .29);
     if (!e.bf) { e.bf = { el: V, was: V.style.filter }; V.style.filter = `${V.classList.contains('fx') ? FXCHAIN + ' ' : ''}${u}` } return;
   }
-  const N = Math.max(2, Math.min(e.cv ? 12 : 20, Math.ceil(D / 2) + 1));
-  if (!e.gh) { const g = document.createElement('div'); g.className = 'mbg'; V.append(g); e.gh = { g, L: [] } }
+  const N = Math.min(MAXN, 2 ** Math.ceil(Math.log2(Math.max(2, Math.ceil(D / 2) + 1)))), step = MAXN / N;
+  if (!e.gh) { const g = document.createElement('div'); g.className = 'mbg'; V.append(g); e.gh = { g, L: [], S: [], N: new Map() } }
   const G = e.gh; G.g.style.display = '';
-  while (G.L.length < N) { const d = document.createElement('div'); d.className = 'gh'; for (const q of own(V)) { const n = q.cloneNode(true) as Element; clean(n); d.append(n) } G.g.append(d); G.L.push(d) }
-  G.L.forEach((d, i) => {
-    const q = i < N ? plane(a + (b - a) * (i + .5) / N) : null, H = q && homMul(I, q); if (!H || Math.abs(H[8]) < 1e-6) { d.style.display = 'none'; return }
-    d.style.display = ''; d.style.opacity = String(1 / N);
+  for (let i = 0; i < N; i++) slot(e, i * step);
+  for (const [k, d] of G.N) { const [z, j] = k.split('_').map(Number); d.style.display = z >= step || z * j % step === 0 ? '' : 'none'; d.style.opacity = z >= step ? '.5' : '1' }
+  G.S.forEach((d, s) => {
+    const i = s / step, q = Number.isInteger(i) ? plane(a + (b - a) * (i + .5) / N) : null, H = q && homMul(I, q); if (!H || Math.abs(H[8]) < 1e-6) { d.style.display = 'none'; return }
+    d.style.display = ''; d.style.opacity = step === 1 ? '.5' : '1';
     // sempre a cópia plana mais próxima: em 3D, cada uma viraria uma camada enorme na placa de vídeo e, sem memória, a interface inteira falhava.
     // Nos pontos que aparecem no quadro, a perspectiva quase não muda durante o obturador.
     d.style.transform = `matrix(${affine(H, pts).map(v => v.toFixed(8)).join()})`;
   });
   // passos grandes entre as amostras: um desfoque mínimo tira o efeito de degraus
-  G.g.style.filter = D / N > 2.5 ? dirBlur(e, dx / N / k0 * .4, dy / N / k0 * .4) : '';
+  G.g.style.filter = D / N > 2.5 ? dirBlur(e, dx / N / k0 * .5, dy / N / k0 * .5) : '';
   if (tx) { const A = own(V)[0]?.querySelectorAll<HTMLElement>('.ch'); if (A?.length) for (const g of G.L) g.querySelectorAll<HTMLElement>('.ch').forEach((q, i) => { q.style.opacity = A[i].style.opacity }) } // texto digitado letra a letra
   if (tx && c.p.num) { const s = V.querySelector(':scope > .txt')?.textContent ?? ''; for (const g of G.L) { const sp = g.querySelector('.txt'); if (sp && sp.textContent !== s) sp.textContent = s } } // o contador muda; a cópia é reaproveitada
   if (!V.classList.contains('mbon')) V.classList.add('mbon');

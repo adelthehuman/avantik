@@ -1,6 +1,6 @@
 // Rastreamento: transforma as caixas que o Vision achou no arquivo de vídeo em keyframes da máscara de um clipe.
 // Só contas, sem DOM nem Electron. As caixas são do quadro inteiro do arquivo, de 0 a 1, com x e y no centro.
-import { Clip, Key, Project, Xf, byId, cropPlace, cropRect, inv, kv, srcAt, trackMeta, uses3D } from './model';
+import { Clip, Key, Project, Xf, byId, cropPlace, cropRect, lookAt, inv, kv, srcAt, trackMeta, uses3D } from './model';
 import { placeOf } from './count';
 import { Fix, stabAt, stabPoint, stabRatio, unstabPoint } from './stab';
 
@@ -13,7 +13,7 @@ const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v)), 
 
 /** quanto vale um pixel do arquivo na tela: lugar da mídia dentro da caixa do clipe, no instante t */
 function media(P: Project, v: Clip, t: number) {
-  const m = P.media[v.media || ''], lt = t - v.start, w = Math.max(1, kv(v, 'w', lt)), h = Math.max(1, kv(v, 'h', lt)), q = cropPlace(v.p.fit || 'cover', w, h, m?.w || w, m?.h || h, cropRect(v.p));
+  const m = P.media[v.media || ''], lt = t - v.start, w = Math.max(1, kv(v, 'w', lt)), h = Math.max(1, kv(v, 'h', lt)), q = cropPlace(v.p.fit || 'cover', w, h, m?.w || w, m?.h || h, cropRect(v.p), lookAt(v, lt));
   return { x: q.x - w / 2, y: q.y - h / 2, w: q.w, h: q.h };
 }
 /** a estabilização move a imagem dentro do quadro: as caixas do Vision são do arquivo, e a tela mostra o quadro já corrigido */

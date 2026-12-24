@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { easeFn, kv, mk, normProject, type Clip, type Project, type TrackMeta } from '../src/engine/model';
-import { aimCounter, canShake, clipShake, countText, countValue, formatCount, hasLayerShake, layerShake, shakeOffset, shakePhase, thouMark, type CountFmt } from '../src/engine/count';
+import { aimCounter, canShake, clipShake, countText, countValue, formatCount, hasLayerShake, layerShake, shakeOffset, shakePhase, sweepShake, thouMark, type CountFmt } from '../src/engine/count';
 import { clockOn, parseClock } from '../src/engine/clock';
 import { barsPixels, tone } from '../src/main/bars';
 import { filmParams, grainTile } from '../src/engine/film';
@@ -407,6 +407,17 @@ eq(thouMark('none'), '', 'none clears the thousands mark');
   for (const fps of [24, 25, 29.97, 30, 59.94, 60, 120]) { const F = Array.from({ length: 300 }, (_, i) => filmParams(o('8', { fps }), Math.round(i / fps * 1e4) / 1e4, 1, 1080).f); ok(F.every((f, i) => f === i), `new grain on every frame at ${fps} fps`) }
   { const A = (size: number) => filmParams(o('16', { size, top: 3 }), 0, 1, 1080); ok(A(.5).tile === A(3).tile && A(.5).at[0].n === A(3).at[0].n, 'an animated size keeps one texture'); near(A(3).at[0].w / A(1).at[0].w, 3, 'and scales it', .02) }
   const T = grainTile(96, .8, 7), ch = [0, 1, 2].map(k => { let s = 0, q = 0; for (let i = k; i < T.length; i += 4) { s += T[i]; q += T[i] * T[i] } const m = s / 9216; return [m, Math.sqrt(q / 9216 - m * m)] }); ok(ch.every(([m, d]) => Math.abs(m - 127.5) < 1.5 && Math.abs(d - 40) < 1.5), 'the texture is centered and even'); eq(Buffer.compare(Buffer.from(T), Buffer.from(grainTile(96, .8, 7))), 0, 'the same grain every time');
+}
+
+{ // motion blur do tremor: caminho contínuo entre os quadros, mesmo com o tremor aos saltos
+  const V = mk('video', { track: 0, start: 1, dur: 2 }), F = mk('fx', { track: 1, start: 1, dur: 2, w: 1920, h: 1080 }); Object.assign(F.p, { skOn: true, skI: 80, skS: 24, skY: 2, skX: 0, skSm: .4, skMb: true });
+  const P = stage([V, F]), d = 1 / P.fps, y = (n: number, f: number) => sweepShake(P, V, 1 + n * d, f)!.y; let moved = 0;
+  for (let n = 1; n < 50; n++) {
+    near(y(n, 0), clipShake(P, V, 1 + n * d)!.y, `shake blur is centered on the frame ${n}`, 1e-9);
+    near(y(n, 1), y(n + 1, 0), `shake blur heads to the next frame ${n}`, 1e-6); near(y(n, -1), y(n - 1, 0), `shake blur comes from the previous frame ${n}`, 1e-6);
+    near(y(n, .125), (y(n, 0) + y(n, .25)) / 2, `shake blur has no steps ${n}`, 1e-9); if (Math.abs(y(n, .25) - y(n, 0)) > 1) moved++;
+  }
+  ok(moved > 40, `nearly every frame of a fast shake blurs (${moved})`); eq(y(0, -1), y(0, 0), 'the blur does not cross the start of the shake');
 }
 
 if (failed) { console.error(failed + ' failed'); process.exit(1) }

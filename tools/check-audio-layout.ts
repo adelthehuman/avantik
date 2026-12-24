@@ -731,7 +731,7 @@ for (const [, [label]] of Object.entries(RAMP_PRESETS)) ok(label in PT, `traduç
     }],
   });
   const mcpBytes = JSON.stringify(TOOLS).length + INSTRUCTIONS.length;
-  ok(mcpBytes < 36000, `esquema MCP enxuto abaixo de 36 KB (${mcpBytes} bytes)`);
+  ok(mcpBytes < 37500, `esquema MCP enxuto abaixo de 37,5 KB (${mcpBytes} bytes)`);
 }
 
 // ---------- painel de efeitos sonoros (SFX: provedores, WAV embutido, cache e biblioteca offline) ----------

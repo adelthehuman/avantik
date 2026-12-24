@@ -7,6 +7,7 @@ import { normExpr, normProc, type ProcItem } from './proc';
 import { normBeats, normIo, normMarks } from './marks';
 import { normCams } from './cams';
 import { Master, normMaster } from './master';
+import { expand, normCell, normSplit, type Cell, type Split } from './split';
 import { Lock, LOCK_DEF, normLock, normStab, STAB_DEF, type Stab } from './stab';
 
 /** alças de uma Bézier cúbica, no estilo CSS: x entre 0 e 1, y pode passar de 0 e 1 */
@@ -27,10 +28,11 @@ export interface Clip {
   /** assunto preso no lugar da tela, o Lock on (stab.ts) */ lockOn?: Lock;
   /** par Fit & blur: fbBg aponta para o fundo desfocado; fbFg aponta para a imagem principal */ fbBg?: string; fbFg?: string;
   /** pedaço de uma multicâmera: qual (P.cams) e a câmera que aparece (cams.ts) */ cam?: { id: string; k: number; /** entrou sozinho, porque a câmera escolhida não gravou aqui: segue a próxima escolha */ f?: boolean };
+  /** dentro de um Split view: a célula em que ele aparece (split.ts). Os keyframes contam do começo do Split view, e `start` é o atraso */ cell?: Cell;
   /** só em flat(), nunca no projeto salvo: o aninhado que contém o clipe, o quadro e a pista dele */ up?: Clip; fr?: [number, number]; tm?: TrackMeta;
 }
 /** conteúdo de um aninhado: uma timeline própria. Pode aparecer em mais de um clipe */
-export interface Seq { W: number; H: number; tracks: number; atracks: number; vt: TrackMeta[]; at: TrackMeta[]; clips: Clip[]; marks?: Marker[]; io?: { a?: number; b?: number } }
+export interface Seq { /** é um Split view: como o quadro é dividido (split.ts) */ split?: Split; W: number; H: number; tracks: number; atracks: number; vt: TrackMeta[]; at: TrackMeta[]; clips: Clip[]; marks?: Marker[]; io?: { a?: number; b?: number } }
 /** multicâmera: `off` é o instante da mídia de cada câmera no tempo zero do grupo, e `p` a aparência dela ao montar (cams.ts) */
 export interface Cam { name: string; angles: { media: string; name: string; off: number; p: Record<string, any> }[] }
 /** marcador da timeline (marks.ts). A cor é uma chave de MARK_COLORS */
@@ -86,7 +88,7 @@ export const ANIM = ['x', 'y', 'w', 'h', 'rot', 'scale', 'op', 'fill', 'fill2', 
   'fTemp', 'rgb', 'glow', 'vig', 'grain', 'sharp', 'post', 'scan', 'bars', 'ht', 'htS', 'htCol', 'flk', 'flkS', 'hal', 'halS', 'halT', 'halH', 'fg', 'fgS', 'fgC', 'fgW',
   'disp', 'dispS', 'dispSp', 'rip', 'ripS', 'ripSp', 'bulge', 'swirl', 'gDisp', 'gDispS', 'mos',
   'tPathOff', 'tPathBend', 'repX', 'repY', 'repRot', 'repSc', 'repOp',
-  'mX', 'mY', 'mW', 'mH', 'mRot', 'mRad', 'mFe', 'skI', 'skS', 'skX', 'skY', 'skR'];
+  'mX', 'mY', 'mW', 'mH', 'mRot', 'mRad', 'mFe', 'pnX', 'pnY', 'pnZ', 'skI', 'skS', 'skX', 'skY', 'skR'];
 /** máscara: posição e tamanho em % do clipe, cantos e borda suave em pixels */
 export const MASKK = ['mX', 'mY', 'mW', 'mH', 'mRot', 'mRad', 'mFe'];
 export const MASKS: Record<string, string> = { '': 'None', rect: 'Rectangle', ellipse: 'Circle', path: 'Custom' };
@@ -216,13 +218,14 @@ export const BASE: Record<string, any> = {
   blur: 0, bright: 1, contrast: 1, sat: 1, hue: 0, gray: 0, sepia: 0, invert: 0, blend: 'normal',
   shX: 0, shY: 12, shB: 30, shC: '#000000', shA: 0, shN: 1, css: '', fit: 'cover',
   /** recorte da mídia: fração cortada de cada lado (0 a 0,9). Não é keyframe */ crL: 0, crT: 0, crR: 0, crB: 0, /** imagem espelhada na horizontal e na vertical, em foto e vídeo. Não é keyframe */ flipX: false, flipY: false,
+  /** enquadramento dentro da caixa, usado nas células do Split view: o ponto da imagem que fica no centro (0 a 1) e o zoom */ pnX: .5, pnY: .5, pnZ: 1,
   /** recorte de pessoa, em vídeo ou foto: ligado, e a qualidade da máscara já gerada. Não é keyframe */ cut: false, cutQ: '', ...STAB_DEF, ...LOCK_DEF,
   vol: 1, fi: 0, fo: 0, mute: false, /** modo de canais: '' (estéreo), 'mono' (L+R), 'left' (E em mono), 'right' (D em mono) */ chMode: '', /** quadro congelado: segura o instante freezeT da mídia (sem som, duração livre) */ freeze: false, freezeT: 0, /** o tom muda junto com a velocidade */ vari: false, /** fluxo óptico (Apple Vision, 2× quadros) para câmera lenta fluida */ optFlow: false,
   /** voz separada pelo Mac: '' deixa o som como está, 'isolate' fica só a voz, 'remove' tira a voz. Não é keyframe */ voice: '', ...FX_DEF, ...GRADE_DEF, ...WHEELS_DEF, ...CHROMA_DEF, ...CHECK_DEF, ...LAYER_DEF, ...PIN_DEF, ...TM_DEF, ital: false, /** texto em maiúsculas só na tela: o texto guardado não muda */ upper: false, ...MASK_DEF,
   /** motion blur: ligado, e o obturador (1 = 180°) */ mb: false, mbA: 1,
   /** quadros por segundo da animação (0 = os do projeto). Num aninhado, vale para tudo o que se move dentro. Não é keyframe */ afps: 0,
   /** tremor: no clipe, soma na posição e na rotação; na camada de efeito, vai para os elementos das pistas de baixo. skI, skS, skX, skY e skR aceitam keyframe */
-  skOn: false, skI: 0, skS: 8, skX: 1, skY: 1, skR: 0, skSeed: 1, skSm: 0, skMb: false,
+  skOn: false, skI: 0, skS: 8, skX: 1, skY: 1, skR: 0, skSeed: 1, skSm: 0, skMb: false, /** motion blur do tremor (1 = 180°; 2 liga o rastro de um quadro ao do outro) */ skMbA: 2,
   // 3D: inclinação, giro, profundidade, perspectiva, ponto de fuga (objeto ou tela), espessura e chanfro
   rx: 0, ry: 0, z: 0, persp: 1400, pvo: 'self', th: 0, thBev: 0, thC: '#7a2413',
 };
@@ -472,7 +475,7 @@ function normLook(p: any) {
   p.skI = clamp(Math.max(0, numOr(p.skI, 0)), 0, 4000); p.skS = clamp(Math.max(0, numOr(p.skS, 8)), 0, 80);
   p.skX = clamp(numOr(p.skX, 1), 0, 2); p.skY = clamp(numOr(p.skY, 1), 0, 2); p.skR = clamp(Math.max(0, numOr(p.skR, 0)), 0, 180);
   const seed = Math.round(numOr(p.skSeed, 1)); p.skSeed = seed >= 1 && seed <= 1e9 ? seed : 1;
-  p.skSm = clamp(numOr(p.skSm, 0), 0, 1); p.skMb = !!p.skMb;
+  p.skSm = clamp(numOr(p.skSm, 0), 0, 1); p.skMb = !!p.skMb; p.skMbA = clamp(numOr(p.skMbA, 2), 0, 4);
   p.afps = clamp(Math.round(numOr(p.afps, 0)), 0, 60);
   p.flk = clamp(numOr(p.flk, 0), 0, 1); p.flkS = clamp(Math.max(0, numOr(p.flkS, 12)), 0, 60);
   p.ckOn = !!p.ckOn;
@@ -522,6 +525,8 @@ const normClips = (L: any[]): Clip[] => (L || []).map((c: any) => {
   if (!rm) delete o.ramp;
   if (!pr) delete o.proc;
   if (!ex) delete o.expr;
+  o.p.pnX = clamp(numOr(o.p.pnX, .5), 0, 1); o.p.pnY = clamp(numOr(o.p.pnY, .5), 0, 1); o.p.pnZ = clamp(numOr(o.p.pnZ, 1), 1, 8);
+  if (o.cell) { const k = normCell(o.cell); if (k) o.cell = k; else delete o.cell }
   o.p.cut = !!o.p.cut; if (!(CUT_Q as readonly string[]).includes(o.p.cutQ)) o.p.cutQ = '';
   normLook(o.p);
   if (o.lockOn) { const k = normLock(o.lockOn); if (k) o.lockOn = k; else delete o.lockOn }
@@ -597,7 +602,7 @@ export function normProject(raw: any): Project {
     media, fonts: pr.fonts || [], css: pr.css || '', data: pr.data || null, luts: pr.luts || {}, nests: {},
     ...extras(pr), ...(cams ? { cams } : {}), ...(master ? { master } : {}), ...(bins ? { bins } : {}), ...(typeof pr.brand === 'string' && pr.brand ? { brand: pr.brand } : {}),
   };
-  for (const [id, q] of Object.entries<any>(pr.nests || {})) P.nests[id] = { W: q.W || P.W, H: q.H || P.H, tracks: q.tracks || 1, atracks: q.atracks || 1, vt: q.vt || [], at: q.at || [], clips: normClips(q.clips), ...extras(q) };
+  for (const [id, q] of Object.entries<any>(pr.nests || {})) P.nests[id] = { W: q.W || P.W, H: q.H || P.H, tracks: q.tracks || 1, atracks: q.atracks || 1, vt: q.vt || [], at: q.at || [], clips: normClips(q.clips), ...extras(q), ...(normSplit(q.split) ? { split: normSplit(q.split)! } : {}) };
   if (pr.open?.length) P.open = pr.open;
   for (const S of [P, ...Object.values(P.nests)]) {
     const idSet = new Set(S.clips.map(c => c.id));
@@ -672,7 +677,7 @@ export function flat(P: Project): Project {
     for (const c of L) {
       const f: Clip = up ? { ...c, id: up.id + '-' + c.id, start: r10(up.start - (up.srcIn || 0) + c.start), parent: c.parent ? up.id + '-' + c.parent : null, up, fr: [Q!.W, Q!.H], tm: { ...(isA(c) ? Q!.at : Q!.vt)[c.track], ...(unsolo(Q!, c) ? { mute: true } : {}) } } : c; out.push(f);
       const q = c.type === 'nest' && c.nest ? P.nests?.[c.nest] : null; if (!q) continue;
-      c.p.w = q.W; c.p.h = q.H; if (seen.length < NEST_MAX && !seen.includes(c.nest!)) add(q.clips, f, q, [...seen, c.nest!]); // um aninhado dentro de si mesmo não teria fim
+      c.p.w = q.W; c.p.h = q.H; if (seen.length < NEST_MAX && !seen.includes(c.nest!)) add(q.split ? expand(P, q, c) : q.clips, f, q, [...seen, c.nest!]); // um aninhado dentro de si mesmo não teria fim
     }
   };
   add(P.clips, null, null, []); return { ...P, clips: out };
@@ -803,14 +808,22 @@ export function cropRect(p: Record<string, any>): [number, number, number, numbe
  * Onde o elemento da mídia inteira fica dentro da caixa do clipe, em pixels. Sem recorte, cover, contain e fill
  * batem com object-fit. A caixa esconde o que passa da borda.
  */
-export function cropPlace(fit: string, boxW: number, boxH: number, srcW: number, srcH: number, crop: [number, number, number, number]) {
+export function cropPlace(fit: string, boxW: number, boxH: number, srcW: number, srcH: number, crop: [number, number, number, number], look?: [number, number, number] | null) {
   const [u0, v0, u1, v1] = crop, cw = Math.max(1e-4, u1 - u0), ch = Math.max(1e-4, v1 - v0);
   const bw = Math.max(1, boxW), bh = Math.max(1, boxH), sw = Math.max(1, srcW), sh = Math.max(1, srcH);
   let fw: number, fh: number;
   if (fit === 'fill') { fw = bw / cw; fh = bh / ch }
   else { const sx = bw / (sw * cw), sy = bh / (sh * ch), s = fit === 'contain' ? Math.min(sx, sy) : Math.max(sx, sy); fw = sw * s; fh = sh * s }
+  if (look) { // enquadramento: o ponto escolhido vai para o centro, até onde a imagem ainda cobre a caixa
+    fw *= look[2]; fh *= look[2]; const put = (win: number, box: number, f: number) => win <= box ? (box - win) / 2 : clamp(box / 2 - f * win, box - win, 0);
+    return { w: fw, h: fh, x: put(fw * cw, bw, look[0]) - u0 * fw, y: put(fh * ch, bh, look[1]) - v0 * fh };
+  }
   const winW = fw * cw, winH = fh * ch;
   return { w: fw, h: fh, x: (bw - winW) / 2 - u0 * fw, y: (bh - winH) / 2 - v0 * fh };
+}
+/** enquadramento do clipe no instante lt: ponto no centro e zoom. null: o de sempre, no meio e sem zoom */
+export function lookAt(c: Clip, lt: number): [number, number, number] | null {
+  const v = (k: string, d: number) => { const n = +kv(c, k, lt); return isFinite(n) ? n : d }, x = v('pnX', .5), y = v('pnY', .5), z = Math.max(1, v('pnZ', 1)); return x === .5 && y === .5 && z === 1 ? null : [x, y, z];
 }
 /** espelha a imagem em volta do centro do lugar dela (cropPlace), como matriz a b c d e f. null: nada a espelhar. O recorte vale para os lados já vistos na tela */
 export function flipAt(p: Record<string, any>, b: { x: number; y: number; w: number; h: number }): [number, number, number, number, number, number] | null {
