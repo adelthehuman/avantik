@@ -149,6 +149,7 @@ async function main() {
   }
   writeWav(voiceOut, wav.sr, voiceL, voiceR);
   writeWav(restOut, wav.sr, restL, restR);
+  process.stdout.write('done\n'); // os dois arquivos estão completos: voice.ts não depende mais de como este processo fecha
 }
 
 main().catch((e: any) => die(String(e?.message || e)));
