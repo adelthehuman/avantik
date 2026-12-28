@@ -241,7 +241,7 @@ npm run appimage:linux # gera out/Avantik-<versão>-linux-x86_64.AppImage
 npm run pkg:linux      # gera .deb e AppImage
 ```
 
-O GitHub também compila os três a cada mudança na `main`: abra a execução mais recente em [Actions](https://github.com/adelthehuman/avantik/actions/workflows/build.yml) e baixe os pacotes no fim da página (é preciso estar conectado ao GitHub). São versões de teste; as finalizadas ficam em [Releases](https://github.com/adelthehuman/avantik/releases).
+O GitHub também compila os pacotes para Windows e Linux a cada mudança na `main`: abra a execução mais recente em [Actions](https://github.com/adelthehuman/avantik/actions/workflows/build.yml) e baixe os pacotes no fim da página (é preciso estar conectado ao GitHub). São versões de teste. Quando uma versão é publicada, o GitHub põe os pacotes dela para Windows e Linux em [Releases](https://github.com/adelthehuman/avantik/releases).
 
 Para conectar o Claude, abra **File › Claude Connection…**, ligue e copie o comando que aparece.
 

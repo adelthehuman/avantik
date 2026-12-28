@@ -1,6 +1,7 @@
-# Compila e empacota o Avantik para Mac, Windows e Linux, a cada mudança na main, em cada pull request ou pelo botão "Run workflow".
+# Compila, testa e empacota o Avantik para Windows e Linux, a cada mudança na main, em cada pull request ou pelo botão "Run workflow".
 # Cada pacote é aberto, exporta um vídeo e gera legendas de uma fala (tools/smoke.mjs). Os arquivos ficam no fim da página de cada execução, por 30 dias.
-# Nada é publicado: as versões em Releases continuam sendo feitas à mão.
+# Ao publicar uma versão em Releases, os pacotes dela são feitos e testados aqui e entram sozinhos nessa versão.
+# O instalador do Mac não passa por aqui: é feito, testado e publicado de um Mac (npm run dmg).
 name: Build
 
 on:
@@ -10,6 +11,8 @@ on:
   pull_request:
     paths-ignore: ['**.md']
   workflow_dispatch:
+  release:
+    types: [published]
 
 permissions:
   contents: read
@@ -36,58 +39,13 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with: { node-version: '${{ env.NODE }}', cache: npm }
+      - name: A versão publicada é a do package.json
+        if: github.event_name == 'release'
+        env: { TAG: '${{ github.event.release.tag_name }}' }
+        run: V=$(node -p "require('./package.json').version"); [ "$TAG" = "v$V" ] || { echo "::error::a versão publicada é $TAG, e o package.json diz $V"; exit 1; }
       - run: npm ci
       - run: npm run typecheck
       - run: npm run check
-
-  mac:
-    name: Mac (Apple Silicon)
-    runs-on: xcode-27
-    timeout-minutes: 60
-    env:
-      # o app pede macOS 27.2: precisa do SDK dessa versão, e não do Xcode padrão da máquina
-      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with: { node-version: '${{ env.NODE }}', cache: npm }
-      - run: npm ci
-      - name: FFmpeg já compilado
-        id: ffmpeg
-        uses: actions/cache@v6
-        with: { path: ffmpeg/bin, key: "ffmpeg-mac-${{ hashFiles('ffmpeg/build.sh') }}" }
-      - name: Whisper já compilado
-        id: whisper
-        uses: actions/cache@v6
-        with: { path: whisper/bin, key: "whisper-mac-${{ hashFiles('whisper/build.sh') }}" }
-      - name: Compila o FFmpeg
-        if: steps.ffmpeg.outputs.cache-hit != 'true'
-        run: brew install libvpx opus dav1d && ffmpeg/build.sh
-      - name: Compila o Whisper
-        if: steps.whisper.outputs.cache-hit != 'true'
-        run: whisper/build.sh
-      - run: npm run dmg
-      - name: Nada pede um macOS mais novo que o 27.2
-        run: |
-          R=Avantik.app/Contents/Resources
-          for f in $R/ffmpeg/{ffmpeg,ffprobe,libdav1d.7.dylib} $R/whisper/whisper-cli $R/app/dist/{matte,track,voice,flow}; do
-            v=$(otool -l "$f" | awk '/minos/{print $2; exit}'); echo "$v $f"
-            [ "$(printf '%s\n27.2\n' "$v" | sort -V | tail -1)" = 27.2 ] || { echo "::error::$f pede o macOS $v"; exit 1; }
-          done
-      - name: Abre o instalador e exporta um vídeo
-        timeout-minutes: 5
-        run: |
-          hdiutil attach -quiet -nobrowse -mountpoint "$RUNNER_TEMP/dmg" out/*.dmg
-          "$RUNNER_TEMP/dmg/Avantik.app/Contents/MacOS/Electron" --render "$EXAMPLE" "$RUNNER_TEMP/teste.mp4" $RENDER
-          ffmpeg/bin/ffprobe -v error -show_entries stream=codec_name,width,height,nb_frames -of default=nw=1 "$RUNNER_TEMP/teste.mp4"
-      - name: Gera legendas e exporta com elas
-        timeout-minutes: 25
-        run: FFMPEG=$PWD/ffmpeg/bin/ffmpeg node tools/smoke.mjs "$RUNNER_TEMP/dmg/Avantik.app/Contents/MacOS/Electron" teste "$RUNNER_TEMP/dados"
-      - uses: actions/upload-artifact@v7
-        if: always()
-        with: { name: teste-mac, path: teste, if-no-files-found: ignore, retention-days: 7 }
-      - uses: actions/upload-artifact@v7
-        with: { path: out/*.dmg, archive: false, if-no-files-found: error, retention-days: 30 }
 
   windows:
     name: Windows (x64)
@@ -157,3 +115,31 @@ jobs:
         with: { path: out/*.deb, archive: false, if-no-files-found: error, retention-days: 30 }
       - uses: actions/upload-artifact@v7
         with: { path: out/*.AppImage, archive: false, if-no-files-found: error, retention-days: 30 }
+
+  publish:
+    name: Packages
+    needs: [check, windows, linux]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write # para pôr os arquivos na versão; este trabalho não roda código do projeto
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.event.release.tag_name }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with: { path: pacotes, pattern: '*vantik*', merge-multiple: true, skip-decompress: true } # o .zip do Windows tem de continuar fechado
+      - name: Os três pacotes estão aqui
+        run: |
+          cd pacotes; ls -la
+          for f in *-win-x64.zip *_amd64.deb *-linux-x86_64.AppImage; do [ -f "$f" ] || { echo "::error::falta $f"; exit 1; }; done
+          sha256sum -- *
+      - name: Publica na versão
+        if: github.event_name == 'release'
+        run: |
+          cd pacotes
+          gh release upload "$TAG" -- *
+          gh release view "$TAG" --json body --jq .body > ../notas.md
+          { echo; echo 'SHA-256 (Windows, Linux):'; echo; sha256sum -- * | awk '{print "- `" $2 "`: `" $1 "`"}'; } >> ../notas.md
+          gh release edit "$TAG" --notes-file ../notas.md
