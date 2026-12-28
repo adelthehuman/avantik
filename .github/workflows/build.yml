@@ -1,0 +1,135 @@
+# Compila e empacota o Avantik para Mac, Windows e Linux, a cada mudança na main, em cada pull request ou pelo botão "Run workflow".
+# Cada pacote é aberto e exporta um vídeo antes de ser guardado. Os arquivos ficam no fim da página de cada execução, por 30 dias.
+# Nada é publicado: as versões em Releases continuam sendo feitas à mão.
+name: Build
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['**.md']
+  pull_request:
+    paths-ignore: ['**.md']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  NODE: 24
+  EXAMPLE: projects/relogio-laptop-controle/relogio-laptop-controle.json
+  RENDER: --range 0,0.5 --size 480 --quality baixa
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  check:
+    name: Checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: '${{ env.NODE }}', cache: npm }
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run check
+
+  mac:
+    name: Mac (Apple Silicon)
+    runs-on: xcode-27
+    timeout-minutes: 45
+    env:
+      # o app pede macOS 27.2: precisa do SDK dessa versão, e não do Xcode padrão da máquina
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: '${{ env.NODE }}', cache: npm }
+      - run: npm ci
+      - name: FFmpeg já compilado
+        id: ffmpeg
+        uses: actions/cache@v6
+        with: { path: ffmpeg/bin, key: "ffmpeg-mac-${{ hashFiles('ffmpeg/build.sh') }}" }
+      - name: Whisper já compilado
+        id: whisper
+        uses: actions/cache@v6
+        with: { path: whisper/bin, key: "whisper-mac-${{ hashFiles('whisper/build.sh') }}" }
+      - name: Compila o FFmpeg
+        if: steps.ffmpeg.outputs.cache-hit != 'true'
+        run: brew install libvpx opus dav1d && ffmpeg/build.sh
+      - name: Compila o Whisper
+        if: steps.whisper.outputs.cache-hit != 'true'
+        run: whisper/build.sh
+      - run: npm run dmg
+      - name: Nada pede um macOS mais novo que o 27.2
+        run: |
+          R=Avantik.app/Contents/Resources
+          for f in $R/ffmpeg/{ffmpeg,ffprobe,libdav1d.7.dylib} $R/whisper/whisper-cli $R/app/dist/{matte,track,voice,flow}; do
+            v=$(otool -l "$f" | awk '/minos/{print $2; exit}'); echo "$v $f"
+            [ "$(printf '%s\n27.2\n' "$v" | sort -V | tail -1)" = 27.2 ] || { echo "::error::$f pede o macOS $v"; exit 1; }
+          done
+      - name: Abre o instalador e exporta um vídeo
+        timeout-minutes: 5
+        run: |
+          hdiutil attach -quiet -nobrowse -mountpoint "$RUNNER_TEMP/dmg" out/*.dmg
+          "$RUNNER_TEMP/dmg/Avantik.app/Contents/MacOS/Electron" --render "$EXAMPLE" "$RUNNER_TEMP/teste.mp4" $RENDER
+          ffmpeg/bin/ffprobe -v error -show_entries stream=codec_name,width,height,nb_frames -of default=nw=1 "$RUNNER_TEMP/teste.mp4"
+          hdiutil detach -quiet "$RUNNER_TEMP/dmg"
+      - uses: actions/upload-artifact@v7
+        with: { path: out/*.dmg, archive: false, if-no-files-found: error, retention-days: 30 }
+
+  windows:
+    name: Windows (x64)
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: '${{ env.NODE }}', cache: npm }
+      - run: npm ci
+      - run: npm run zip:win
+        shell: pwsh
+      - name: Instala o FFmpeg, que no Windows não vai junto
+        run: choco install ffmpeg -y --no-progress
+      - name: Extrai o pacote e exporta um vídeo
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          Expand-Archive (Get-Item out/*-win-x64.zip) "$env:RUNNER_TEMP/zip"
+          $out = "$env:RUNNER_TEMP\teste.mp4"
+          $a = @('--render', (Resolve-Path $env:EXAMPLE).Path, $out) + $env:RENDER.Split(' ')
+          $p = Start-Process "$env:RUNNER_TEMP/zip/Avantik/Avantik.exe" -ArgumentList $a -PassThru -Wait -NoNewWindow
+          if ($p.ExitCode) { throw "Avantik.exe saiu com $($p.ExitCode)" }
+          ffprobe -v error -show_entries stream=codec_name,width,height,nb_frames -of default=nw=1 $out
+          if ($LASTEXITCODE) { throw 'o vídeo não abre' }
+      - uses: actions/upload-artifact@v7
+        with: { path: out/*-win-x64.zip, archive: false, if-no-files-found: error, retention-days: 30 }
+
+  linux:
+    name: Linux (x64)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: '${{ env.NODE }}', cache: npm }
+      - run: npm ci
+      - run: npm run pkg:linux
+      - name: Instala o .deb e exporta um vídeo com os dois pacotes
+        timeout-minutes: 10
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q ./out/*.deb ffmpeg xvfb
+          xvfb-run -a avantik --render "$EXAMPLE" "$RUNNER_TEMP/deb.mp4" $RENDER
+          APPIMAGE_EXTRACT_AND_RUN=1 xvfb-run -a ./out/*.AppImage --render "$EXAMPLE" "$RUNNER_TEMP/appimage.mp4" $RENDER
+          for f in deb appimage; do ffprobe -v error -show_entries stream=codec_name,width,height,nb_frames -of default=nw=1 "$RUNNER_TEMP/$f.mp4"; done
+      - uses: actions/upload-artifact@v7
+        with: { path: out/*.deb, archive: false, if-no-files-found: error, retention-days: 30 }
+      - uses: actions/upload-artifact@v7
+        with: { path: out/*.AppImage, archive: false, if-no-files-found: error, retention-days: 30 }
