@@ -2601,13 +2601,14 @@ function voiceUrl(c: Clip) {
   if (!voiceFail.has(c.media)) needVoice(c.media).catch(() => { /* o erro já apareceu em needVoice */ });
   return null;
 }
-function needVoice(id: string): Promise<{ voice: string; rest: string }> {
+/** `quiet`: quem pediu sabe seguir sem a voz separada, e a falha só vai para o registro */
+function needVoice(id: string, quiet = false): Promise<{ voice: string; rest: string }> {
   if (voiced[id]) return Promise.resolve(voiced[id]);
   const file = P.media[id]?.path; if (!file) return Promise.reject(new AvantikError('AUD-006', 'no file'));
   if (!voicing[id]) {
     const epoch = mediaEpoch; voicePct[id] = 0; voiceHint();
     const task = api.voice(file).then((v: { voice: string; rest: string }) => { if (epoch === mediaEpoch) { voiced[id] = v; rebuilt(id); eng.syncMedia(t, playing) } return v }, (e: unknown) => {
-      if (epoch === mediaEpoch) { voiceFail.add(id); const x = AvantikError.from(e, 'AUD-006'); x.about = P.media[id]?.name; tellError(x) }
+      if (epoch === mediaEpoch) { voiceFail.add(id); const x = AvantikError.from(e, 'AUD-006'); x.about = P.media[id]?.name; if (quiet) note(x, 'AUD-006'); else tellError(x) }
       throw e;
     }).finally(() => { if (voicing[id] === task) { delete voicing[id]; delete voicePct[id] } voiceHint(); updJobs() });
     voicing[id] = task;
@@ -3421,8 +3422,27 @@ function heardFor(c: Clip): Heard | null | undefined {
   const k = heardKey(c); if (heardOf.has(k)) return heardOf.get(k); if (!heardBusy.has(k)) { heardBusy.add(k); void readHeard(c, k).catch(e => { heardOf.set(k, null); showError(e, 'WHI-002') }).finally(() => { heardBusy.delete(k); script.render() }) } return undefined;
 }
 async function readHeard(c: Clip, k = heardKey(c)): Promise<Heard | null> {
-  const file = c.p.voice === 'isolate' ? (await needVoice(c.media!)).voice : P.media[c.media!].path!, w = await api.whisperCached(file), h = w ? { words: w.words, lang: w.language, env: await api.loudEnv(file) } : null; heardOf.set(k, h); return h;
+  // o volume também vem da voz isolada, se já existe: o ruído de fundo não esconde as pausas. Uma transcrição antiga, do som original, continua valendo
+  const path = P.media[c.media!].path!, iso = c.p.voice === 'isolate', voice = iso ? (await needVoice(c.media!)).voice : await voiceMade(path);
+  const w = (voice ? await api.whisperCached(voice) : null) || (iso ? null : await api.whisperCached(path));
+  const h: Heard | null = w ? { words: w.words, lang: w.language, asked: w.asked, env: await api.loudEnv(voice || path) } : (await api.info(path)).audio ? null : { words: [], lang: '', env: [] }; // sem som não há o que transcrever
+  heardOf.set(k, h); return h;
 }
+const voiceMade = async (path: string): Promise<string | null> => api.hasLocalAi() ? (await api.voiceReady(path))?.voice ?? null : null;
+/** clipes que entraram depois da transcrição são transcritos sozinhos, sem janela. Cada arquivo só é tentado uma vez: se falhar ou a pessoa parar, fica o botão Transcribe */
+const hearTried = new Set<string>(); let hearAuto: { stop: boolean; on: boolean } | null = null;
+function hearNew(L: Clip[], lang: string): boolean {
+  if (hearAuto) return !hearAuto.stop; const T = L.filter(c => !hearTried.has(heardKey(c))); if (!T.length || whisperJob) return false;
+  const A: { stop: boolean; on: boolean } = { stop: false, on: false }, epoch = projectEpoch, target = P, gone = () => A.stop || epoch !== projectEpoch || P !== target; hearAuto = A; for (const c of T) hearTried.add(heardKey(c));
+  const show = (pct?: number) => { if (epoch === projectEpoch) { whisperJob = { label: 'Transcribing new clips', pct }; updJobs() } };
+  void (async () => {
+    if (!(await api.whisperStatus()).ready || gone()) return;
+    const m = await hearFiles(T, lang, gone, () => { if (!A.on) { A.on = true; api.onWhisperProgress((s: string) => { const q = /(\d+)%/.exec(s); show(q ? Math.min(100, +q[1]) : undefined) }) } show() });
+    if (m && !gone()) for (const c of T) await readHeard(c);
+  })().catch(e => { if (!gone() && !whisperWasCancelled(e)) tellError(e, 'WHI-002') }).finally(() => { if (A.on) { api.onWhisperProgress(() => { }); if (epoch === projectEpoch) { whisperJob = null; updJobs() } } if (hearAuto === A) hearAuto = null; if (epoch === projectEpoch) script.render(true) });
+  return true;
+}
+function hearStop() { if (!hearAuto) return; hearAuto.stop = true; if (hearAuto.on) void api.whisperCancel().catch(() => { /* já tinha acabado */ }); script.render(true) }
 /** clipes da pista ("V1", "A2") com fala possível: vídeo ou som que a pessoa ouve */
 function talkers(k: string): Clip[] { return P.clips.filter(c => onTrack(k)(c) && (c.type === 'video' || c.type === 'audio') && !!c.media && !!P.media[c.media]?.path && !c.p.mute && !marked(P, c, 'mute')).sort((a, b) => a.start - b.start) }
 /** corta trechos de todas as pistas e fecha o espaço, num passo do desfazer. Pista trancada com algo depois do corte sairia de sincronia: não corta */
@@ -3432,7 +3452,7 @@ function cutTimes(R: [number, number][], lead: (c: Clip) => boolean): boolean {
   cutPieces(P, R, { lead, reparent }); closeGaps(); if (sel && !cur()) sel = null; multi = new Set(sel ? [sel] : []); eng.build(P); commit(); renderAll(); setTime(clamp(at - gone, 0, total(P))); return true;
 }
 const script = makeTranscript({
-  P: () => P, t: () => t, esc, toast, go: at => { if (playing) pause(); setTime(at); follow() }, talkers, heard: heardFor, cut: cutTimes,
+  P: () => P, t: () => t, esc, toast, go: at => { if (playing) pause(); setTime(at); follow() }, talkers, heard: heardFor, cut: cutTimes, hearNew, hearStop,
   listen: async (L, lang) => { const target = P, epoch = projectEpoch; await runWhisper(L, lang, async (T, l) => { const m = await listen(T, l); if (m && epoch === projectEpoch && P === target) { for (const c of T) await readHeard(c); script.render(true) } }) },
 });
 const brand = makeBrand({
@@ -3772,7 +3792,7 @@ function releaseProjectResources() {
   vhost.reset(); eng.release(); updJobs();
 }
 function fresh(opt?: { session?: boolean }) {
-  script.reset(); heardOf.clear();
+  script.reset(); heardOf.clear(); hearTried.clear(); hearAuto = null;
   home?.hide();
   // pista vazia com nome, num projeto que acabou de abrir, foi feita de propósito. E mídia que mora na pasta dos presets é de preset, mesmo nos projetos antigos
   for (const S of nst.seqs() as any[] as Project[]) for (const au of [false, true]) (au ? S.at : S.vt).forEach((m, i) => { if (i && m?.name && !m.cap && !S.clips.some(c => isA(c) === au && c.track === i)) m.keep = true });
@@ -3861,12 +3881,11 @@ async function runWhisper(targets: Clip[], lang: string, then: (T: Clip[], lang:
 }
 /** transcreve com a janela de andamento, sem criar legendas. null: cancelou ou falhou, e o erro já apareceu */
 async function listen(targets: Clip[], lang: string) {
-  const dlg = whisperProgressDialog('Transcribing locally', targets.some(c => c.p.voice === 'isolate') ? 'Isolating the voice…' : 'Preparing audio…');
+  const dlg = whisperProgressDialog('Transcribing locally', api.hasLocalAi() ? 'Isolating the voice…' : 'Preparing audio…');
   try { const m = await hearFiles(targets, lang, () => whisperStopped, (pre, msg) => dlg.step(pre, msg)); dlg(); return m } catch (e) { dlg(); if (!whisperWasCancelled(e)) showError(e, 'WHI-002'); return null }
 }
 async function transcribeWords(targets: Clip[], lang: string) {
-  const iso = targets.some(c => c.p.voice === 'isolate');
-  const dlg = whisperProgressDialog('Transcribing locally', iso ? 'Isolating the voice…' : 'Preparing audio…');
+  const dlg = whisperProgressDialog('Transcribing locally', api.hasLocalAi() ? 'Isolating the voice…' : 'Preparing audio…');
   try {
     const clips = await hearClips(targets, lang, () => whisperStopped, (pre, msg) => dlg.step(pre, msg));
     dlg(); if (!clips) return; // cancelou enquanto a voz era separada; a separação fica pronta para a prévia
@@ -3878,7 +3897,20 @@ async function transcribeWords(targets: Clip[], lang: string) {
   }
 }
 /** transcreve os arquivos destes clipes, cada um uma vez só, mesmo cortado em vários. Devolve as palavras por arquivo; null se parou */
-async function hearFiles(targets: Clip[], lang: string, stopped: () => boolean = () => false, onStep?: (pre: string, msg: string) => void) {
+function hearFiles(targets: Clip[], lang: string, stopped: () => boolean = () => false, onStep?: (pre: string, msg: string) => void) {
+  const job = hearLine.then(() => hearEach(targets, lang, stopped, onStep)); hearLine = job.catch(() => { /* quem pediu trata o erro */ }); return job;
+}
+/** um pedido por vez: o Whisper usa a placa de vídeo inteira, e o Cancel vale para o que está rodando */
+let hearLine: Promise<unknown> = Promise.resolve();
+/** o arquivo em que a fala é ouvida: a voz isolada, sem o ruído de fundo. O que já foi transcrito nesta língua não se refaz; se a separação falhar, vale o som original */
+async function speechFile(id: string, path: string, iso: boolean, lang: string): Promise<string> {
+  if (iso) return (await needVoice(id)).voice; if (!api.hasLocalAi()) return path;
+  const made = await voiceMade(path), done = async (f: string) => (await api.whisperCached(f))?.asked === (lang || 'auto');
+  if (made && await done(made)) return made; if (await done(path)) return path; if (made) return made;
+  try { return (await needVoice(id, true)).voice } catch { return path } // o motivo já foi para o registro em needVoice
+}
+async function hearEach(targets: Clip[], lang: string, stopped: () => boolean, onStep?: (pre: string, msg: string) => void) {
+  if (stopped()) return null;
   const ordered = [...targets].sort((a, b) => a.start - b.start || a.track - b.track);
   const sources: { key: string; mediaId: string; path: string; iso: boolean }[] = [];
   const seen = new Set<string>();
@@ -3891,9 +3923,10 @@ async function hearFiles(targets: Clip[], lang: string, stopped: () => boolean =
   for (let i = 0; i < sources.length; i++) {
     if (stopped()) return null;
     const src = sources[i], pre = sources.length > 1 ? `File ${i + 1} of ${sources.length}` : '';
-    onStep?.(pre, src.iso ? 'Isolating the voice…' : 'Preparing audio…');
-    // com a voz isolada no clipe, o Whisper ouve o mesmo arquivo que a prévia e a exportação: só a voz, no mesmo tempo do original
-    const file = src.iso ? (await needVoice(src.mediaId)).voice : src.path;
+    onStep?.(pre, api.hasLocalAi() ? 'Isolating the voice…' : 'Preparing audio…');
+    if (!(await api.info(src.path)).audio) { byKey.set(src.key, []); heardOf.delete(src.key); continue }
+    // a voz isolada tem o mesmo tempo do original
+    const file = await speechFile(src.mediaId, src.path, src.iso, lang);
     if (stopped()) return null;
     const result = await api.whisperTranscribe(file, lang);
     byKey.set(src.key, result.words || []); heardOf.delete(src.key); // o painel Transcript lê de novo

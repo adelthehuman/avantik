@@ -121,7 +121,7 @@ A codificação por placa de vídeo (NVIDIA NVENC, VAAPI, Intel QSV) e os modelo
 
 **Legendas**
 - Legendas locais pelo Whisper: transcreve um clipe específico ou o projeto inteiro de uma vez (clipes de vídeo e áudio, pulando pistas mudas e transcrevendo cada arquivo-fonte apenas uma vez), com frases montadas a partir do tempo de cada palavra e aceleração por GPU (Metal no Mac, Vulkan/CPU no Windows)
-- **Edição pelo texto**: leia a fala como texto, apague palavras para cortar o vídeo em todas as pistas, e ache e tire pausas, hesitações e palavras repetidas, tudo no seu computador
+- **Edição pelo texto**: leia a fala como texto, apague palavras para cortar o vídeo em todas as pistas, veja cada pausa no texto e corte uma ou todas, e ache hesitações e palavras repetidas, tudo no seu computador. O ruído não esconde as pausas, e clipes que entram depois são transcritos sozinhos
 - Lista de legendas que acompanha a timeline: edição ali mesmo, ⌘Enter para a segunda linha, Enter para dividir a legenda na palavra que o Whisper ouviu
 - Pistas de legenda que ficam sempre na frente de todas as outras, um botão que dá a todas as legendas a posição e a escala da que você ajustou, e um botão de TUDO MAIÚSCULO que guarda o texto original
 - Importação de legendas `.srt` e `.vtt` como textos editáveis
@@ -245,7 +245,7 @@ Para conectar o Claude, abra **File › Claude Connection…**, ligue e copie o 
 
 ## Legendas locais pelo Whisper
 
-Clique em **Generate captions**, ou escolha **File › Generate Captions…**, para transcrever um clipe de vídeo da timeline. O Avantik junta os tempos de cada palavra em frases curtas e põe um texto editável por frase numa pista de legenda, seguindo o ponto de entrada e a velocidade do clipe. Se o clipe estiver com **Isolate voice**, o Whisper ouve só a voz. A lista **Captions**, na barra da esquerda, mostra as legendas na ordem da timeline para editar, dividir ou apagar. A mesma janela copia como texto simples ou salva em `.srt` ou `.txt`.
+Clique em **Generate captions**, ou escolha **File › Generate Captions…**, para transcrever um clipe de vídeo da timeline. O Avantik junta os tempos de cada palavra em frases curtas e põe um texto editável por frase numa pista de legenda, seguindo o ponto de entrada e a velocidade do clipe. O Whisper ouve a voz isolada, então o ruído de fundo atrapalha menos; o som do projeto não muda. A lista **Captions**, na barra da esquerda, mostra as legendas na ordem da timeline para editar, dividir ou apagar. A mesma janela copia como texto simples ou salva em `.srt` ou `.txt`.
 
 Na primeira vez, o Avantik baixa o modelo multilíngue `large-v3-turbo-q5_0` (cerca de 550 MB) e confere o hash. No macOS, o [whisper.cpp](https://github.com/ggml-org/whisper.cpp) v1.9.6 com Metal vai dentro do app (ou é compilado no primeiro uso sem o `whisper/build.sh`, precisando do Git e das ferramentas do Xcode); no Windows, o motor pré-compilado Vulkan/CPU é baixado junto com o modelo; no Linux, o `whisper.cpp` é compilado automaticamente com CMake (CUDA/Vulkan quando disponível, ou CPU). Tudo fica em `~/Library/Application Support/Avantik/Whisper` (macOS), `%APPDATA%\Avantik\Whisper` (Windows) ou `~/.config/Avantik/Whisper` (Linux), e o áudio não sai do seu computador. O tempo de cada palavra vem do alinhamento DTW do whisper.cpp, que se mantém estável com música de fundo. Revise as legendas antes de entregar: o modelo ainda pode ouvir uma palavra errado.
 
