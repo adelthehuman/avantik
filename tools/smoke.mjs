@@ -27,9 +27,12 @@ async function attach(port, pick) {
   ws.onmessage = m => { const d = JSON.parse(m.data); Q.get(d.id)?.(d); Q.delete(d.id) }; const send = (method, params) => new Promise(r => { Q.set(++n, r); ws.send(JSON.stringify({ id: n, method, params })) });
   return { send, ev: async expression => { const r = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true, includeCommandLineAPI: true }); if (r.result?.exceptionDetails) throw new Error(r.result.exceptionDetails.exception?.description || 'erro na página'); return r.result?.result?.value } };
 }
-const app = spawn(bin, [`--inspect=${PORT + 1}`, `--remote-debugging-port=${PORT}`, `--user-data-dir=${ud}`], { env: { ...process.env, EDITOR_TEST: '1' }, stdio: ['ignore', 'pipe', 'pipe'] });
+const app = spawn(bin, [`--inspect=${PORT + 1}`, `--remote-debugging-port=${PORT}`, `--user-data-dir=${ud}`], { env: { ...process.env, EDITOR_TEST: '1' }, stdio: ['ignore', 'pipe', 'pipe'], detached: process.platform !== 'win32' });
 let out = ''; for (const s of [app.stdout, app.stderr]) s.on('data', d => { out = (out + d).slice(-4000) });
-let page, main; const stop = async () => { await Promise.race([main?.ev("process.mainModule.require('electron').app.exit(0)").catch(() => { }), wait(2000)]); app.kill('SIGKILL') };
+let page, main; const stop = async () => { await Promise.race([main?.ev("process.mainModule.require('electron').app.exit(0)").catch(() => { }), wait(2000)]);
+  // o AppImage abre o app num processo filho: fecha o grupo inteiro, ou o teste nunca acaba
+  try { if (process.platform === 'win32') app.kill('SIGKILL'); else process.kill(-app.pid, 'SIGKILL') } catch { /* já tinha saído */ }
+};
 const guard = setTimeout(async () => { console.error('passou do tempo\n' + out); await stop(); process.exit(1) }, LIMIT);
 try {
   page = await attach(PORT, t => /editor\.html/.test(t.url)); main = await attach(PORT + 1, () => true); await wait(1500);
@@ -51,7 +54,7 @@ try {
 
   await js(() => { if (document.querySelector('#script').offsetParent === null) document.querySelector('#bscript').click() }); await until('Transcript mostra a fala', () => document.querySelectorAll('#scrl .w').length > 15, 60);
   must(await js(() => document.querySelectorAll('#scrl .pz').length) > 0, 'Transcript mostra as pausas');
-  const voice = existsSync(path.join(ud, 'Voice')) && readdirSync(path.join(ud, 'Voice')).some(f => f.endsWith('.voz.flac')); log(voice ? 'ok   ouviu a voz isolada' : '::warning::a voz não foi isolada, e o Whisper ouviu o som original');
+  const voice = existsSync(path.join(ud, 'Voice')) && readdirSync(path.join(ud, 'Voice')).some(f => f.endsWith('.voz.flac')); must(voice, 'ouviu a voz isolada'); // sem ela as legendas saem do som original, e só o registro conta o motivo
   const shot = await page.send('Page.captureScreenshot', {}); if (shot.result?.data) writeFileSync(path.join(dir, 'tela.png'), Buffer.from(shot.result.data, 'base64'));
   await menu('save'); for (let i = 0; i < 50 && !/"text"/.test(readFileSync(proj, 'utf8')); i++) await wait(200);
 } catch (e) {
@@ -73,4 +76,4 @@ const white = (json, name) => {
   const raw = execFileSync(FF, ['-nostdin', '-v', 'error', '-ss', '0.2', '-i', mp4, '-frames:v', '1', '-f', 'rawvideo', '-pix_fmt', 'gray', '-'], { maxBuffer: 1 << 26 }); return raw.filter(v => v > 180).length / raw.length;
 };
 const on = white(proj, 'com-legenda'), off = white(blank, 'sem-legenda'); log('pontos claros com e sem legenda:', (on * 100).toFixed(2) + '%', (off * 100).toFixed(2) + '%');
-must(on > .003 && off < .0005, 'a legenda aparece no vídeo exportado'); log('tudo certo');
+must(on > .003 && off < .0005, 'a legenda aparece no vídeo exportado'); log('tudo certo'); process.exit(0);

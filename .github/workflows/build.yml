@@ -141,9 +141,11 @@ jobs:
           APPIMAGE_EXTRACT_AND_RUN=1 xvfb-run -a ./out/*.AppImage --render "$EXAMPLE" "$RUNNER_TEMP/appimage.mp4" $RENDER
           for f in deb appimage; do ffprobe -v error -show_entries stream=codec_name,width,height,nb_frames -of default=nw=1 "$RUNNER_TEMP/$f.mp4"; done
       - name: Gera legendas e exporta com elas (.deb)
+        id: deb
         timeout-minutes: 25
         run: xvfb-run -a node tools/smoke.mjs /usr/bin/avantik teste/deb "$RUNNER_TEMP/dados"
       - name: Gera legendas e exporta com elas (AppImage)
+        if: ${{ !cancelled() && steps.deb.outcome != 'skipped' }} # testa os dois, mesmo se o .deb falhar
         timeout-minutes: 15
         run: |
           rm -rf "$RUNNER_TEMP"/dados/{Transcripts,Voice} # o motor e o modelo ficam; a fala é ouvida de novo
