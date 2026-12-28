@@ -47,8 +47,8 @@ A codificação por placa de vídeo (AMD AMF, NVIDIA NVENC, Intel QSV, MediaFoun
 
 Baixe o `.deb` ou o `.AppImage` da [versão mais recente](https://github.com/adelthehuman/avantik/releases/latest):
 
-- **Debian / Ubuntu (`.deb`):** `sudo apt install ./avantik_0.10.0_amd64.deb` (registra o atalho no menu, a associação `.avntk` e o sandbox do Chromium).
-- **Universal (`AppImage`):** `chmod +x Avantik-0.10.0-linux-x86_64.AppImage && ./Avantik-0.10.0-linux-x86_64.AppImage`.
+- **Debian / Ubuntu (`.deb`):** `sudo apt install ./avantik_*_amd64.deb` (registra o atalho no menu, a associação `.avntk` e o sandbox do Chromium).
+- **Universal (`AppImage`):** `chmod +x Avantik-*-linux-x86_64.AppImage && ./Avantik-*-linux-x86_64.AppImage`.
 
 A codificação por placa de vídeo (NVIDIA NVENC, VAAPI, Intel QSV) e os modelos locais de IA em ONNX (recorte de pessoa, isolamento de voz, rastreamento de rosto/objeto, fluxo óptico RIFE — CUDA quando disponível, com retorno para CPU) funcionam prontos para uso. Preferências e modelos ficam em `~/.config/Avantik`.
 
