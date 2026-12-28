@@ -54,7 +54,10 @@ try {
   const voice = existsSync(path.join(ud, 'Voice')) && readdirSync(path.join(ud, 'Voice')).some(f => f.endsWith('.voz.flac')); log(voice ? 'ok   ouviu a voz isolada' : '::warning::a voz não foi isolada, e o Whisper ouviu o som original');
   const shot = await page.send('Page.captureScreenshot', {}); if (shot.result?.data) writeFileSync(path.join(dir, 'tela.png'), Buffer.from(shot.result.data, 'base64'));
   await menu('save'); for (let i = 0; i < 50 && !/"text"/.test(readFileSync(proj, 'utf8')); i++) await wait(200);
-} catch (e) { console.error(out); throw e } finally { clearTimeout(guard); await stop() }
+} catch (e) {
+  console.error(out); const L = path.join(ud, 'Logs'); if (existsSync(L)) for (const f of readdirSync(L)) console.error(`--- ${f}\n${readFileSync(path.join(L, f), 'utf8').slice(-6000)}`); // o motivo de verdade fica no registro do app
+  throw e;
+} finally { clearTimeout(guard); await stop() }
 
 const P = JSON.parse(readFileSync(proj, 'utf8')), caps = P.clips.filter(c => c.type === 'text').sort((a, b) => a.start - b.start); must(caps.length > 1, `salvou ${caps.length} legendas`);
 for (const c of caps) log('    ', c.start.toFixed(2), (c.start + c.dur).toFixed(2), JSON.stringify(c.p.text));
