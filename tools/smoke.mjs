@@ -8,7 +8,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import path from 'node:path';
 
 const [bin, dir, data] = process.argv.slice(2).map(p => path.resolve(p)); if (!bin || !dir) { console.error('uso: node tools/smoke.mjs <programa> <pasta de saída> [pasta de dados]'); process.exit(1) }
-const ud = data || path.join(dir, 'dados'), FF = process.env.FFMPEG || 'ffmpeg', PORT = 9600, LIMIT = 20 * 60e3, t0 = Date.now(); mkdirSync(ud, { recursive: true });
+const ud = data || path.join(dir, 'dados'), FF = process.env.FFMPEG || 'ffmpeg', PORT = 9600, LIMIT = 20 * 60e3, t0 = Date.now(); for (const d of [dir, ud]) mkdirSync(d, { recursive: true });
 const log = (...a) => console.log(`[${((Date.now() - t0) / 1000).toFixed(1).padStart(6)}s]`, ...a), wait = ms => new Promise(r => setTimeout(r, ms));
 const must = (v, m) => { if (!v) throw new Error(m); log('ok  ', m) };
 
