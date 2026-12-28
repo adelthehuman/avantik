@@ -5,7 +5,7 @@
 import fs from 'node:fs';
 import { stdin } from 'node:process';
 import * as ort from 'onnxruntime-node';
-import { openSession, rememberCpu } from './ep';
+import { cpuSession, openSession, rememberCpu } from './ep';
 
 function die(s: string): never { console.error(s); process.exit(1) }
 
@@ -160,7 +160,7 @@ async function runFaces(reader: Reader) {
     } catch (e: any) {
       if (opened.ep === 'cpu') die(String(e?.message || e));
       rememberCpu(opened.mark);
-      opened = { session: await ort.InferenceSession.create(model, { executionProviders: ['cpu'], logSeverityLevel: 3 }), ep: 'cpu', mark: opened.mark };
+      opened = { session: await cpuSession(model), ep: 'cpu', mark: opened.mark };
       out = await opened.session.run({ input: tensor });
     }
     emit(yunetDecode(out, scale));
@@ -233,7 +233,7 @@ async function runObject(reader: Reader) {
     } catch (e: any) {
       if (opened.ep === 'cpu') die(String(e?.message || e));
       rememberCpu(opened.mark);
-      opened = { session: await ort.InferenceSession.create(model, { executionProviders: ['cpu'], logSeverityLevel: 3 }), ep: 'cpu', mark: opened.mark };
+      opened = { session: await cpuSession(model), ep: 'cpu', mark: opened.mark };
       out = await opened.session.run({ template, search: search.tensor });
     }
     const conf = out.output1.data as Float32Array;

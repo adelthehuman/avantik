@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import { stdin } from 'node:process';
 import * as ort from 'onnxruntime-node';
-import { openSession, rememberCpu } from './ep';
+import { cpuSession, openSession, rememberCpu } from './ep';
 
 const model = process.argv[2];
 const quality = process.argv[3] || 'balanced';
@@ -114,7 +114,7 @@ async function main() {
     } catch (e: any) {
       if (opened.ep === 'cpu') die(String(e?.message || e));
       rememberCpu(opened.mark);
-      opened = { session: await ort.InferenceSession.create(model, { executionProviders: ['cpu'], logSeverityLevel: 3 }), ep: 'cpu', mark: opened.mark };
+      opened = { session: await cpuSession(model), ep: 'cpu', mark: opened.mark };
       rec = zeros();
       out = await opened.session.run({ ...feeds, r1i: rec[0], r2i: rec[1], r3i: rec[2], r4i: rec[3] });
     }

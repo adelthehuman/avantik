@@ -35,7 +35,7 @@ You do steps 3 and 4 once for each version you download. FFmpeg and the Whisper 
 
 **You need:** Windows 10 or 11 (64-bit) and [FFmpeg](https://ffmpeg.org) installed on `PATH` (for example `winget install Gyan.FFmpeg` or `choco install ffmpeg`).
 
-1. Download the `-win-x64.zip` package from the [0.10.0 release](https://github.com/adelthehuman/avantik/releases/tag/v0.10.0). There is no Windows package for newer versions yet, so some features below are not in it.
+1. Download the `-win-x64.zip` package from the [latest release](https://github.com/adelthehuman/avantik/releases/latest).
 2. Extract the **Avantik** folder anywhere you like and open **Avantik.exe**.
 3. If Windows SmartScreen warns about an unsigned app, click **More info › Run anyway**.
 
@@ -45,7 +45,7 @@ Hardware encoding (AMD AMF, NVIDIA NVENC, Intel QSV, MediaFoundation) and Direct
 
 **You need:** 64-bit Linux (x86_64 or arm64), [FFmpeg](https://ffmpeg.org) installed on `PATH` (for example `sudo apt install ffmpeg`), and `cmake` + `build-essential` if you build Whisper captions locally.
 
-Download the `.deb` or `.AppImage` from the [0.10.0 release](https://github.com/adelthehuman/avantik/releases/tag/v0.10.0). There is no Linux package for newer versions yet, so some features below are not in it:
+Download the `.deb` or `.AppImage` from the [latest release](https://github.com/adelthehuman/avantik/releases/latest):
 
 - **Debian / Ubuntu (`.deb`):** `sudo apt install ./avantik_0.10.0_amd64.deb` (registers the desktop launcher, `.avntk` file association, and Chromium sandbox).
 - **Universal (`AppImage`):** `chmod +x Avantik-0.10.0-linux-x86_64.AppImage && ./Avantik-0.10.0-linux-x86_64.AppImage`.
@@ -240,6 +240,8 @@ npm run deb:linux      # creates out/avantik_<version>_amd64.deb
 npm run appimage:linux # creates out/Avantik-<version>-linux-x86_64.AppImage
 npm run pkg:linux      # builds both .deb and AppImage
 ```
+
+GitHub also builds the Windows and Linux packages on every change to `main`: open the latest run in [Actions](https://github.com/adelthehuman/avantik/actions/workflows/build.yml) and download the packages at the bottom of the page (you need to be signed in to GitHub). These are test builds. When a version is published, GitHub adds its Windows and Linux packages to [Releases](https://github.com/adelthehuman/avantik/releases).
 
 To connect Claude, open **File › Claude Connection…**, turn it on and copy the command it shows.
 

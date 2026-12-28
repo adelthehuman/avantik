@@ -168,10 +168,12 @@ function cliOk(backend?: string): Promise<boolean> {
     });
   });
 }
+/** o tar do próprio Windows, que abre .zip. O do Git e o do MSYS não abrem, e podem vir antes no PATH */
+const winTar = () => { const f = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe'); return fs.existsSync(f) ? f : findTool('tar') || 'tar' };
 async function installWinZip(zip: string, backend: string) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'avantik-whisper-'));
   try {
-    await run(findTool('tar') || 'tar', ['-xf', zip, '-C', tmp], 'Unpacking Whisper');
+    await run(winTar(), ['-xf', zip, '-C', tmp], 'Unpacking Whisper');
     const exe = findExe(tmp);
     if (!exe) throw new Error('The Whisper download did not contain whisper-cli');
     const dest = path.join(home(), 'bin');

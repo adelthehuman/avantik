@@ -1,0 +1,154 @@
+# Compila, testa e empacota o Avantik para Windows e Linux, a cada mudança na main, em cada pull request ou pelo botão "Run workflow".
+# Cada pacote é aberto, exporta um vídeo e gera legendas de uma fala (tools/smoke.mjs). Os arquivos ficam no fim da página de cada execução, por 30 dias.
+# Ao publicar uma versão em Releases, os pacotes dela são feitos e testados aqui e entram sozinhos nessa versão.
+# O instalador do Mac não passa por aqui: é feito, testado e publicado de um Mac (npm run dmg).
+name: Build
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['**.md']
+  pull_request:
+    paths-ignore: ['**.md']
+  workflow_dispatch:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  NODE: 24
+  EXAMPLE: projects/relogio-laptop-controle/relogio-laptop-controle.json
+  RENDER: --range 0,0.5 --size 480 --quality baixa
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  check:
+    name: Checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: '${{ env.NODE }}', cache: npm }
+      - name: A versão publicada é a do package.json
+        if: github.event_name == 'release'
+        env: { TAG: '${{ github.event.release.tag_name }}' }
+        run: V=$(node -p "require('./package.json').version"); [ "$TAG" = "v$V" ] || { echo "::error::a versão publicada é $TAG, e o package.json diz $V"; exit 1; }
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run check
+
+  windows:
+    name: Windows (x64)
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: '${{ env.NODE }}', cache: npm }
+      - run: npm ci
+      - run: npm run zip:win
+        shell: pwsh
+      - name: Instala o FFmpeg, que no Windows não vai junto
+        run: choco install ffmpeg -y --no-progress
+      - name: Extrai o pacote e exporta um vídeo
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          Expand-Archive (Get-Item out/*-win-x64.zip) "$env:RUNNER_TEMP/zip"
+          $out = "$env:RUNNER_TEMP\teste.mp4"
+          $a = @('--render', (Resolve-Path $env:EXAMPLE).Path, $out) + $env:RENDER.Split(' ')
+          $p = Start-Process "$env:RUNNER_TEMP/zip/Avantik/Avantik.exe" -ArgumentList $a -PassThru -Wait -NoNewWindow
+          if ($p.ExitCode) { throw "Avantik.exe saiu com $($p.ExitCode)" }
+          ffprobe -v error -show_entries stream=codec_name,width,height,nb_frames -of default=nw=1 $out
+          if ($LASTEXITCODE) { throw 'o vídeo não abre' }
+      - name: Gera legendas e exporta com elas
+        timeout-minutes: 25
+        run: node tools/smoke.mjs "$RUNNER_TEMP/zip/Avantik/Avantik.exe" teste "$RUNNER_TEMP/dados"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: { name: teste-windows, path: teste, if-no-files-found: ignore, retention-days: 7 }
+      - uses: actions/upload-artifact@v7
+        with: { path: out/*-win-x64.zip, archive: false, if-no-files-found: error, retention-days: 30 }
+
+  linux:
+    name: Linux (x64)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: '${{ env.NODE }}', cache: npm }
+      - run: npm ci
+      - run: npm run pkg:linux
+      - name: Instala o .deb e exporta um vídeo com os dois pacotes
+        timeout-minutes: 10
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q ./out/*.deb ffmpeg xvfb
+          xvfb-run -a avantik --render "$EXAMPLE" "$RUNNER_TEMP/deb.mp4" $RENDER
+          APPIMAGE_EXTRACT_AND_RUN=1 xvfb-run -a ./out/*.AppImage --render "$EXAMPLE" "$RUNNER_TEMP/appimage.mp4" $RENDER
+          for f in deb appimage; do ffprobe -v error -show_entries stream=codec_name,width,height,nb_frames -of default=nw=1 "$RUNNER_TEMP/$f.mp4"; done
+      - name: Gera legendas e exporta com elas (.deb)
+        id: deb
+        timeout-minutes: 25
+        run: xvfb-run -a node tools/smoke.mjs /usr/bin/avantik teste/deb "$RUNNER_TEMP/dados"
+      - name: Gera legendas e exporta com elas (AppImage)
+        if: ${{ !cancelled() && steps.deb.outcome != 'skipped' }} # testa os dois, mesmo se o .deb falhar
+        timeout-minutes: 15
+        run: |
+          rm -rf "$RUNNER_TEMP"/dados/{Transcripts,Voice} # o motor e o modelo ficam; a fala é ouvida de novo
+          APPIMAGE_EXTRACT_AND_RUN=1 xvfb-run -a node tools/smoke.mjs out/*.AppImage teste/appimage "$RUNNER_TEMP/dados"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: { name: teste-linux, path: teste, if-no-files-found: ignore, retention-days: 7 }
+      - uses: actions/upload-artifact@v7
+        with: { path: out/*.deb, archive: false, if-no-files-found: error, retention-days: 30 }
+      - uses: actions/upload-artifact@v7
+        with: { path: out/*.AppImage, archive: false, if-no-files-found: error, retention-days: 30 }
+
+  publish:
+    name: Packages
+    needs: [check, windows, linux]
+    if: ${{ !cancelled() && needs.check.result == 'success' }} # um sistema que falha não segura o outro
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write # para pôr os arquivos na versão; este trabalho não roda código do projeto
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.event.release.tag_name }}
+      WINDOWS: ${{ needs.windows.result }}
+      LINUX: ${{ needs.linux.result }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with: { path: pacotes, pattern: '*vantik*', merge-multiple: true, skip-decompress: true } # o .zip do Windows tem de continuar fechado
+      - name: Separa os pacotes que passaram nos testes
+        run: |
+          mkdir -p pacotes prontos; ls -la pacotes
+          pega() { for p in "$@"; do f=$(ls pacotes/$p) || { echo "::error::falta $p"; exit 1; }; mv $f prontos/; done; }
+          if [ "$WINDOWS" = success ]; then pega '*-win-x64.zip'; else echo '::warning::sem o Windows, que não passou'; fi
+          if [ "$LINUX" = success ]; then pega '*_amd64.deb' '*-linux-x86_64.AppImage'; else echo '::warning::sem o Linux, que não passou'; fi
+          cd prontos; [ -n "$(ls)" ] || { echo '::error::nenhum pacote passou'; exit 1; }
+          sha256sum -- *
+      - name: Publica na versão
+        if: github.event_name == 'release'
+        run: |
+          cd prontos
+          # numa segunda execução, só entra o que ainda falta
+          for f in $(gh release view "$TAG" --json assets --jq '.assets[].name'); do rm -f -- "$f"; done
+          [ -n "$(ls)" ] || exit 0
+          gh release upload "$TAG" -- *
+          gh release view "$TAG" --json body --jq .body > ../notas.md
+          { echo; sha256sum -- * | awk '{print "- `" $2 "`: `" $1 "`"}'; } >> ../notas.md
+          gh release edit "$TAG" --notes-file ../notas.md

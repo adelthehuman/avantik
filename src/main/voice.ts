@@ -46,7 +46,7 @@ function go(bin: string, args: string[], line?: (s: string) => void, env?: NodeJ
     p.stdout.on('data', (d: Buffer) => { if (!line) return; buf += d; let i; while ((i = buf.indexOf('\n')) >= 0) { line(buf.slice(0, i)); buf = buf.slice(i + 1) } });
     p.stderr.on('data', (d: Buffer) => { err = (err + d).slice(-2000) });
     p.on('error', rej);
-    p.on('close', code => { procs.delete(p); code === 0 ? res() : rej(new Error(err.trim() || `saiu com ${code}`)) });
+    p.on('close', (code, sig) => { procs.delete(p); code === 0 ? res() : rej(new Error(`${err.trim()} (exit ${sig || code})`.trim())) });
   });
 }
 

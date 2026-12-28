@@ -10,6 +10,10 @@ export interface OpenedSession {
   mark: string;
 }
 
+/** Sessão só na CPU. Sem estas duas opções o ONNX pede a memória de trabalho em blocos de mais de 2 GB nos modelos grandes,
+ *  e o alocador do Electron derruba o processo (SIGTRAP), no Linux e no Mac. O resultado e a velocidade são os mesmos */
+export const cpuSession = (model: string) => ort.InferenceSession.create(model, { executionProviders: ['cpu'], logSeverityLevel: 3, enableCpuMemArena: false, enableMemPattern: false });
+
 export async function openSession(model: string, tag: string): Promise<OpenedSession> {
   const mark = path.join(path.dirname(model), tag + '-ep.txt');
   let saved = '';
@@ -27,7 +31,7 @@ export async function openSession(model: string, tag: string): Promise<OpenedSes
       try { fs.writeFileSync(mark, 'cpu') } catch { /* sem permissão para gravar marcação */ }
     }
   }
-  const session = await ort.InferenceSession.create(model, { executionProviders: ['cpu'], logSeverityLevel: 3 });
+  const session = await cpuSession(model);
   return { session, ep: 'cpu', mark };
 }
 
