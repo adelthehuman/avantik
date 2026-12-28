@@ -121,7 +121,7 @@ Hardware encoding (NVIDIA NVENC, VAAPI, Intel QSV) and offline ONNX AI models (p
 
 **Captions**
 - Local Whisper captions: transcribe a single clip or the entire project at once (video and audio clips, skipping muted tracks and deduplicating repeated cuts of the same source file), with phrases timed from word timings locally with GPU acceleration (Metal on Mac, Vulkan/CPU on Windows)
-- **Edit by transcript**: read the speech as text, delete words to cut the video on every track, and find and remove pauses, hesitations and repeated words, all on your computer
+- **Edit by transcript**: read the speech as text, delete words to cut the video on every track, see every pause in the text and cut one or all of them, and find hesitations and repeated words, all on your computer. Noise does not hide the pauses, and clips added later are transcribed by themselves
 - A captions list that follows the timeline: edit in place, ⌘Enter for a second line, Enter to split a caption at the word Whisper heard
 - Caption tracks that always stay in front of every other track, one button to give every caption the position and scale of the one you placed, and an ALL CAPS toggle that keeps the original text
 - Import `.srt` and `.vtt` captions as editable text clips
@@ -245,7 +245,7 @@ To connect Claude, open **File › Claude Connection…**, turn it on and copy t
 
 ## Local Whisper captions
 
-Click **Generate captions**, or choose **File › Generate Captions…**, to transcribe a video clip on the timeline. Avantik groups Whisper's word timings into short phrases and adds one editable text clip per phrase on a caption track, following the clip's in-point and speed. If the clip has **Isolate voice** on, Whisper hears only the voice. The **Captions** list, on the left bar, shows them in timeline order to edit, split or delete. The same window copies them as plain text or saves them as `.srt` or `.txt`.
+Click **Generate captions**, or choose **File › Generate Captions…**, to transcribe a video clip on the timeline. Avantik groups Whisper's word timings into short phrases and adds one editable text clip per phrase on a caption track, following the clip's in-point and speed. Whisper listens to the isolated voice, so background noise gets in the way less; the sound of your project does not change. The **Captions** list, on the left bar, shows them in timeline order to edit, split or delete. The same window copies them as plain text or saves them as `.srt` or `.txt`.
 
 On first use, Avantik downloads the multilingual `large-v3-turbo-q5_0` model (about 550 MB) and checks its hash. On macOS, [whisper.cpp](https://github.com/ggml-org/whisper.cpp) v1.9.6 with Metal ships inside the app (or builds on first use if compiled without `whisper/build.sh`, requiring Git and Xcode command line tools); on Windows, the prebuilt Vulkan/CPU engine downloads once alongside the model; on Linux, `whisper.cpp` builds automatically with CMake (CUDA/Vulkan when available, otherwise CPU). Everything stays in `~/Library/Application Support/Avantik/Whisper` (macOS), `%APPDATA%\Avantik\Whisper` (Windows) or `~/.config/Avantik/Whisper` (Linux), and the audio never leaves your computer. Word timing comes from whisper.cpp's DTW alignment, which stays steady over background music. Review the captions before delivery: the model can still mishear a word.
 

@@ -8,7 +8,7 @@ import { Clip, clamp, ltAtSrc, srcAt } from './model';
 
 export interface Raw { text: string; start: number; end: number }
 /** o que se sabe de um arquivo: as palavras, a língua e o volume em dB a cada 10 ms */
-export interface Heard { words: Raw[]; lang: string; env: ArrayLike<number> }
+export interface Heard { words: Raw[]; lang: string; env: ArrayLike<number>; /** a língua que a pessoa escolheu ao transcrever */ asked?: string }
 /** palavra na timeline, em segundos. `run` conta os trechos de fala sem buraco entre os clipes */
 export interface Word { text: string; a: number; b: number; clip: string; run: number }
 export type Kind = 'pause' | 'repeat' | 'filler';
@@ -99,10 +99,12 @@ export function fillers(words: Word[], lang: string): Piece[] {
 export function spanOf(words: Word[], i: number, j: number, runs?: Run[], at?: (t: number) => number): { a: number; b: number; len: number } {
   const w = words[i], z = words[j], p = words[i - 1]?.run === w.run ? words[i - 1] : null, n = words[j + 1]?.run === z.run ? words[j + 1] : null;
   let a = p ? p.b + Math.min(Math.max(0, w.a - p.b) / 2, .1) : runs ? runs[w.run].a : w.a, b = n ? n.a - Math.min(Math.max(0, n.a - z.b) / 2, .1) : runs ? runs[z.run].b : z.b;
-  if (at) { // leva o corte para o ponto mais baixo do som ali perto, sem entrar na palavra que fica além de 40 ms
+  if (at) { // leva o corte para o ponto mais baixo do som ali perto. Na palavra que fica, entra até 40 ms, e nunca mais de um quarto dela: numa palavra curta, 40 ms já seriam metade
     const low = (t: number, lo: number, hi: number) => { let best = t, v = at(t); for (let q = Math.max(lo, t - .06); q <= Math.min(hi, t + .06); q += STEP) { const d = at(q); if (d < v - 1) { v = d; best = q } } return best };
-    if (p) a = low(a, p.b - .04, (w.a + w.b) / 2); if (n) b = low(b, (z.a + z.b) / 2, n.a + .04);
+    if (p) a = low(a, p.b - Math.min(.04, (p.b - p.a) / 4), w.a + (w.b - w.a) / 4); if (n) b = low(b, z.b - (z.b - z.a) / 4, n.a + Math.min(.04, (n.b - n.a) / 4));
   }
+  // uma palavra de dois quadros precisa de folga, ou o arredondamento para quadros deixa metade dela
+  if (p && w.b - w.a < .1) a = Math.min(a, w.a - .025); if (n && z.b - z.a < .1) b = Math.max(b, z.b + .025);
   if (b < a + .01) { a = w.a; b = z.b } return { a, b, len: b - a };
 }
 export const meterOf = meter;

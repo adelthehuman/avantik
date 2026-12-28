@@ -71,6 +71,7 @@ const api = {
   onPrepare: (cb: (name: string, pct: number) => void) => ipcRenderer.on('prepareProgress', (_e, n, p) => cb(n, p)),
   /** legendas pelo Whisper, no próprio Mac */
   voice: (p: string) => ipcRenderer.invoke('voice', p),
+  voiceReady: (p: string) => ipcRenderer.invoke('voiceReady', p) as Promise<{ voice: string; rest: string } | null>,
   storage: () => ipcRenderer.invoke('storage'),
   clearStore: (kind: string) => ipcRenderer.invoke('clearStore', kind),
   setLang: (lang: string) => ipcRenderer.invoke('setLang', lang),
