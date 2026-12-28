@@ -40,14 +40,13 @@ export function voices(file: string, tell?: (n: number) => void): Promise<Voices
   return J.p;
 }
 
-/** `end`: a linha que o helper escreve quando os arquivos já estão prontos. Depois dela, uma queda ao fechar o processo não perde o trabalho */
-function go(bin: string, args: string[], line?: (s: string) => void, env?: NodeJS.ProcessEnv, end?: string) {
+function go(bin: string, args: string[], line?: (s: string) => void, env?: NodeJS.ProcessEnv) {
   return new Promise<void>((res, rej) => {
-    const p = spawn(bin, args, { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: process.platform === 'win32', env }); procs.add(p); let err = '', buf = '', ended = false;
-    p.stdout.on('data', (d: Buffer) => { if (!line) return; buf += d; let i; while ((i = buf.indexOf('\n')) >= 0) { const s = buf.slice(0, i).trim(); if (end && s === end) ended = true; else line(s); buf = buf.slice(i + 1) } });
+    const p = spawn(bin, args, { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: process.platform === 'win32', env }); procs.add(p); let err = '', buf = '';
+    p.stdout.on('data', (d: Buffer) => { if (!line) return; buf += d; let i; while ((i = buf.indexOf('\n')) >= 0) { line(buf.slice(0, i)); buf = buf.slice(i + 1) } });
     p.stderr.on('data', (d: Buffer) => { err = (err + d).slice(-2000) });
     p.on('error', rej);
-    p.on('close', (code, sig) => { procs.delete(p); code === 0 || ended ? res() : rej(new Error(`${err.trim()} (exit ${sig || code})`.trim())) });
+    p.on('close', (code, sig) => { procs.delete(p); code === 0 ? res() : rej(new Error(`${err.trim()} (exit ${sig || code})`.trim())) });
   });
 }
 
@@ -65,7 +64,7 @@ async function separate(file: string, say: (n: number) => void): Promise<Voices>
       let model: string;
       try { model = await fetchModel(VOICE_MODEL, n => say(.02 + n * .12)) }
       catch (e: any) { throw new AvantikError('AUD-006', String(e?.message || e)) }
-      await go(process.execPath, [script, model, wav, vw, rw], s => { const m = /^p ([\d.]+)/.exec(s); if (m) say(.15 + +m[1] * .75) }, { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, 'done').catch(e => { throw new AvantikError('AUD-006', String(e.message)) });
+      await go(process.execPath, [script, model, wav, vw, rw], s => { const m = /^p ([\d.]+)/.exec(s); if (m) say(.15 + +m[1] * .75) }, { ...process.env, ELECTRON_RUN_AS_NODE: '1' }).catch(e => { throw new AvantikError('AUD-006', String(e.message)) });
     } else {
       const bin = helper();
       say(.05);

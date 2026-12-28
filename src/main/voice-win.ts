@@ -2,7 +2,7 @@
 // uso: voice-win modelo.onnx entrada.wav voz.wav resto.wav — escreve "p 0.42" em stdout.
 import fs from 'node:fs';
 import * as ort from 'onnxruntime-node';
-import { openSession, rememberCpu } from './ep';
+import { cpuSession, openSession, rememberCpu } from './ep';
 
 const SR = 44100;
 const N = 343980;
@@ -112,7 +112,7 @@ async function separate(left: Float32Array, right: Float32Array) {
     } catch (e: any) {
       if (opened.ep === 'cpu') die(String(e?.message || e));
       rememberCpu(opened.mark);
-      opened = { session: await ort.InferenceSession.create(model, { executionProviders: ['cpu'], logSeverityLevel: 3 }), ep: 'cpu', mark: opened.mark };
+      opened = { session: await cpuSession(model), ep: 'cpu', mark: opened.mark };
       out = await run(opened.session, start);
     }
     const stems = out.stems;
@@ -149,7 +149,6 @@ async function main() {
   }
   writeWav(voiceOut, wav.sr, voiceL, voiceR);
   writeWav(restOut, wav.sr, restL, restR);
-  process.stdout.write('done\n'); // os dois arquivos estão completos: voice.ts não depende mais de como este processo fecha
 }
 
 main().catch((e: any) => die(String(e?.message || e)));
