@@ -47,8 +47,8 @@ Hardware encoding (AMD AMF, NVIDIA NVENC, Intel QSV, MediaFoundation) and Direct
 
 Download the `.deb` or `.AppImage` from the [latest release](https://github.com/adelthehuman/avantik/releases/latest):
 
-- **Debian / Ubuntu (`.deb`):** `sudo apt install ./avantik_0.10.0_amd64.deb` (registers the desktop launcher, `.avntk` file association, and Chromium sandbox).
-- **Universal (`AppImage`):** `chmod +x Avantik-0.10.0-linux-x86_64.AppImage && ./Avantik-0.10.0-linux-x86_64.AppImage`.
+- **Debian / Ubuntu (`.deb`):** `sudo apt install ./avantik_*_amd64.deb` (registers the desktop launcher, `.avntk` file association, and Chromium sandbox).
+- **Universal (`AppImage`):** `chmod +x Avantik-*-linux-x86_64.AppImage && ./Avantik-*-linux-x86_64.AppImage`.
 
 Hardware encoding (NVIDIA NVENC, VAAPI, Intel QSV) and offline ONNX AI models (person cutout, voice isolation, face/object tracking, RIFE optical flow — CUDA when available, with CPU fallback) work out of the box. Settings and models stay in `~/.config/Avantik`.
 
