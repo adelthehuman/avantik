@@ -1,5 +1,5 @@
 # Compila e empacota o Avantik para Mac, Windows e Linux, a cada mudança na main, em cada pull request ou pelo botão "Run workflow".
-# Cada pacote é aberto e exporta um vídeo antes de ser guardado. Os arquivos ficam no fim da página de cada execução, por 30 dias.
+# Cada pacote é aberto, exporta um vídeo e gera legendas de uma fala (tools/smoke.mjs). Os arquivos ficam no fim da página de cada execução, por 30 dias.
 # Nada é publicado: as versões em Releases continuam sendo feitas à mão.
 name: Build
 
@@ -43,7 +43,7 @@ jobs:
   mac:
     name: Mac (Apple Silicon)
     runs-on: xcode-27
-    timeout-minutes: 45
+    timeout-minutes: 60
     env:
       # o app pede macOS 27.2: precisa do SDK dessa versão, e não do Xcode padrão da máquina
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
@@ -80,14 +80,19 @@ jobs:
           hdiutil attach -quiet -nobrowse -mountpoint "$RUNNER_TEMP/dmg" out/*.dmg
           "$RUNNER_TEMP/dmg/Avantik.app/Contents/MacOS/Electron" --render "$EXAMPLE" "$RUNNER_TEMP/teste.mp4" $RENDER
           ffmpeg/bin/ffprobe -v error -show_entries stream=codec_name,width,height,nb_frames -of default=nw=1 "$RUNNER_TEMP/teste.mp4"
-          hdiutil detach -quiet "$RUNNER_TEMP/dmg"
+      - name: Gera legendas e exporta com elas
+        timeout-minutes: 25
+        run: FFMPEG=$PWD/ffmpeg/bin/ffmpeg node tools/smoke.mjs "$RUNNER_TEMP/dmg/Avantik.app/Contents/MacOS/Electron" teste "$RUNNER_TEMP/dados"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: { name: teste-mac, path: teste, if-no-files-found: ignore, retention-days: 7 }
       - uses: actions/upload-artifact@v7
         with: { path: out/*.dmg, archive: false, if-no-files-found: error, retention-days: 30 }
 
   windows:
     name: Windows (x64)
     runs-on: windows-2025
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -108,13 +113,19 @@ jobs:
           if ($p.ExitCode) { throw "Avantik.exe saiu com $($p.ExitCode)" }
           ffprobe -v error -show_entries stream=codec_name,width,height,nb_frames -of default=nw=1 $out
           if ($LASTEXITCODE) { throw 'o vídeo não abre' }
+      - name: Gera legendas e exporta com elas
+        timeout-minutes: 25
+        run: node tools/smoke.mjs "$RUNNER_TEMP/zip/Avantik/Avantik.exe" teste "$RUNNER_TEMP/dados"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: { name: teste-windows, path: teste, if-no-files-found: ignore, retention-days: 7 }
       - uses: actions/upload-artifact@v7
         with: { path: out/*-win-x64.zip, archive: false, if-no-files-found: error, retention-days: 30 }
 
   linux:
     name: Linux (x64)
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -129,6 +140,17 @@ jobs:
           xvfb-run -a avantik --render "$EXAMPLE" "$RUNNER_TEMP/deb.mp4" $RENDER
           APPIMAGE_EXTRACT_AND_RUN=1 xvfb-run -a ./out/*.AppImage --render "$EXAMPLE" "$RUNNER_TEMP/appimage.mp4" $RENDER
           for f in deb appimage; do ffprobe -v error -show_entries stream=codec_name,width,height,nb_frames -of default=nw=1 "$RUNNER_TEMP/$f.mp4"; done
+      - name: Gera legendas e exporta com elas (.deb)
+        timeout-minutes: 25
+        run: xvfb-run -a node tools/smoke.mjs /usr/bin/avantik teste/deb "$RUNNER_TEMP/dados"
+      - name: Gera legendas e exporta com elas (AppImage)
+        timeout-minutes: 15
+        run: |
+          rm -rf "$RUNNER_TEMP"/dados/{Transcripts,Voice} # o motor e o modelo ficam; a fala é ouvida de novo
+          APPIMAGE_EXTRACT_AND_RUN=1 xvfb-run -a node tools/smoke.mjs out/*.AppImage teste/appimage "$RUNNER_TEMP/dados"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: { name: teste-linux, path: teste, if-no-files-found: ignore, retention-days: 7 }
       - uses: actions/upload-artifact@v7
         with: { path: out/*.deb, archive: false, if-no-files-found: error, retention-days: 30 }
       - uses: actions/upload-artifact@v7

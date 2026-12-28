@@ -10,7 +10,7 @@ Editor de vídeo e animação para Mac, Windows e Linux (Electron + TypeScript),
 - `npm run app:linux` / `npm run pkg:linux`: empacota o app Linux (`pack-linux.mjs`) e gera `.deb` e `AppImage` em `out/` (`installer-linux.mjs`)
 - `npm run app`: gera `Avantik.app` nesta pasta. Antes, confira se o app está fechado: `pgrep -fl "Avantik.app/Contents/MacOS/Electron$"`. Se estiver aberto, peça para a pessoa fechar; não encerre por ela.
 - `npm run dmg`: gera o app e o instalador em `out/` (`dmg.mjs`). `whisper/build.sh` e `ffmpeg/build.sh` compilam o que vai embutido; a versão do Whisper é a mesma em `src/main/whisper.ts`. Sem certificado da Apple, e só macOS 27.2 ou mais novo
-- `.github/workflows/build.yml`: no GitHub, compila e empacota para Mac, Windows e Linux a cada mudança na `main` e em cada pull request, e exporta um vídeo com cada pacote. Os arquivos ficam na página da execução; publicar em Releases continua sendo à mão
+- `.github/workflows/build.yml`: no GitHub, compila e empacota para Mac, Windows e Linux a cada mudança na `main` e em cada pull request, exporta um vídeo e gera legendas com cada pacote (`tools/smoke.mjs`, que também roda aqui: `FFMPEG=ffmpeg/bin/ffmpeg node tools/smoke.mjs Avantik.app/Contents/MacOS/Electron <pasta>`). Os arquivos ficam na página da execução; publicar em Releases continua sendo à mão
 - `npx electron . --render projeto.json saida.mp4 [opções]`: exporta sem abrir a interface
 
 Fora do `npm run check`, não há testes automáticos da interface. `EDITOR_TEST=1` abre a janela sem mostrá-la, e `--user-data-dir=<pasta>` isola os dados do app: use os dois ao testar, para não mexer na sessão da pessoa.
