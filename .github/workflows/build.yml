@@ -119,6 +119,7 @@ jobs:
   publish:
     name: Packages
     needs: [check, windows, linux]
+    if: ${{ !cancelled() && needs.check.result == 'success' }} # um sistema que falha não segura o outro
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -127,19 +128,27 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
       TAG: ${{ github.event.release.tag_name }}
+      WINDOWS: ${{ needs.windows.result }}
+      LINUX: ${{ needs.linux.result }}
     steps:
       - uses: actions/download-artifact@v8
         with: { path: pacotes, pattern: '*vantik*', merge-multiple: true, skip-decompress: true } # o .zip do Windows tem de continuar fechado
-      - name: Os três pacotes estão aqui
+      - name: Separa os pacotes que passaram nos testes
         run: |
-          cd pacotes; ls -la
-          for f in *-win-x64.zip *_amd64.deb *-linux-x86_64.AppImage; do [ -f "$f" ] || { echo "::error::falta $f"; exit 1; }; done
+          mkdir -p pacotes prontos; ls -la pacotes
+          pega() { for p in "$@"; do f=$(ls pacotes/$p) || { echo "::error::falta $p"; exit 1; }; mv $f prontos/; done; }
+          if [ "$WINDOWS" = success ]; then pega '*-win-x64.zip'; else echo '::warning::sem o Windows, que não passou'; fi
+          if [ "$LINUX" = success ]; then pega '*_amd64.deb' '*-linux-x86_64.AppImage'; else echo '::warning::sem o Linux, que não passou'; fi
+          cd prontos; [ -n "$(ls)" ] || { echo '::error::nenhum pacote passou'; exit 1; }
           sha256sum -- *
       - name: Publica na versão
         if: github.event_name == 'release'
         run: |
-          cd pacotes
+          cd prontos
+          # numa segunda execução, só entra o que ainda falta
+          for f in $(gh release view "$TAG" --json assets --jq '.assets[].name'); do rm -f -- "$f"; done
+          [ -n "$(ls)" ] || exit 0
           gh release upload "$TAG" -- *
           gh release view "$TAG" --json body --jq .body > ../notas.md
-          { echo; echo 'SHA-256 (Windows, Linux):'; echo; sha256sum -- * | awk '{print "- `" $2 "`: `" $1 "`"}'; } >> ../notas.md
+          { echo; sha256sum -- * | awk '{print "- `" $2 "`: `" $1 "`"}'; } >> ../notas.md
           gh release edit "$TAG" --notes-file ../notas.md
