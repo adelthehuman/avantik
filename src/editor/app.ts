@@ -3423,11 +3423,14 @@ function heardFor(c: Clip): Heard | null | undefined {
 }
 async function readHeard(c: Clip, k = heardKey(c)): Promise<Heard | null> {
   // o volume também vem da voz isolada, se já existe: o ruído de fundo não esconde as pausas. Uma transcrição antiga, do som original, continua valendo
-  const path = P.media[c.media!].path!, iso = c.p.voice === 'isolate', voice = iso ? (await needVoice(c.media!)).voice : await voiceMade(path);
-  const w = (voice ? await api.whisperCached(voice) : null) || (iso ? null : await api.whisperCached(path));
+  const path = P.media[c.media!].path!, iso = c.p.voice === 'isolate', voice = iso ? await isoVoice(c.media!) : await voiceMade(path);
+  const w = (voice ? await api.whisperCached(voice) : null) || (iso && voice ? null : await api.whisperCached(path));
   const h: Heard | null = w ? { words: w.words, lang: w.language, asked: w.asked, env: await api.loudEnv(voice || path) } : (await api.info(path)).audio ? null : { words: [], lang: '', env: [] }; // sem som não há o que transcrever
   heardOf.set(k, h); return h;
 }
+/** a voz isolada de um clipe com Isolate voice, ou null se a separação falhou: aí vale o som original, que é o que o clipe toca. O aviso sai em needVoice,
+ *  e o que falhou só é tentado de novo quando a pessoa desliga e liga a Voice */
+const isoVoice = async (id: string): Promise<string | null> => { if (voiceFail.has(id) && !voiced[id]) return null; try { return (await needVoice(id)).voice } catch { return null } };
 const voiceMade = async (path: string): Promise<string | null> => api.hasLocalAi() ? (await api.voiceReady(path))?.voice ?? null : null;
 /** clipes que entraram depois da transcrição são transcritos sozinhos, sem janela. Cada arquivo só é tentado uma vez: se falhar ou a pessoa parar, fica o botão Transcribe */
 const hearTried = new Set<string>(); let hearAuto: { stop: boolean; on: boolean } | null = null;
@@ -3904,7 +3907,7 @@ function hearFiles(targets: Clip[], lang: string, stopped: () => boolean = () =>
 let hearLine: Promise<unknown> = Promise.resolve();
 /** o arquivo em que a fala é ouvida: a voz isolada, sem o ruído de fundo. O que já foi transcrito nesta língua não se refaz; se a separação falhar, vale o som original */
 async function speechFile(id: string, path: string, iso: boolean, lang: string): Promise<string> {
-  if (iso) return (await needVoice(id)).voice; if (!api.hasLocalAi()) return path;
+  if (iso) return await isoVoice(id) || path; if (!api.hasLocalAi()) return path;
   const made = await voiceMade(path), done = async (f: string) => (await api.whisperCached(f))?.asked === (lang || 'auto');
   if (made && await done(made)) return made; if (await done(path)) return path; if (made) return made;
   try { return (await needVoice(id, true)).voice } catch { return path } // o motivo já foi para o registro em needVoice
