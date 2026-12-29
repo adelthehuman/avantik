@@ -1,4 +1,4 @@
-// Voz isolada e som sem voz, só no Mac. O AUSoundIsolation da Apple (tools/voice.swift) separa o som do arquivo inteiro
+// Voz isolada e som sem voz. O AUSoundIsolation da Apple (tools/voice.swift) no Mac, ou o HTDemucs (voice-win.ts) no Windows e no Linux, separa o som do arquivo inteiro
 // uma vez só, e os dois resultados ficam em Voice/, nos dados do app, em FLAC, alinhados com o original amostra por amostra.
 // A prévia toca esses arquivos, a exportação mixa os mesmos e o Whisper legenda a voz isolada: os três ouvem igual.
 import { spawn, ChildProcess } from 'node:child_process';
@@ -46,7 +46,7 @@ function go(bin: string, args: string[], line?: (s: string) => void, env?: NodeJ
     p.stdout.on('data', (d: Buffer) => { if (!line) return; buf += d; let i; while ((i = buf.indexOf('\n')) >= 0) { line(buf.slice(0, i)); buf = buf.slice(i + 1) } });
     p.stderr.on('data', (d: Buffer) => { err = (err + d).slice(-2000) });
     p.on('error', rej);
-    p.on('close', (code, sig) => { procs.delete(p); code === 0 ? res() : rej(new Error(`${err.trim()} (exit ${sig || code})`.trim())) });
+    p.on('close', (code, sig) => { procs.delete(p); code === 0 ? res() : rej(Object.assign(new Error(`${err.trim()} (exit ${sig || code})`.trim()), { stopped: p.killed })) });
   });
 }
 
@@ -64,7 +64,17 @@ async function separate(file: string, say: (n: number) => void): Promise<Voices>
       let model: string;
       try { model = await fetchModel(VOICE_MODEL, n => say(.02 + n * .12)) }
       catch (e: any) { throw new AvantikError('AUD-006', String(e?.message || e)) }
-      await go(process.execPath, [script, model, wav, vw, rw], s => { const m = /^p ([\d.]+)/.exec(s); if (m) say(.15 + +m[1] * .75) }, { ...process.env, ELECTRON_RUN_AS_NODE: '1' }).catch(e => { throw new AvantikError('AUD-006', String(e.message)) });
+      let gpu = false;
+      const run = (env?: NodeJS.ProcessEnv) => go(process.execPath, [script, model, wav, vw, rw], s => { if (s.trim() === 'gpu') gpu = true; const m = /^p ([\d.]+)/.exec(s); if (m) say(.15 + +m[1] * .75) }, { ...process.env, ELECTRON_RUN_AS_NODE: '1', ...env });
+      try {
+        await run().catch(async e => {
+          if (!gpu || e.stopped) throw e;
+          // o driver de vídeo pode derrubar o processo inteiro: refaz no processador e, se der certo, não usa mais a placa para a voz
+          note(new AvantikError('AUD-006', `graphics card failed, trying the CPU: ${e.message}`));
+          await run({ AVANTIK_EP: 'cpu' }).catch(e2 => { throw e2.stopped ? e2 : new Error(`graphics card: ${e.message}; CPU: ${e2.message}`) });
+          try { fs.writeFileSync(path.join(path.dirname(model), 'voice-ep.txt'), 'cpu') } catch { /* sem permissão: da próxima vez tenta a placa de novo */ }
+        });
+      } catch (e: any) { throw new AvantikError('AUD-006', String(e?.message || e)) }
     } else {
       const bin = helper();
       say(.05);

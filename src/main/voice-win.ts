@@ -1,5 +1,5 @@
 // Isolamento e remoção de voz no Windows via HTDemucs ONNX (DirectML/CPU).
-// uso: voice-win modelo.onnx entrada.wav voz.wav resto.wav — escreve "p 0.42" em stdout.
+// uso: voice-win modelo.onnx entrada.wav voz.wav resto.wav — escreve "p 0.42" em stdout, e "gpu" antes de usar a placa de vídeo.
 import fs from 'node:fs';
 import * as ort from 'onnxruntime-node';
 import { cpuSession, openSession, rememberCpu } from './ep';
@@ -14,7 +14,8 @@ const input = process.argv[3];
 const voiceOut = process.argv[4];
 const restOut = process.argv[5];
 
-function die(s: string): never { console.error(s); process.exit(1) }
+// gravação direta: no Windows, console.error num pipe é assíncrono e o motivo se perdia no process.exit
+function die(s: string): never { fs.writeSync(2, s + '\n'); process.exit(1) }
 function say(n: number) { process.stdout.write(`p ${n.toFixed(2)}\n`) }
 
 function readWav(file: string) {
@@ -95,7 +96,7 @@ async function separate(left: Float32Array, right: Float32Array) {
   const total = left.length, nChunks = Math.max(1, Math.ceil(total / STRIDE));
   const vocalsL = new Float32Array(total), vocalsR = new Float32Array(total), weight = new Float32Array(total);
   const win = windowOf();
-  let opened = await openSession(model, 'voice');
+  let opened = await openSession(model, 'voice', () => fs.writeSync(1, 'gpu\n'));
   const mixOf = (start: number) => {
     const mix = new Float32Array(2 * N);
     const n = Math.min(N, total - start);
@@ -109,9 +110,11 @@ async function separate(left: Float32Array, right: Float32Array) {
     let out: ort.InferenceSession.OnnxValueMapType;
     try {
       out = await run(opened.session, start);
+      if (opened.ep !== 'cpu' && !(out.stems?.data as Float32Array)?.every(Number.isFinite)) throw new Error('the graphics card returned invalid sound');
     } catch (e: any) {
       if (opened.ep === 'cpu') die(String(e?.message || e));
       rememberCpu(opened.mark);
+      await opened.session.release().catch(() => { /* a placa já caiu: não há o que liberar */ });
       opened = { session: await cpuSession(model), ep: 'cpu', mark: opened.mark };
       out = await run(opened.session, start);
     }

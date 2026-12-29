@@ -80,6 +80,11 @@ for (const dll of ['vcomp140.dll', 'msvcp140.dll', 'vcruntime140.dll', 'vcruntim
 copyFileSync('LICENSE', path.join(DEST, 'LICENSE.txt'));
 copyFileSync('LICENSE', path.join(R, 'LICENSE.txt'));
 
+// O ONNX (voz, recorte, rastreamento e câmera lenta) também precisa do VC++, com duas DLLs a mais. Ao lado do .node o Windows as acha
+// antes das do sistema, que podem faltar ou ser antigas. Sem alguma delas nada disso abre: aqui a falta para o empacotamento
+const ORT = path.join(NM, 'onnxruntime-node/bin/napi-v6/win32/x64');
+for (const dll of ['msvcp140.dll', 'msvcp140_1.dll', 'msvcp140_atomic_wait.dll', 'vcruntime140.dll', 'vcruntime140_1.dll']) copyFileSync(path.join(sys32, dll), path.join(ORT, dll));
+
 // Ícone ICO (gera a partir de assets/icon.png embutindo PNG 256×256 se ainda não existir)
 const icoPath = path.join(DEST, `${pkg.productName}.ico`);
 if (!existsSync(icoPath) && existsSync('assets/icon.png')) {

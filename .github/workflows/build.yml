@@ -71,6 +71,17 @@ jobs:
           if ($p.ExitCode) { throw "Avantik.exe saiu com $($p.ExitCode)" }
           ffprobe -v error -show_entries stream=codec_name,width,height,nb_frames -of default=nw=1 $out
           if ($LASTEXITCODE) { throw 'o vídeo não abre' }
+      - name: O ONNX abre só com as DLLs do pacote
+        timeout-minutes: 3
+        run: |
+          # esta máquina tem o Visual C++ instalado, e a da pessoa pode não ter: toda DLL dele tem de sair da pasta do app (msvcp_win.dll é do próprio Windows)
+          cat > "$RUNNER_TEMP/dlls.cjs" <<'JS'
+          const app = process.argv[2]; require(app + '/node_modules/onnxruntime-node');
+          const vc = process.report.getReport().sharedObjects.filter(f => /[\\/](msvcp|vcruntime|concrt)\d[^\\/]*\.dll$/i.test(f));
+          console.log(vc.join('\n')); const out = vc.filter(f => !/[\\/]onnxruntime-node[\\/]/i.test(f));
+          if (vc.length < 5 || out.length) { console.error('::error::DLLs do Visual C++ fora do pacote: ' + (out.join(', ') || 'faltam na lista')); process.exit(1) }
+          JS
+          ELECTRON_RUN_AS_NODE=1 "$RUNNER_TEMP/zip/Avantik/Avantik.exe" "$RUNNER_TEMP/dlls.cjs" "$RUNNER_TEMP/zip/Avantik/resources/app"
       - name: Gera legendas e exporta com elas
         timeout-minutes: 25
         run: node tools/smoke.mjs "$RUNNER_TEMP/zip/Avantik/Avantik.exe" teste "$RUNNER_TEMP/dados"

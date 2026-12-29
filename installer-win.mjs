@@ -34,6 +34,7 @@ for (const f of [
   'resources/app/dist/track-win.js',
   'resources/app/dist/flow-win.js',
   'resources/app/node_modules/onnxruntime-node/package.json',
+  ...['msvcp140', 'msvcp140_1', 'msvcp140_atomic_wait', 'vcruntime140', 'vcruntime140_1'].map(n => `resources/app/node_modules/onnxruntime-node/bin/napi-v6/win32/x64/${n}.dll`),
 ]) {
   if (!existsSync(path.join(SRC, f))) {
     console.error(`falta ${f} em ${SRC}. Rode npm run app:win antes.`);
