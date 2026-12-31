@@ -1,7 +1,7 @@
 // Compositor: transforma o Project em DOM e anima os elementos com o motor de anim.ts.
 // O mesmo código roda na prévia do editor e no renderizador de vídeo,
 // então o que aparece no editor é exatamente o que sai no arquivo.
-import { note } from '../errors';
+import { AvantikError, note } from '../errors';
 import { Node, Reel, Pose, Ease, flip, powIn, powOut, steps } from './anim';
 import {
   Clip, Project, Xf, EF, easeFn, XF, FILTERS, SHAPES, raw, compose, rgba, usesFilter, polyClip, fillText,
@@ -1110,6 +1110,28 @@ export class Engine {
     });
   }
 
+  /** espera as fontes dos textos antes do primeiro quadro da exportação. `document.fonts.ready` sozinho não serve: ele responde antes de a folha do Google chegar,
+   * e uma fonte só é pedida quando um texto que a usa aparece. Devolve o que não carregou; sem internet, o texto sai com a fonte de reserva */
+  async loadFonts(limit = 15000): Promise<string[]> {
+    const end = performance.now() + limit, bad = new Set<string>(), LATE = Symbol();
+    const cap = <T>(p: Promise<T>) => { let h: any; return Promise.race([p, new Promise<typeof LATE>(r => { h = setTimeout(() => r(LATE), Math.max(0, end - performance.now())) })]).finally(() => clearTimeout(h)) };
+    const link = document.getElementById('hf-gfonts') as HTMLLinkElement | null;
+    if (link && !link.sheet) {
+      const got = await cap(new Promise<boolean>(r => { link.addEventListener('load', () => r(true), { once: true }); link.addEventListener('error', () => r(false), { once: true }) }));
+      if (got !== true) bad.add('Google Fonts');
+    }
+    const want = new Map<string, Set<string>>();
+    for (const c of this.P.clips) {
+      if (c.type !== 'text') continue;
+      const k = `${c.p.ital ? 'italic ' : ''}${c.p.weight || 400} 40px "${String(c.p.font).replace(/["\\]/g, '')}"`, s = String(c.p.text || '');
+      const T = want.get(k) || new Set('0123456789.,:%-+ '); want.set(k, T); for (const ch of s + s.toUpperCase()) T.add(ch); // os contadores trocam os algarismos a cada quadro
+    }
+    await Promise.all([...want].map(async ([k, T]) => { if (await cap(document.fonts.load(k, [...T].join('')).catch(() => LATE)) === LATE) bad.add(k) }));
+    if (await cap(document.fonts.ready) === LATE) bad.add('fonts');
+    this.fontRev++; this.render(this.t); // o fundo do texto e o 3D são medidos com a fonte certa
+    return [...bad];
+  }
+
   /** posiciona tudo no tempo t */
   render(t: number) {
     this.t = t;
@@ -1220,6 +1242,15 @@ export class Engine {
   }
   parentWorld(c: Clip) { const p = this.clipById(c.parent); return p ? this.world(p) : null }
 
+  private dead = new WeakMap<HTMLMediaElement, number>();
+  /** um erro de leitura (um salto para o fim de um FLAC, por exemplo) mata o elemento, que nunca mais toca sozinho: aqui o arquivo é aberto de novo.
+   * false: acabou de falhar, e a próxima tentativa espera um pouco */
+  private revive(m: HTMLMediaElement, at: number): boolean {
+    if (!m.error) return true;
+    const now = performance.now(), was = this.dead.get(m); if (was !== undefined && now - was < 400) return false;
+    if (was === undefined) note(new AvantikError('AUD-004', `player reopened: ${m.error.message || 'code ' + m.error.code}`));
+    this.dead.set(m, now); m.load(); m.currentTime = at; return true;
+  }
   /** sincroniza vídeo e áudio com o tempo (prévia) */
   syncMedia(t: number, playing: boolean) {
     this.playing = playing;
@@ -1255,6 +1286,7 @@ export class Engine {
         continue;
       }
       const lt = t - c.start, target = srcAt(c, lt);
+      if (!this.revive(m, target)) continue;
       const sp = clamp(speedAt(c, lt), .25, 4);
       if (Math.abs(m.playbackRate - sp) > 1e-3) m.playbackRate = sp;
       m.preservesPitch = !c.p.vari;
@@ -1298,6 +1330,7 @@ export class Engine {
       return;
     }
     const lt = t - c.start, target = srcAt(c, lt);
+    if (!this.revive(m, target)) return;
     if (c.p.freeze) {
       if (!m.paused) m.pause();
       m.muted = true;
