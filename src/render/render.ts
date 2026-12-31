@@ -27,7 +27,7 @@ const raf2 = () => new Promise(r => requestAnimationFrame(() => requestAnimation
   if (kx !== 1 || ky !== 1) { root.style.transformOrigin = '0 0'; root.style.transform = `scale(${kx},${ky})` }
   if (transparent) root.style.background = 'transparent';
   mark = document.createElement('div'); mark.style.cssText = 'position:fixed;left:0;bottom:0;width:64px;height:4px;display:flex;z-index:2147483647;background:#000'; mark.innerHTML = '<i style="flex:0 0 4px"></i>'.repeat(16); document.body.append(mark);
-  await document.fonts.ready; for (const f of document.fonts) if (f.status === 'error') note('font not loaded for the export', 'IMP-006');
+  for (const f of await eng.loadFonts()) note(`font not loaded for the export: ${f}`, 'IMP-006');
   const bad = new Set<string>(), nameOf = (src: string) => Object.entries(P.media).find(([id, m]) => play[id] === src || m.url === src)?.[1].name || 'image';
   await Promise.all([...root.querySelectorAll('img'), ...eng.images()].map(m => m.decode().catch(e => { if (m.naturalWidth) return; bad.add(nameOf(m.src)); note(e, 'EXP-010') })));
   await raf2();

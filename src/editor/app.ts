@@ -2584,7 +2584,7 @@ function snd(id: string, file: string, epoch = mediaEpoch) {
   api.sound(file).then((f: string | null) => { if (clearing || epoch !== mediaEpoch || !ready[id]?.vid) return; if (f) { ready[id].url = api.fileUrl(f); rebuilt(id) } }).catch((e: unknown) => { if (clearing || epoch !== mediaEpoch) return; const x = AvantikError.from(e, 'AUD-001'); x.about = P.media[id]?.name; tellError(x) });
 }
 /** voz separada, por mídia: os dois arquivos prontos, o andamento do que está sendo feito e o que falhou (só tenta de novo quando a pessoa muda a voz) */
-const voiced: Record<string, { voice: string; rest: string; fast?: boolean }> = {}, voicing: Record<string, Promise<{ voice: string; rest: string }>> = {}, voicePct: Record<string, number> = {}, voiceFail = new Set<string>();
+const voiced: Record<string, { voice: string; rest: string; fast?: boolean; play?: { voice: string; rest: string } }> = {}, voicing: Record<string, Promise<{ voice: string; rest: string }>> = {}, voicePct: Record<string, number> = {}, voiceFail = new Set<string>();
 const voicePeaks: Record<string, number[]> = {}, voicePeaksReq = new Set<string>();
 const voiceOn = (c: Clip) => (c.type === 'audio' || c.type === 'video') && (c.p.voice === 'isolate' || c.p.voice === 'remove');
 /** devolve os picos da forma de onda do clipe, usando o arquivo de voz separada quando Voice está ativo e pronto */
@@ -2613,7 +2613,7 @@ function clipPeaks(c: Clip): number[] | undefined {
 /** o som que a prévia toca no clipe. Enquanto a separação não fica pronta, toca o original */
 function voiceUrl(c: Clip) {
   if (!voiceOn(c) || !c.media || !P.media[c.media]?.path) return null;
-  const v = voiced[c.media]; if (v) return api.fileUrl(c.p.voice === 'isolate' ? v.voice : v.rest);
+  const v = voiced[c.media]?.play || voiced[c.media]; if (v) return api.fileUrl(c.p.voice === 'isolate' ? v.voice : v.rest);
   if (!voiceFail.has(c.media)) needVoice(c.media).catch(() => { /* o erro já apareceu em needVoice */ });
   return null;
 }

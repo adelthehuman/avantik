@@ -12,7 +12,7 @@ import { FFMPEG, ffError, probe, stamp } from './media';
 import { fetchModel, VOICE_MODEL, VOICE_ROFORMER } from './models';
 
 /** `fast`: o RoFormer não pôde rodar, e estes são os da Apple */
-export interface Voices { voice: string; rest: string; fast?: boolean }
+export interface Voices { voice: string; rest: string; fast?: boolean; /** os mesmos sons para a prévia tocar */ play?: { voice: string; rest: string } }
 type Engine = 'apple' | 'demucs' | 'roformer';
 const MAC = process.platform === 'darwin', BEST: Engine = MAC ? 'roformer' : 'demucs', SPEECH: Engine = MAC ? 'apple' : 'demucs';
 const jobs = new Map<string, { p: Promise<Voices>; tell: Set<(n: number) => void> }>();
@@ -125,6 +125,19 @@ async function roformer(file: string, out: { voice: string; rest: string }, tmp:
     await ff([...raw(48000), '-i', full, ...raw(44100), '-i', voice, '-filter_complex', `[1:a]aresample=48000,apad,atrim=end_sample=${n},asplit=2[v][w];[w]pan=stereo|c0=-1*c0|c1=-1*c1[x];[0:a][x]amix=inputs=2:normalize=0:duration=first[r]`, '-map', '[v]', ...flac, vf, '-map', '[r]', ...flac, rf]);
     fs.renameSync(vf, out.voice); fs.renameSync(rf, out.rest); say(1); return out;
   } finally { for (const f of [full, low, voice, vf, rf]) fs.rmSync(f, { force: true }) }
+}
+
+/** os mesmos sons, sem recodificar, em MP4 em vez de FLAC solto: o tocador da prévia morre num salto para os últimos 0,2 s de um FLAC, que não tem índice.
+ * Os FLAC continuam sendo o original: a exportação, o Whisper e as transcrições guardadas usam o caminho deles */
+export async function forPreview(v: Voices): Promise<Voices> {
+  const wrap = async (f: string) => {
+    const out = f.replace(/\.flac$/, '.mp4'), n = new Date();
+    if (fs.existsSync(out)) { fs.utimesSync(out, n, n); return out }
+    const tmp = `${f}.parcial${Date.now()}.mp4`;
+    try { await go(FFMPEG, ['-nostdin', '-y', '-v', 'error', '-i', f, '-map', '0:a:0', '-c', 'copy', '-strict', '-2', '-movflags', '+faststart', tmp]); fs.renameSync(tmp, out); return out } finally { fs.rmSync(tmp, { force: true }) }
+  };
+  try { const [voice, rest] = await Promise.all([wrap(v.voice), wrap(v.rest)]); return { ...v, play: { voice, rest } } }
+  catch (e: any) { note(new AvantikError('AUD-006', `preview copy: ${e?.message || e}`)); return v } // toca o FLAC: se o tocador morrer, o motor abre de novo
 }
 
 /** o arquivo que se ouve num clipe: o original, a voz isolada ou o som sem a voz */

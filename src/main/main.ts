@@ -11,7 +11,7 @@ import { clearLogs, handle, hide, logsSize, report, showLogs, startLog } from '.
 import { initMcp } from './mcp';
 import { heardDir, initWhisper, whisperParts, removeWhisper } from './whisper';
 import { PT } from '../i18n/pt';
-import { voices, heard, cleanVoices, emptyVoices, voiceDir, speechReady, speechVoices } from './voice';
+import { voices, forPreview, heard, cleanVoices, emptyVoices, voiceDir, speechReady, speechVoices } from './voice';
 import { initLibrary } from './library';
 import { FFMPEG, ffError, softFFmpeg, proxyH264, winVideoArgs, probe, playable, poster, thumbs, image, cleanCache, emptyCache, Frames, Pipe, pcm, syncPcm, loudness, stereo, tempo, track, sound, readAt, hdrLut } from './media';
 import { emptyModels, modelsDir } from './models';
@@ -711,7 +711,7 @@ handle('sfxOpenUrl', 'APP-007', async (_e, url: string) => {
 /** a voz já separada deste arquivo, ou null. Não separa nada */
 handle('voiceReady', 'AUD-006', (_e, file: string) => speechReady(file));
 handle('speechVoice', 'AUD-006', (_e, file: string) => speechVoices(file));
-handle('voice', 'AUD-006', (e, file: string) => voices(file, n => { if (!e.sender.isDestroyed()) e.sender.send('voiceProgress', file, n) }));
+handle('voice', 'AUD-006', (e, file: string) => voices(file, n => { if (!e.sender.isDestroyed()) e.sender.send('voiceProgress', file, n) }).then(forPreview));
 handle('readAt', 'MED-009', (_e, file: string, off: number, len: number) => readAt(file, off, len));
 handle('hdrLut', 'APP-004', (_e, k: 'hlg' | 'pq') => hdrLut(k));
 handle('openLUT', 'IMP-001', async () => { const r = await dialog.showOpenDialog(win!, { filters: [{ name: 'LUT', extensions: ['cube'] }], properties: ['openFile', 'multiSelections'] }); return r.canceled ? [] : r.filePaths });
