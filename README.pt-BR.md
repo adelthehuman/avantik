@@ -108,7 +108,8 @@ A codificação por placa de vídeo (NVIDIA NVENC, VAAPI, Intel QSV) e os modelo
 - Efeito **Mosaico**, com quadradinhos de tamanho ajustável e com keyframes, para esconder um rosto ou uma placa
 - Visuais de **filme 8 mm, 16 mm e 35 mm**: grão no tamanho de cada formato, que reage à imagem e muda a cada quadro, com balanço do quadro e cintilação da luz ajustáveis
 - Efeito **Halação**: o brilho vermelho-alaranjado que o filme deixa em volta das luzes fortes, com força, tamanho, limiar e calor
-- Aba Cor dedicada com rodas Lift/Gamma/Gain (vídeos, fotos e camadas de ajuste), LUTs `.cube`, vídeo HDR (HLG/PQ) convertido para cor padrão em tempo real e painel flutuante de Escopos de vídeo ao vivo (Vectorscope Rec.709, Luma Waveform, RGB Parade e Histograma)
+- Ajustes do clipe agrupados por tarefa (Texto, Posição, Animar, Máscara, Visual, Cor, Velocidade, Áudio) numa coluna de ícones, com um ponto nos que estão em uso
+- Painel Cor dedicado com rodas Lift/Gamma/Gain (vídeos, fotos e camadas de ajuste), LUTs `.cube`, vídeo HDR (HLG/PQ) convertido para cor padrão em tempo real e painel flutuante de Escopos de vídeo ao vivo (Vectorscope Rec.709, Luma Waveform, RGB Parade e Histograma)
 
 **Som**
 - **Sincronizar clipes por áudio**: selecione dois ou mais clipes de vídeo ou áudio, como câmeras e um microfone à parte, e o Avantik os alinha pelo som, mesmo em velocidades diferentes. Roda no seu computador
@@ -116,7 +117,7 @@ A codificação por placa de vídeo (NVIDIA NVENC, VAAPI, Intel QSV) e os modelo
 - **Som da mixagem**: volume alvo (LUFS) e limitador de pico para a mixagem inteira, ouvido na prévia e aplicado na exportação
 - Normalização de áudio de um clipe ou de uma pista inteira (alvos em LUFS e pico, com proteção contra distorção), **seletor de canais** (Estéreo, Colapsar para mono E+D, Esquerdo como mono, Direito como mono), micro-crossfade automático sem cliques quando dois clipes de áudio se encostam e crossfade real de potência constante quando se sobrepõem na mesma pista
 - Equalizador, compressor (com presets de voz, podcast, música, impacto e limitador), reverberação e distorção, idênticos na prévia e na exportação, com medidor de nível da mix
-- Isolamento de voz local (Apple no Mac, HTDemucs ONNX no Windows): deixa só a voz, ou tira a voz e mantém a música e o ambiente
+- Isolamento de voz local (Mel-Band RoFormer no Mac, HTDemucs ONNX no Windows e no Linux): deixa só a voz, ou tira a voz e mantém a música e o ambiente
 - **Painel de Efeitos Sonoros (Sons)**: pesquise, pré-escute e arraste efeitos sonoros gratuitos CC0 direto para pistas de áudio — inclui pacote inicial CC0 embutido (funciona sem internet), busca no Wikimedia Commons e Internet Archive, suporte opcional à chave gratuita do Freesound e salvamento em biblioteca offline permanente
 
 **Legendas**
@@ -124,6 +125,7 @@ A codificação por placa de vídeo (NVIDIA NVENC, VAAPI, Intel QSV) e os modelo
 - **Edição pelo texto**: leia a fala como texto, apague palavras para cortar o vídeo em todas as pistas, veja cada pausa no texto e corte uma ou todas, e ache hesitações e palavras repetidas, tudo no seu computador. O ruído não esconde as pausas, e clipes que entram depois são transcritos sozinhos
 - Lista de legendas que acompanha a timeline: edição ali mesmo, ⌘Enter para a segunda linha, Enter para dividir a legenda na palavra que o Whisper ouviu
 - Pistas de legenda que ficam sempre na frente de todas as outras, um botão que dá a todas as legendas a posição e a escala da que você ajustou, e um botão de TUDO MAIÚSCULO que guarda o texto original
+- **Fundo no texto** em qualquer texto ou legenda: uma caixa por linha ou uma no parágrafo inteiro, com cor, opacidade, espaço e cantos do reto à pílula
 - Importação de legendas `.srt` e `.vtt` como textos editáveis
 - Exportação das legendas em `.srt` ou `.txt`, ou cópia como texto simples
 
@@ -133,10 +135,10 @@ A codificação por placa de vídeo (NVIDIA NVENC, VAAPI, Intel QSV) e os modelo
 - Conexão com o Claude (MCP), com aviso de estado na barra de cima. Uma chamada muda vários clipes ou grava uma animação inteira. Ela respeita a ligação e o sem espaços, organiza as pastas de mídia, lê a transcrição para sugerir cortes, rastreia rostos e objetos e aplica um kit de marca
 - Exportação rápida, em paralelo e com codificação por hardware
 - **Kits de marca por cliente**: cores, fontes, estilo de legenda, logo e encerramento, aplicados a qualquer projeto num passo
-- **Histórico de versões**: cada salvamento é guardado em poucos KB, com miniatura, e restaurado num passo que dá para desfazer. Favorite uma versão para guardá-la para sempre
+- **Histórico de versões**: uma versão é guardada enquanto você trabalha e a cada vez que você salva, em poucos KB, com miniatura, e restaurada num passo que dá para desfazer. Salve uma versão favorita com um clique para guardá-la para sempre
 - Nove esquemas de cores, inclusive um claro, e Ajustes organizados em abas
 - Interface em inglês ou português do Brasil, três tamanhos de interface, painéis que mudam de tamanho arrastando a borda e um lugar só para ver e limpar caches e modelos baixados
-- **Empacotamento de projetos em `.avntk`** (junta o JSON e todas as mídias, fontes e LUTs num arquivo portátil; ao abrir, vira uma pasta de projeto comum), **revinculação interativa de mídias ausentes** (localizar uma a uma ou varrer uma pasta recursivamente), salvamento automático com recuperação após queda e erros claros com código e registro local
+- **Empacotamento de projetos em `.avntk`** (junta o JSON e todas as mídias, fontes e LUTs num arquivo portátil; ao abrir, vira uma pasta de projeto comum), **revinculação interativa de mídias ausentes** (localizar uma a uma ou varrer uma pasta recursivamente), salvamento automático a cada mudança, com cópia de segurança se um salvamento falhar, recuperação após queda e erros claros com código e registro local
 
 ## Funciona sem internet
 

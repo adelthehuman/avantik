@@ -1,4 +1,4 @@
-// Modelos ONNX locais usados no Windows no lugar das APIs exclusivas do macOS (Vision e AUSoundIsolation).
+// Modelos ONNX locais: no Windows e no Linux, no lugar das APIs exclusivas do macOS (Vision e AUSoundIsolation); no Mac, a voz isolada que se ouve.
 // Baixados uma única vez em %APPDATA%\Avantik\Models com conferência SHA-256; depois rodam 100% offline.
 import { app } from 'electron';
 import { createHash } from 'node:crypto';
@@ -29,6 +29,13 @@ export const VOICE_MODEL: ModelSpec = {
   file: 'htdemucs_ft_vocals.onnx',
   url: 'https://huggingface.co/StemSplitio/htdemucs-ft-vocals-onnx/resolve/main/htdemucs_ft_vocals.onnx?download=true',
   sha256: '8c5d5e2da1f27050240bb80236673307ee3b40d4b064066d9350f4d64bfd544d',
+};
+
+// Mel-Band RoFormer (pesos de Kimberley Jensen, MIT; ONNX de audiojs, MIT) — voz isolada no Mac. A versão fica presa no endereço
+export const VOICE_ROFORMER: ModelSpec = {
+  file: 'mel-roformer.fp16.onnx',
+  url: 'https://huggingface.co/audiojs/mel-roformer/resolve/c1aba02c00a0bee852d6754fe6ede8164f90a4b3/mel-roformer.fp16.onnx?download=true',
+  sha256: 'adcbbb826f12453fbb86652b503242d565a9c81cdef1bca2fe0e54752eba91ef',
 };
 
 // OpenCV Zoo YuNet (MIT) — detecção de rostos com 5 pontos para cálculo de giro (yaw)

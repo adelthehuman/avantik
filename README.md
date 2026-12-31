@@ -108,7 +108,8 @@ Hardware encoding (NVIDIA NVENC, VAAPI, Intel QSV) and offline ONNX AI models (p
 - **Mosaic** effect with adjustable, keyframeable squares, to hide a face or a license plate
 - **8 mm, 16 mm and 35 mm film** looks: grain sized to each format that reacts to the picture and changes on every frame, plus adjustable frame wobble and light flicker
 - **Halation** effect: the red-orange glow film leaves around bright lights, with strength, size, threshold and warmth
-- Dedicated Color tab with Lift/Gamma/Gain color wheels (videos, photos, and adjustment layers), `.cube` LUTs, HDR footage (HLG/PQ) converted to standard color in real time, and a floating live Video Scopes overlay (Rec.709 Vectorscope, Luma Waveform, RGB Parade, Histogram)
+- Clip settings grouped by task (Text, Layout, Animate, Mask, Look, Color, Speed, Audio) in one column of icons, with a dot on the ones in use
+- Dedicated Color panel with Lift/Gamma/Gain color wheels (videos, photos, and adjustment layers), `.cube` LUTs, HDR footage (HLG/PQ) converted to standard color in real time, and a floating live Video Scopes overlay (Rec.709 Vectorscope, Luma Waveform, RGB Parade, Histogram)
 
 **Sound**
 - **Sync clips by audio**: select two or more video or audio clips, such as cameras and a separate microphone, and Avantik lines them up by their sound, even at different speeds. It runs on your computer
@@ -116,7 +117,7 @@ Hardware encoding (NVIDIA NVENC, VAAPI, Intel QSV) and offline ONNX AI models (p
 - **Master audio**: a loudness target (LUFS) and a look-ahead peak limiter for the whole mix, heard in the preview and applied to the export
 - Audio normalization for a clip or a whole track (LUFS and peak targets, with peak ceiling protection), **channel routing** (Stereo, Collapse to mono L+R, Left as mono, Right as mono), automatic de-click micro-crossfades when audio clips touch, and equal-power crossfades when overlapping audio clips on the same track
 - EQ, compressor (with voice, podcast, music, punch and limiter presets), reverb and distortion, identical in preview and export, with a mix level meter
-- Voice isolation, on-device (Apple on Mac, HTDemucs ONNX on Windows): keep only the voice, or remove it and keep the music and ambience
+- Voice isolation, on-device (Mel-Band RoFormer on Mac, HTDemucs ONNX on Windows and Linux): keep only the voice, or remove it and keep the music and ambience
 - **Sound Effects (Sounds) panel**: browse, preview and drag free CC0 sound effects straight onto audio tracks — includes a built-in CC0 starter pack (works offline), live search on Wikimedia Commons and Internet Archive, optional Freesound API key support, and one-click saving to a permanent offline SFX library
 
 **Captions**
@@ -124,6 +125,7 @@ Hardware encoding (NVIDIA NVENC, VAAPI, Intel QSV) and offline ONNX AI models (p
 - **Edit by transcript**: read the speech as text, delete words to cut the video on every track, see every pause in the text and cut one or all of them, and find hesitations and repeated words, all on your computer. Noise does not hide the pauses, and clips added later are transcribed by themselves
 - A captions list that follows the timeline: edit in place, ⌘Enter for a second line, Enter to split a caption at the word Whisper heard
 - Caption tracks that always stay in front of every other track, one button to give every caption the position and scale of the one you placed, and an ALL CAPS toggle that keeps the original text
+- **Text background** on any text or caption: one box per line or one for the whole paragraph, with color, opacity, spacing and corners from square to pill
 - Import `.srt` and `.vtt` captions as editable text clips
 - Export captions as `.srt` or `.txt`, or copy them as plain text
 
@@ -133,10 +135,10 @@ Hardware encoding (NVIDIA NVENC, VAAPI, Intel QSV) and offline ONNX AI models (p
 - Claude connection (MCP), with a status indicator in the top bar. One call can change many clips or write a whole animation. It follows Link and No gaps, and it can organize media folders, read the transcript to suggest cuts, track faces and objects, and apply a brand kit
 - Fast parallel export with hardware encoding
 - **Brand kits by client**: colors, fonts, caption style, logo and outro, applied to any project in one step
-- **Version history**: every save is kept in a few KB, with a thumbnail, and restored in one step that you can undo. Favorite a version to keep it for good
+- **Version history**: a version is kept as you work and each time you save, in a few KB, with a thumbnail, and restored in one step that you can undo. Save a favorite version with one click to keep it for good
 - Nine color schemes, including a light one, and Settings organized in tabs
 - Interface in English or Brazilian Portuguese, three interface sizes, panels you can resize by dragging their edges, and one place to see and clear caches and downloaded models
-- Self-contained **`.avntk` project packaging** (bundles project JSON + all media, fonts and LUTs into one portable file; opening it creates a regular project folder), **interactive Missing Media Relink** (locate individually or recursively search a folder), autosave with crash recovery, and clear error messages with codes and local logs
+- Self-contained **`.avntk` project packaging** (bundles project JSON + all media, fonts and LUTs into one portable file; opening it creates a regular project folder), **interactive Missing Media Relink** (locate individually or recursively search a folder), autosave at every change with a backup copy if a save fails, crash recovery, and clear error messages with codes and local logs
 
 ## Works offline
 

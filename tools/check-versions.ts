@@ -5,7 +5,7 @@ import path from 'node:path';
 import { mk, normProject } from '../src/engine/model';
 import { addItem, dropItem, listKits, readItem, saveKit } from '../src/library/brand';
 import { adoptClips, packClips } from '../src/library/place';
-import { dropVersion, favVersion, keepVersion, LAST, listVersions, moveVersions, readVersion, versionThumb } from '../src/main/versions';
+import { dropVersion, favVersion, keepVersion, LAST, listVersions, moveVersions, readVersion, starVersion, versionThumb } from '../src/main/versions';
 
 const ok = (v: unknown, m: string) => { if (!v) throw new Error(m) }, dir = fs.mkdtempSync(path.join(os.tmpdir(), 'versions-check-'));
 try {
@@ -19,6 +19,7 @@ try {
   // favoritas: não saem nem pelo número, nem pelo espaço, nem tiram o lugar das outras
   const h = path.join(dir, 'C', 'C.json'); fs.mkdirSync(path.dirname(h)); keepVersion(h, doc(1), t0); keepVersion(h, doc(2), t0 + 1); const old = listVersions(h)[1].id; fs.writeFileSync(versionThumb(h, old), 'x'); const fid = favVersion(h, old, true); ok(listVersions(h)[1].fav && readVersion(h, fid) === doc(1) && fs.existsSync(versionThumb(h, fid)) && favVersion(h, fid, true) === fid, 'favorita, com o mesmo texto e a mesma miniatura');
   for (let i = 0; i < 40; i++) keepVersion(h, doc(3 + i), t0 + 10 + i); let H = listVersions(h); ok(H.some(v => v.id === fid) && H.filter(v => !v.fav).length === LAST, 'passa das 20 e a favorita fica'); keepVersion(h, doc(99), t0 + 100, 1); H = listVersions(h); ok(H.length === 4 && H.at(-1)!.id === fid, 'nem o limite de espaço a tira');
+  const s1 = starVersion(h, doc(7)), n1 = listVersions(h).length; ok(listVersions(h)[0].id === s1 && listVersions(h)[0].fav && starVersion(h, doc(7)) === s1 && listVersions(h).length === n1, 'salvar favorita guarda o estado de agora, uma vez só'); dropVersion(h, s1);
   moveVersions(h, path.join(dir, 'C', 'D.json')); ok(listVersions(path.join(dir, 'C', 'D.json')).some(v => v.fav), 'renomear mantém a favorita'); const D = path.join(dir, 'C', 'D.json'); favVersion(D, fid, false); keepVersion(D, doc(100), t0 + 200, 1); ok(!listVersions(D).some(v => v.at === t0), 'sem a estrela, volta à regra');
   // kits
   const root = path.join(dir, 'dados'), font = path.join(dir, 'Anton.ttf'), logo = path.join(dir, 'logo.png'), boom = path.join(dir, 'boom.mp3'); for (const p of [font, logo, boom]) fs.writeFileSync(p, path.basename(p));

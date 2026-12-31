@@ -42,7 +42,7 @@ const STORES = (): [Store, string, string][] => [
 const MODELS = (): [Store, string, string][] => [
   ['model', 'Whisper model', 'large-v3-turbo, used to generate captions. Downloaded again the next time you generate captions.'],
   ['engine', 'Whisper engine', api.isWin() ? 'whisper.cpp engine for Windows. Downloaded again the next time you generate captions.' : api.isLinux() ? 'whisper.cpp built for this PC. Built again the next time you generate captions.' : 'whisper.cpp built for this Mac, and CMake if it was downloaded. Built again the next time you generate captions.'],
-  ...(!api.isMac() ? [['aiModels', 'Local AI models', 'Offline ONNX models for person cutout, voice isolation, face/object tracking and optical flow. Downloaded again when needed.'] as [Store, string, string]] : []),
+  ['aiModels', 'Local AI models', api.isMac() ? 'Offline model for voice isolation (Mel-Band RoFormer). Downloaded again when needed.' : 'Offline ONNX models for person cutout, voice isolation, face/object tracking and optical flow. Downloaded again when needed.'],
 ];
 const CLEAR_ALL = 'This deletes everything listed under Storage. Preview copies, voice isolation and optical flow are made again when needed.';
 const CLEAR_LOST = 'This cannot be undone for recovery backups, extracted frames and person masks. Projects that use reversed clips, upscaled media or an open .avntk package will show missing media.';
@@ -299,7 +299,7 @@ export function openSettings(X: Ctx) {
   // ---------- abas ----------
   const tabs: [string, string, HTMLElement[]][] = [
     ['general', 'General', [lang, el('h3', 'sett', 'Projects'), locBox, el('h3', 'sett', 'Playback & media'), prefBox]],
-    ['looks', 'Appearance', [el('h3', 'sett', 'Color scheme'), looks, el('h3', 'sett', 'Size'), sz]],
+    ['looks', 'Appearance', [el('h3', 'sett', 'Size'), sz, el('h3', 'sett', 'Color scheme'), looks]],
     ['keys', 'Shortcuts', [kbWrap]], ['sounds', 'Sound effects', [sfxBox]], ['storage', 'Storage', [caches, allRow, el('h3', 'sett', 'Downloaded models'), models]],
   ];
   const nav = el('div', 'stabs'), panes = el('div', 'spanes'); nav.setAttribute('role', 'tablist');

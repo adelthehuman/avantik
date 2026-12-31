@@ -1,4 +1,4 @@
-// Abertura de sessões ONNX no Windows e no Linux: tenta aceleração de GPU (DirectML no Windows, CUDA no Linux quando disponível) e cai para CPU se falhar.
+// Abertura de sessões ONNX: tenta aceleração de GPU (DirectML no Windows, CUDA no Linux quando disponível, WebGPU no Mac) e cai para CPU se falhar.
 // Se uma placa falhar durante a inferência, grava a marcação ao lado do modelo para não tentar de novo.
 // AVANTIK_EP=cpu pula a placa: é como voice.ts refaz o trabalho quando o driver derruba o processo inteiro, o que nenhum catch daqui pega.
 import fs from 'node:fs';
@@ -7,7 +7,7 @@ import * as ort from 'onnxruntime-node';
 
 export interface OpenedSession {
   session: ort.InferenceSession;
-  ep: 'dml' | 'cuda' | 'cpu';
+  ep: 'dml' | 'cuda' | 'webgpu' | 'cpu';
   mark: string;
 }
 
@@ -19,8 +19,9 @@ export async function openSession(model: string, tag: string, onGpu?: () => void
   const mark = path.join(path.dirname(model), tag + '-ep.txt');
   let saved = '';
   try { saved = fs.readFileSync(mark, 'utf8').trim() } catch { /* primeira execução */ }
-  const gpuEp: 'dml' | 'cuda' | null = process.platform === 'win32'
+  const gpuEp: 'dml' | 'cuda' | 'webgpu' | null = process.platform === 'win32'
     ? 'dml'
+    : process.platform === 'darwin' ? 'webgpu'
     : process.platform === 'linux' && fs.existsSync('/dev/nvidia0')
       ? 'cuda'
       : null;
