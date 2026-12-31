@@ -1,15 +1,14 @@
 // Painel de abertura: os últimos projetos, com miniatura, e o que dá para fazer com cada um sem abrir antes.
-// Flutua sobre o editor vazio. Some quando um projeto abre ou quando algo muda na timeline.
+// Flutua sobre o editor vazio. Some quando um projeto abre ou quando algo muda na timeline. Sem projeto aberto não fecha: ou se cria um, com nome, ou se abre um.
 import { showError } from './faults';
 
 export interface HomeItem { path: string; name: string; dir: string; at: number; ok: boolean }
 interface Ctx {
   api: any; esc(s: string): string; ago(at: number): string; size(bytes: number): string;
-  /** o projeto aberto e os arquivos que ele usa */ using(): { file: string | null; paths: string[] }; /** arquivos do projeto aberto que ganharam cópia: caminho antigo e novo */ moved(m: Record<string, string>): void; toast(s: string): void; file(): string | null;
+  /** o projeto aberto e os arquivos que ele usa */ using(): { file: string | null; paths: string[] }; /** arquivos do projeto aberto que ganharam cópia: caminho antigo e novo */ moved(m: Record<string, string>): void; toast(s: string): void; file(): string | null; /** não há projeto aberto: o painel não pode fechar */ locked(): boolean;
   dialog(title: string, body: (Node | string)[], btns: [string, () => void, boolean?][]): void; closeDlg(): void;
   /** true: abriu */ open(path: string): Promise<boolean>; choose(): Promise<void>; fresh(): Promise<void>; render(path: string): Promise<void>; pack(path: string): Promise<void>;
 }
-const OFF = 'homeOff';
 const icon = (d: string) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
 const ICONS = {
   copy: icon('<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>'),
@@ -19,7 +18,7 @@ const ICONS = {
 };
 
 export function makeHome(X: Ctx) {
-  const el = document.getElementById('home')!, grid = el.querySelector<HTMLElement>('#homeg')!, box = el.querySelector<HTMLInputElement>('#homeon')!;
+  const el = document.getElementById('home')!, grid = el.querySelector<HTMLElement>('#homeg')!, shut = el.querySelector<HTMLElement>('#homex')!;
   let gen = 0, list: HomeItem[] = [], busy = false;
   const isOpen = () => !el.hidden;
   const hide = () => { if (el.hidden) return; el.hidden = true; gen++ };
@@ -43,7 +42,7 @@ export function makeHome(X: Ctx) {
       if (f) { const im = document.createElement('img'); im.alt = ''; im.draggable = false; im.src = X.api.fileUrl(f); h.replaceChildren(im) } else h.classList.add('none');
     }
   }
-  function show() { box.checked = localStorage.getItem(OFF) !== '1'; el.hidden = false; grid.innerHTML = ''; void refresh(); el.querySelector<HTMLElement>('#homenew')!.focus({ preventScroll: true }) }
+  function show() { shut.style.display = X.locked() ? 'none' : ''; el.hidden = false; grid.innerHTML = ''; void refresh(); el.querySelector<HTMLElement>('#homenew')!.focus({ preventScroll: true }) }
 
   /** uma ação de cada vez: um segundo clique não abre dois projetos nem faz duas cópias */
   async function once(f: () => Promise<unknown>) { if (busy) return; busy = true; el.classList.add('busy'); try { await f() } finally { busy = false; el.classList.remove('busy') } }
@@ -66,16 +65,15 @@ export function makeHome(X: Ctx) {
   }
   el.addEventListener('click', e => {
     const tg = e.target as HTMLElement, b = tg.closest<HTMLElement>('[data-home]');
-    if (tg === el || tg.closest('#homex')) { if (!busy) hide(); return }
+    if (tg === el || tg.closest('#homex')) { if (!busy && !X.locked()) hide(); return }
     if (tg.closest('#homenew')) { void once(X.fresh); return }
     if (tg.closest('#homeopen')) { void once(X.choose); return }
     if (!b) return; const r = list[+(b.closest<HTMLElement>('[data-i]')?.dataset.i ?? -1)]; if (r) void once(() => act(b.dataset.home!, r));
   });
-  box.onchange = () => { if (box.checked) localStorage.removeItem(OFF); else localStorage.setItem(OFF, '1') };
   // com o painel aberto, as teclas são dele: Espaço e Delete não podem mexer na timeline escondida atrás
   addEventListener('keydown', e => {
-    if (el.hidden || document.querySelector('#dlg.on, #err.on') || e.metaKey || e.ctrlKey) return;
-    e.stopImmediatePropagation(); if (e.key === 'Escape' && !busy) { e.preventDefault(); hide() }
+    if (el.hidden || document.querySelector('#dlg.on, #err.on') || ((e.metaKey || e.ctrlKey) && !X.locked())) return; // sem projeto, nem ⌘V: não há onde pôr. Os atalhos do menu passam por onMenu
+    e.stopImmediatePropagation(); if (e.key === 'Escape' && !busy && !X.locked()) { e.preventDefault(); hide() }
   }, true);
-  return { show, hide, isOpen, refresh, wanted: () => localStorage.getItem(OFF) !== '1' };
+  return { show, hide, isOpen, refresh };
 }

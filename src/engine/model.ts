@@ -181,6 +181,8 @@ export const CHECK_DEF = { chk: null, chkMix: 1 };
 export const CHROMA_DEF = { ckOn: false, ckCol: '#00b140', ckSim: .35, ckSm: .15, ckSp: .5 };
 /** animação de texto: loop contínuo e ritmo por palavra (textanim.ts) */
 export const TEXT_ANIM_DEF = { txLoop: '', txLoopS: 1, txLoopA: 1, wdAnim: '', wdCol: '#ffd23f', wdBg: '#875bff', wdS: 1 };
+/** fundo do texto (textbg.ts): '' nenhum, 'line' uma caixa por linha, 'box' uma no parágrafo. Cantos de 0 a 1 (1 = pílula); espaços em em. Não é keyframe */
+export const TBG_DEF = { tbg: '', tbgC: '#000000', tbgA: 1, tbgR: .3, tbgX: .35, tbgY: .1 };
 /** texto em caminho: arco, círculo, onda ou curva personalizada */
 export const TPATH_MODES: Record<string, string> = { '': 'None', arc: 'Arc', circle: 'Circle', wave: 'Wave', custom: 'Custom path' };
 export const TPATH_DEF = { tPath: '', tPathOff: 0, tPathBend: 50, tPathFlip: false, tPathData: null as Sub[] | null, tPathW: 720, tPathH: 320 };
@@ -214,7 +216,7 @@ export const BASE: Record<string, any> = {
   /** contador opcional: enquanto num está ligado, o número substitui o texto. nBz só existe com easing bezier */
   num: false, n0: 0, n1: 100, nAt: 0, nDur: 2, nWay: 'up', nDec: 0, nDot: '.', nThou: '', nPre: '', nSuf: '', nPad: 0, nEase: 'smooth',
   /** cronômetro (clock.ts), no lugar do número: de onde parte, em segundos, para trás, milésimos, formato e parar no zero */ nMode: 'number', nBase: 0, nBack: false, nMs: false, nFmt: 'auto', nStop: true,
-  ...TEXT_ANIM_DEF, ...TPATH_DEF, ...REP_DEF,
+  ...TEXT_ANIM_DEF, ...TBG_DEF, ...TPATH_DEF, ...REP_DEF,
   blur: 0, bright: 1, contrast: 1, sat: 1, hue: 0, gray: 0, sepia: 0, invert: 0, blend: 'normal',
   shX: 0, shY: 12, shB: 30, shC: '#000000', shA: 0, shN: 1, css: '', fit: 'cover',
   /** recorte da mídia: fração cortada de cada lado (0 a 0,9). Não é keyframe */ crL: 0, crT: 0, crR: 0, crB: 0, /** imagem espelhada na horizontal e na vertical, em foto e vídeo. Não é keyframe */ flipX: false, flipY: false,
@@ -491,6 +493,8 @@ function normLook(p: any) {
   if (typeof p.wdCol !== 'string' || !/^#[0-9a-f]{6}$/i.test(p.wdCol)) p.wdCol = '#ffd23f';
   if (typeof p.wdBg !== 'string' || !/^#[0-9a-f]{6}$/i.test(p.wdBg)) p.wdBg = '#875bff';
   p.wdS = clamp(numOr(p.wdS, 1), .2, 2);
+  p.tbg = p.tbg === 'line' || p.tbg === 'box' ? p.tbg : ''; if (typeof p.tbgC !== 'string' || !/^#[0-9a-f]{6}$/i.test(p.tbgC)) p.tbgC = TBG_DEF.tbgC;
+  p.tbgA = clamp(numOr(p.tbgA, TBG_DEF.tbgA), 0, 1); p.tbgR = clamp(numOr(p.tbgR, TBG_DEF.tbgR), 0, 1); p.tbgX = clamp(numOr(p.tbgX, TBG_DEF.tbgX), 0, 4); p.tbgY = clamp(numOr(p.tbgY, TBG_DEF.tbgY), -.5, 4);
   p.thBev = clamp(Math.max(0, numOr(p.thBev, 0)), 0, 30);
   for (const k of WHEEL_KEYS) p[k] = clamp(numOr(p[k], 0), -1, 1);
   for (const k of PIN_KEYS) p[k] = clamp(numOr(p[k], 0), -200, 200);

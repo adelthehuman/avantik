@@ -21,7 +21,7 @@
  <button class="ib" id="undo" aria-label="Undo" title="Undo (⌘Z)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-3"/></svg></button>
  <button class="ib" id="redo" aria-label="Redo" title="Redo (⇧⌘Z)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 14 5-5-5-5"/><path d="M20 9H9a5 5 0 0 0 0 10h3"/></svg></button>
  <span class="split"><button id="bopen">Open</button><button id="brec" aria-haspopup="menu" aria-expanded="false" aria-controls="recents" aria-label="Recent projects" title="Recent projects"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg></button></span>
- <button id="bsave">Save</button>
+ <span class="split"><button id="bsave">Save</button><button id="bstar" aria-label="Save favorite version" title="Save favorite version (⌥⌘S): kept forever in File > Version History"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="m12 3.500 2.600 5.400 5.900.800-4.300 4.100 1.100 5.900-5.300-2.900-5.300 2.900 1.100-5.900-4.300-4.100 5.900-.800z"/></svg></button></span>
  <button id="bwhis" title="Generate captions from speech, copy or export them">Generate captions</button>
  <button id="bvid" class="pri">Export video</button>
 </header>
@@ -134,7 +134,7 @@
 <div id="toast" role="status"></div>
 <div id="ctx" role="menu" hidden></div>
 <div id="home" role="dialog" aria-modal="true" aria-label="Projects" hidden><div class="homeb">
- <div class="homel"><img src="logo.svg" alt="" width="54" height="54"><h2 translate="no">Avantik</h2><button type="button" id="homenew" class="pri">New project</button><button type="button" id="homeopen">Open…</button><label class="homes"><input type="checkbox" id="homeon"> Show when Avantik opens</label></div>
+ <div class="homel"><img src="logo.svg" alt="" width="54" height="54"><h2 translate="no">Avantik</h2><button type="button" id="homenew" class="pri">New project</button><button type="button" id="homeopen">Open…</button></div>
  <div class="homer"><header><h3>Recent projects</h3><button type="button" id="homex" class="ib" aria-label="Close" title="Close">×</button></header><div id="homeg"></div></div>
 </div></div>
 <div id="find" hidden><div class="findbox"><input id="findq" type="search" placeholder="Search media, favorites and presets" aria-label="Search assets"><div id="findk"></div><div id="findl"></div></div></div>

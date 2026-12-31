@@ -1,6 +1,7 @@
 // Motion blur e máscaras. As duas coisas dependem do valor exato das animações em instantes que não são
 // o da tela, então cada clipe ganha uma "pose" (anim.ts): os mesmos movimentos em números, em qualquer
 // instante. O motor desenha as duas depois das animações, e tudo sai igual na prévia e na exportação.
+import { fillBack } from './textbg';
 import { Clip, Project, Hom, byId, homAp, homMul, topOf, MASKK, liveSpan, transHold, transAt, heldT, stepped } from './model';
 import { clipShake, hasShakeBlur, shakeBlurAt, sweepShake } from './count';
 import { pathD } from './path';
@@ -143,8 +144,9 @@ export function blur(P: Project, get: Get, d3: Set<string>, e: Entry, t: number)
   });
   // passos grandes entre as amostras: um desfoque mínimo tira o efeito de degraus
   G.g.style.filter = D / N > 2.5 ? dirBlur(e, dx / N / k0 * .5, dy / N / k0 * .5) : '';
-  if (tx) { const A = own(V)[0]?.querySelectorAll<HTMLElement>('.ch'); if (A?.length) for (const g of G.L) g.querySelectorAll<HTMLElement>('.ch').forEach((q, i) => { q.style.opacity = A[i].style.opacity }) } // texto digitado letra a letra
-  if (tx && c.p.num) { const s = V.querySelector(':scope > .txt')?.textContent ?? ''; for (const g of G.L) { const sp = g.querySelector('.txt'); if (sp && sp.textContent !== s) sp.textContent = s } } // o contador muda; a cópia é reaproveitada
+  if (tx) { const A = V.querySelector<HTMLElement>(':scope > .txt')?.querySelectorAll<HTMLElement>('.ch'); if (A?.length) for (const g of G.L) g.querySelectorAll<HTMLElement>('.ch').forEach((q, i) => { q.style.opacity = A[i].style.opacity }) } // texto digitado letra a letra
+  if (tx && c.p.num) { const s = V.querySelector(':scope > .txt')?.textContent ?? ''; for (const g of G.L) { const sp = g.querySelector('.txt'); if (sp && sp.textContent !== s) sp.textContent = s; const b = g.querySelector('.tbg'); if (b) fillBack(b, c, s) } } // o contador muda; a cópia é reaproveitada
+  if (tx) { const b = V.querySelector<HTMLElement>(':scope > .tbg > .tbo'); if (b) for (const g of G.L) { const q = g.querySelector<HTMLElement>('.tbo'); if (!q) continue; q.style.opacity = b.style.opacity; const d = b.querySelector('.tbs path')?.getAttribute('d'); if (d) q.querySelector('.tbs path')?.setAttribute('d', d) } }
   if (!V.classList.contains('mbon')) V.classList.add('mbon');
   copyGhosts(e);
 }

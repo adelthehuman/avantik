@@ -23,6 +23,7 @@ import {
   textLoopAt, textSplitMode, tokenizeWords, unitIO, wholeIO, wordPoseAt, wordTimings,
 } from './textanim';
 import { Extrude3D } from './extrude3d';
+import { BACK_CSS, backPath, drawBack, fillBack, hasBack, makeBack } from './textbg';
 import type { VideoHost, VItem } from '../editor/player';
 
 export const ENGINE_CSS = `
@@ -62,7 +63,7 @@ export const ENGINE_CSS = `
 .hf-root .tp-svg{display:block;overflow:visible;pointer-events:none}
 .hf-root .tm-wrap{position:absolute;left:0;top:0;pointer-events:none}
 .hf-root .tm-src{visibility:hidden!important;pointer-events:none}
-`;
+${BACK_CSS}`;
 
 // propriedade do modelo -> propriedade animada (CSS vars para cor, filtros e cantos)
 const G: Record<string, string> = {
@@ -177,7 +178,7 @@ export class Engine {
     document.head.append(this.styleEl);
     document.fonts?.addEventListener?.('loadingdone', () => {
       this.fontRev++;
-      if (this.P && [...this.els.values()].some(e => e.x3d && e.c.type === 'text')) this.render(this.t);
+      if (this.P && [...this.els.values()].some(e => e.c.type === 'text' && (e.x3d || hasBack(e.c)))) this.render(this.t);
     });
   }
 
@@ -283,10 +284,13 @@ export class Engine {
       P.clips.filter(c => c.type === 'fx' && c.p.skOn).map(c => c.id + (c.p.skMb ? 'm' : '')).join() + '|' +
       P.clips.filter(c => !isA(c) && c.p.tmTrack >= 0 && c.p.tmMode).map(c => `${c.id}:${c.p.tmTrack}:${c.p.tmMode}`).join() + '|' + needsPose(P);
   }
+  /** textos com fundo: o contorno das linhas depende da largura que elas têm neste quadro */
+  private backs: Entry[] = [];
   /** clipes com motion blur, máscara, transição ou tremor com motion blur, desenhados depois de todas as animações */
-  private arm() { this.late = this.pose ? [...this.els.values()].filter(e => usesBlur(e.c) || usesMask(e.c) || hasTrans(this.P, e.c) || hasShakeBlur(this.P, e.c)) : [] }
+  private arm() { this.backs = [...this.els.values()].filter(e => hasBack(e.c)); this.late = this.pose ? [...this.els.values()].filter(e => usesBlur(e.c) || usesMask(e.c) || hasTrans(this.P, e.c) || hasShakeBlur(this.P, e.c)) : [] }
   private finish(t: number) {
     const get = (id: string) => this.els.get(id);
+    for (const e of this.backs) { const [a, b] = this.spanOf(e.c); if (t >= a - 1e-5 && t < b - 1e-5) drawBack(e.c, e.V) } // antes do motion blur, que copia o contorno
     for (const e of this.late) {
       const [a, b] = this.spanOf(e.c);
       if (t < a - 1e-5 || t >= b - 1e-5 || marked(this.P, e.c, 'off')) { if (e.V.classList.contains('mbon') || e.bf) stopBlur(e); continue }
@@ -445,7 +449,7 @@ export class Engine {
       if (p.ftype !== 'solid') { span.style.background = 'var(--bgi)'; span.style.webkitBackgroundClip = 'text'; (span.style as any).backgroundClip = 'text'; span.style.color = 'transparent' }
       else span.style.color = 'var(--c1)';
       if (p.sw) { (span.style as any).webkitTextStroke = `${p.sw}px ${p.stroke}`; (span.style as any).paintOrder = 'stroke fill' }
-      V.innerHTML = ''; V.append(span);
+      V.innerHTML = ''; if (hasBack(c)) V.append(makeBack(c, s, V)); V.append(span);
       V.style.fontFamily = `"${p.font}", system-ui, sans-serif`; V.style.fontWeight = String(p.weight); V.style.fontStyle = p.ital ? 'italic' : ''; V.style.textTransform = p.upper ? 'uppercase' : '';
     } else if (isMedia(c) || c.type === 'audio') {
       const url = this.opts.mediaUrl(c.media || ''), vurl = this.opts.voiceUrl?.(c) || null;
@@ -738,6 +742,8 @@ export class Engine {
       const layers = S.map(({ el }, li) => ({
         front: li === 0,
         txt: el.querySelector<HTMLElement>('.txt'),
+        bg: el.querySelector<HTMLElement>('.tbo'),
+        bws: wdK === 'single' ? [...el.querySelectorAll<HTMLElement>('.tbt > .bw')] : [],
         wds: [...el.querySelectorAll<HTMLElement>('.wd')],
         chs: [...el.querySelectorAll<HTMLElement>('.ch')],
       }));
@@ -774,6 +780,14 @@ export class Engine {
             if (L.front && lp && lp.glow > .2) fs.push(`drop-shadow(0 0 ${lp.glow.toFixed(1)}px ${neonCol})`);
             if (L.front && lp && Math.abs(lp.hue) > .1) fs.push(`hue-rotate(${lp.hue.toFixed(1)}deg)`);
             L.txt.style.filter = fs.join(' ');
+            if (L.bg) { L.bg.style.transform = L.txt.style.transform; L.bg.style.letterSpacing = L.txt.style.letterSpacing; L.bg.style.filter = bl > .05 ? `blur(${bl.toFixed(2)}px)` : '' }
+          }
+          if (L.bg) { // letras e palavras entram uma a uma: a caixa aparece e some depressa junto com elas, em vez de ficar vazia
+            let op = p.tbgA * (lp?.op ?? 1) * (wi?.op ?? 1) * (wo?.op ?? 1);
+            if ((inWord || inChar) && inU < 1) op *= clamp(lt / Math.min(inD, .15), 0, 1);
+            if ((outWord || outChar) && outU > 0) op *= clamp((c.dur - lt) / Math.min(outD, .15), 0, 1);
+            if (wdK === 'single' && !timings.some(q => wordPoseAt(wdK, lt, q[0], q[1], wdS, wdCol, wdBg)?.show)) op = 0;
+            L.bg.style.opacity = op.toFixed(4);
           }
           if (L.wds.length && (inWord || outWord || wdK)) {
             const n = L.wds.length;
@@ -782,7 +796,7 @@ export class Engine {
               const pi = inWord && inU < 1 ? unitIO(inK, inU, true, i, n) : null;
               const po = outWord && outU > 0 ? unitIO(outK, outU, false, i, n) : null;
               const wp = wdK && timings[i] ? wordPoseAt(wdK, lt, timings[i][0], timings[i][1], wdS, wdCol, wdBg) : null;
-              if (wdK === 'single') el.style.display = wp?.show ? 'inline-block' : 'none';
+              if (wdK === 'single') { el.style.display = wp?.show ? 'inline-block' : 'none'; if (L.bws[i]) L.bws[i].style.display = el.style.display }
               const op = (pi?.op ?? 1) * (po?.op ?? 1) * (wp?.op ?? 1);
               const dy = (pi?.dy || 0) + (po?.dy || 0) + (wp?.dy || 0);
               const sc = (pi?.s ?? 1) * (po?.s ?? 1) * (wp?.s ?? 1);
@@ -832,7 +846,7 @@ export class Engine {
     // o número vale o clipe inteiro: antes e depois da janela ele fica parado no começo ou no fim
     if (tx && p.num) R.step(aL, bL, t => {
       const s = countText(c, t - c.start);
-      const sp = V.querySelector('.txt'); if (sp && sp.textContent !== s) sp.textContent = s;
+      const sp = V.querySelector('.txt'); if (sp && sp.textContent !== s) { sp.textContent = s; const b = V.querySelector('.tbg'); if (b) fillBack(b, c, s) }
     });
     // cintilação de luminância: determinística pelo instante local, sem brigar com o controle de brilho
     if ((p.flk > 0 || c.kf.flk?.length) && c.type !== 'null') {
@@ -1002,11 +1016,12 @@ export class Engine {
         const grad = mkGrad(), lines = text.split('\n'), anchor = sp.align === 'left' ? 'start' : sp.align === 'right' ? 'end' : 'middle';
         const ax = sp.align === 'left' ? -w / 2 : sp.align === 'right' ? w / 2 : 0;
         const sw = +sp.sw || 0, stc = /^#[0-9a-f]{3,8}$/i.test(sp.stroke) ? sp.stroke : '#ffffff';
-        sigParts.push(`tx|${src.id}|${xf}|${w.toFixed(1)},${h.toFixed(1)}|${op.toFixed(3)}|${text}|${sp.font}|${sp.weight}|${sp.ital}|${sz.toFixed(1)}|${lh}|${ls.toFixed(1)}|${grad.def}|${grad.fill}|${sw}|${stc}`);
+        const back = hasBack(src) ? `<g opacity="${(+srcE.V.querySelector<HTMLElement>('.tbo')!.style.opacity).toFixed(4)}" fill="${sp.tbgC}"><path transform="translate(${(-w / 2).toFixed(2)} ${(-h / 2).toFixed(2)}) scale(${sz.toFixed(3)})" d="${backPath(srcE.V, sp)}"/></g>` : '';
+        sigParts.push(`tx|${src.id}|${xf}|${w.toFixed(1)},${h.toFixed(1)}|${op.toFixed(3)}|${text}|${sp.font}|${sp.weight}|${sp.ital}|${sz.toFixed(1)}|${lh}|${ls.toFixed(1)}|${grad.def}|${grad.fill}|${sw}|${stc}|${back}`);
         if (grad.def) defsParts.push(grad.def);
         const lineH = sz * lh, y0 = -((lines.length - 1) * lineH) / 2;
         const tspans = lines.map((ln, i) => `<tspan x="${ax.toFixed(1)}" y="${(y0 + i * lineH).toFixed(1)}" dominant-baseline="central">${escXml(ln || ' ')}</tspan>`).join('');
-        bodyParts.push(`<g transform="${xf}" opacity="${op.toFixed(4)}"><text font-family="${escXml(sp.font)}, system-ui, sans-serif" font-weight="${sp.weight}"${sp.ital ? ' font-style="italic"' : ''} font-size="${sz.toFixed(2)}" letter-spacing="${ls.toFixed(2)}" text-anchor="${anchor}" fill="${grad.fill}"${sw > 0 ? ` stroke="${stc}" stroke-width="${sw}" paint-order="stroke fill"` : ''}>${tspans}</text></g>`);
+        bodyParts.push(`<g transform="${xf}" opacity="${op.toFixed(4)}">${back}<text font-family="${escXml(sp.font)}, system-ui, sans-serif" font-weight="${sp.weight}"${sp.ital ? ' font-style="italic"' : ''} font-size="${sz.toFixed(2)}" letter-spacing="${ls.toFixed(2)}" text-anchor="${anchor}" fill="${grad.fill}"${sw > 0 ? ` stroke="${stc}" stroke-width="${sw}" paint-order="stroke fill"` : ''}>${tspans}</text></g>`);
       } else if (isMedia(src)) {
         const sz = this.srcSize(srcE), box = cropPlace(sp.fit || 'cover', w, h, sz.w, sz.h, cropRect(sp), lookAt(src, this.held(src, t) - src.start)), fl = flipAt(sp, box);
         const rad = Math.max(0, this.val(srcE.V, '--rad') || sp.rad || 0);
@@ -1091,7 +1106,7 @@ export class Engine {
     st.textContent = (P.fonts || []).map(f => `@font-face{font-family:"${f.family.replace(/"/g, '')}";src:url("${(f.url || '').replace(/"/g, '%22')}")}`).join('\n') + '\n' + (P.css || '');
     document.fonts?.ready?.then(() => {
       this.fontRev++;
-      if (this.P && [...this.els.values()].some(e => e.x3d && e.c.type === 'text')) this.render(this.t);
+      if (this.P && [...this.els.values()].some(e => e.c.type === 'text' && (e.x3d || hasBack(e.c)))) this.render(this.t);
     });
   }
 

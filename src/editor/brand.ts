@@ -27,7 +27,7 @@ export function dress(L: Clip[], s: CapStyle, P: Project) {
 export const captionsOf = (P: Project) => P.clips.filter(c => c.type === 'text' && !c.p.num && (trackMeta(P, c).cap || !!c.words?.length));
 /** as cores mais usadas em textos e formas, da mais comum para a menos */
 export function colorsOf(P: Project): string[] {
-  const n = new Map<string, number>(); for (const c of [...P.clips, ...Object.values(P.nests).flatMap(q => q.clips)]) { if (isA(c) || ['image', 'video', 'nest', 'null', 'fx'].includes(c.type)) continue; for (const [k, w] of [['fill', 3], ['stroke', c.p.sw > 0 ? 1 : 0], ['wdBg', c.p.wdAnim ? 1 : 0], ['wdCol', c.p.wdAnim ? 1 : 0]] as const) { const v = c.p[k]; if (w && typeof v === 'string' && HEX.test(v)) n.set(v.toLowerCase(), (n.get(v.toLowerCase()) || 0) + w) } }
+  const n = new Map<string, number>(); for (const c of [...P.clips, ...Object.values(P.nests).flatMap(q => q.clips)]) { if (isA(c) || ['image', 'video', 'nest', 'null', 'fx'].includes(c.type)) continue; for (const [k, w] of [['fill', 3], ['stroke', c.p.sw > 0 ? 1 : 0], ['wdBg', c.p.wdAnim ? 1 : 0], ['tbgC', c.p.tbg ? 1 : 0], ['wdCol', c.p.wdAnim ? 1 : 0]] as const) { const v = c.p[k]; if (w && typeof v === 'string' && HEX.test(v)) n.set(v.toLowerCase(), (n.get(v.toLowerCase()) || 0) + w) } }
   return [...n.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([k]) => k);
 }
 /** as fontes dos textos, da mais usada para a menos */

@@ -11,7 +11,7 @@ import { clearLogs, handle, hide, logsSize, report, showLogs, startLog } from '.
 import { initMcp } from './mcp';
 import { heardDir, initWhisper, whisperParts, removeWhisper } from './whisper';
 import { PT } from '../i18n/pt';
-import { voices, heard, cleanVoices, emptyVoices, voiceDir, voicesReady } from './voice';
+import { voices, heard, cleanVoices, emptyVoices, voiceDir, speechReady, speechVoices } from './voice';
 import { initLibrary } from './library';
 import { FFMPEG, ffError, softFFmpeg, proxyH264, winVideoArgs, probe, playable, poster, thumbs, image, cleanCache, emptyCache, Frames, Pipe, pcm, syncPcm, loudness, stereo, tempo, track, sound, readAt, hdrLut } from './media';
 import { emptyModels, modelsDir } from './models';
@@ -27,7 +27,7 @@ import { alignAll, cleanName, flat, hasRamp, holdLt, liveSpan, marked, normProje
 import { isGraded } from '../engine/grade';
 import { addItem, dropItem, kitDir, listKits, readItem, saveKit, type KitIn, type Role } from '../library/brand';
 import type { PresetIn } from '../library/place';
-import { dropVersion, favVersion, keepVersion, listVersions, moveVersions, readVersion, versionsDir, versionThumb } from './versions';
+import { dropVersion, favVersion, keepVersion, listVersions, moveVersions, readVersion, starVersion, versionsDir, versionThumb } from './versions';
 import { avntkReady, isAvntk, moveMediaToProjectFolder, packageAvntk, projectFolder, projectHome, readAvntk, unpackProject, walkFolderForNames } from './packproj';
 import { makeBars } from './bars';
 import { makeStatic } from './static';
@@ -100,6 +100,7 @@ function buildMenu() {
     { label: 'Open Recent', submenu: recents().filter(r => r.ok).slice(0, 10).map(r => ({ label: r.name, click: () => openFile(r.path) })) },
     { label: 'Save', accelerator: 'CmdOrCtrl+S', click: () => send('save') },
     { label: 'Save As…', accelerator: 'CmdOrCtrl+Shift+S', click: () => send('saveAs') },
+    { label: 'Save Favorite Version', accelerator: 'Alt+CmdOrCtrl+S', click: () => send('star') },
     { label: 'Package Project (.avntk)…', click: () => send('packageAvntk') },
     { label: 'Relink Missing Media…', click: () => send('relinkMedia') },
     { label: 'Rename Project…', click: () => send('rename') },
@@ -225,11 +226,33 @@ function startRun() {
 app.on('will-quit', () => { if (mine) fs.rmSync(runFile(), { force: true }) });
 handle('crashed', 'APP-004', () => { const c = crash; crash = null; return c });
 handle('current', 'APP-004', (_e, file: string | null) => markRun(file));
-handle('autosave', 'PRJ-005', (_e, file: string | null, text: string) => {
-  const f = autoFile(file), tmp = f + '.tmp'; try { fs.writeFileSync(tmp, text); fs.renameSync(tmp, f) } catch (e) { fs.rmSync(tmp, { force: true }); throw e } // troca de uma vez: uma queda no meio não deixa arquivo pela metade
+/** grava ao lado, confere que chegou ao disco e troca de uma vez: uma queda ou o disco cheio no meio deixam o arquivo anterior inteiro */
+function writeSafe(f: string, text: string) {
+  const had = fs.existsSync(f), to = had ? fs.realpathSync(f) : f, tmp = to + '.tmp'; if (had) fs.accessSync(to, fs.constants.W_OK);
+  try { const h = fs.openSync(tmp, 'w'); try { fs.writeFileSync(h, text); fs.fsyncSync(h) } finally { fs.closeSync(h) } fs.renameSync(tmp, to) } catch (e) { try { fs.rmSync(tmp, { force: true }) } catch { /* o disco sumiu: vale o primeiro erro */ } throw e }
+}
+/** cópia de um projeto que não deu para salvar no lugar dele: fica nos dados do app, porque o disco dele pode ter sumido */
+const rescueFile = (f: string) => path.join(app.getPath('userData'), 'Rescue', createHash('sha1').update(f).digest('hex').slice(0, 16) + '.json');
+/** quando o salvamento automático guardou a última versão, e a data do arquivo que ele mesmo gravou */
+const kept = new Map<string, number>(), wrote = new Map<string, number>(), KEEP_EVERY = 10 * 60e3;
+/** salva sozinho, a cada mudança. Uma versão a cada 10 minutos, e sempre que o que está no disco não foi gravado por aqui: a primeira vez da sessão, ou outro programa mexeu */
+function autoSave(file: string, text: string) {
+  try {
+    if (fs.existsSync(file)) { const at = fs.statSync(file).mtimeMs; if (wrote.get(file) !== at || Date.now() - (kept.get(file) || 0) > KEEP_EVERY) try { keepVersion(file, fs.readFileSync(file, 'utf8'), at); kept.set(file, Date.now()) } catch (e) { note(e, 'PRJ-017') } }
+    writeSafe(file, text); wrote.set(file, fs.statSync(file).mtimeMs);
+  } catch (e) {
+    const r = rescueFile(file); fs.mkdirSync(path.dirname(r), { recursive: true }); writeSafe(r, text); throw AvantikError.from(e, 'PRJ-018', path.basename(file)); // se nem a cópia der, o erro é outro: PRJ-005
+  }
+  for (const f of [rescueFile(file), autoFile(file)]) try { fs.rmSync(f, { force: true }) } catch (e) { note(e, 'PRJ-005') } // mais velhas que o arquivo: não servem mais
+}
+// sem registro aqui: com o disco fora, isto se repete, e a janela registra a primeira vez
+handle('autosave', 'PRJ-005', (_e, file: string | null, text: string) => { if (file) autoSave(file, text); else writeSafe(autoFile(null), text) }, true);
+handle('dropAutosave', 'PRJ-005', (_e, file: string | null) => { for (const f of file ? [autoFile(file), rescueFile(file)] : [autoFile(null)]) fs.rmSync(f, { force: true }) });
+/** a cópia mais nova do que não foi salvo, ao lado do projeto ou nos dados do app */
+handle('readAutosave', 'PRJ-006', (_e, file: string | null) => {
+  const L = (file ? [autoFile(file), rescueFile(file)] : [autoFile(null)]).filter(f => fs.existsSync(f)).map(f => ({ f, at: fs.statSync(f).mtimeMs })).sort((a, b) => b.at - a.at); if (!L.length) return null;
+  return { text: fs.readFileSync(L[0].f, 'utf8'), at: L[0].at, saved: file && fs.existsSync(file) ? fs.statSync(file).mtimeMs : 0 };
 });
-handle('dropAutosave', 'PRJ-005', (_e, file: string | null) => fs.rmSync(autoFile(file), { force: true }));
-handle('readAutosave', 'PRJ-006', (_e, file: string | null) => { const f = autoFile(file); try { return { text: fs.readFileSync(f, 'utf8'), at: fs.statSync(f).mtimeMs, saved: file && fs.existsSync(file) ? fs.statSync(file).mtimeMs : 0 } } catch (e: any) { if (e.code === 'ENOENT') return null; throw e } });
 
 // ---------- pasta de projetos e recentes ----------
 /** a pasta padrão: "projects" ao lado do app (ou do código); sem ela, Documentos */
@@ -275,13 +298,14 @@ handle('readProject', 'PRJ-003', (_e, p: string) => readProjAny(p));
 const listed = (p: string) => { if (!allProjects().some(r => r.path === p) || !fs.existsSync(p)) throw new AvantikError('PRJ-001', undefined, path.basename(String(p))); return p };
 const forget = (p: string) => { fs.writeFileSync(recFile(), JSON.stringify(recList().filter(r => r.path !== p))); buildMenu() };
 handle('forgetProject', 'APP-004', (_e, p: string) => forget(p));
-handle('duplicateProject', 'PRJ-012', (_e, p: string) => {
+/** cópia do projeto, ou de uma versão guardada dele (`ver`), sem copiar nenhuma mídia */
+handle('duplicateProject', 'PRJ-012', (_e, p: string, ver?: string) => {
   listed(p); hide([p]); const stem = path.basename(p).replace(/((\.anim)?\.json|\.avntk)$/i, '') + ' copy';
   if (isAvntk(p)) { const to = freeName(path.dirname(p), stem, 'avntk'); fs.copyFileSync(p, to, fs.constants.COPYFILE_EXCL); addRecent(to); return to }
   // a cópia ganha pasta própria. A mídia que só era achada por estar ao lado do original passa a ter o caminho certo
-  const J = JSON.parse(fs.readFileSync(p, 'utf8')), Q = J.proj || J; let moved = false;
+  const text = ver ? readVersion(p, ver) : fs.readFileSync(p, 'utf8'), J = JSON.parse(text), Q = J.proj || J; let moved = false;
   for (const m of [...Object.values<any>(Q.media || {}), ...Object.values<any>(Q.luts || {}), ...(Q.fonts || [])]) { const n = m?.path && beside(p, m.path); if (n) { m.path = n; delete m.url; moved = true } }
-  for (let i = 1; i < 1000; i++) { const h = projectHome(projectsDir(), stem + (i > 1 ? ' ' + i : '')); if ('path' in h) { writeNew(h.path, moved ? JSON.stringify(J, null, 1) : fs.readFileSync(p, 'utf8')); addRecent(h.path); return h.path } if ('bad' in h) break }
+  for (let i = 1; i < 1000; i++) { const h = projectHome(projectsDir(), stem + (i > 1 ? ' ' + i : '')); if ('path' in h) { writeNew(h.path, moved ? JSON.stringify(J, null, 1) : text); addRecent(h.path); return h.path } if ('bad' in h) break }
   throw new AvantikError('PRJ-012', 'no free name');
 });
 /** lugares que nunca são a pasta de um projeto só, nem podem estar dentro dela */
@@ -420,17 +444,17 @@ handle('saveProject', 'PRJ-004', async (_e, file: string, text: string) => {
   if (isAvntk(file)) { await packageAvntk(text, file, userDir('Packages')); return file }
   if (!fs.existsSync(path.dirname(file)) && path.dirname(path.dirname(file)) === projectsDir()) { writeNew(file, text); history(file, text); return file } // o MCP deu só o nome
   // grava ao lado e troca de uma vez: com o disco cheio, o projeto anterior continua inteiro
-  const to = fs.existsSync(file) ? fs.realpathSync(file) : file, tmp = to + '.tmp'; if (fs.existsSync(to)) fs.accessSync(to, fs.constants.W_OK);
+  const to = fs.existsSync(file) ? fs.realpathSync(file) : file;
   // na primeira vez, o que já estava no arquivo também entra no histórico
   try { if (fs.existsSync(to) && !listVersions(file).length) keepVersion(file, fs.readFileSync(to, 'utf8'), fs.statSync(to).mtimeMs) } catch (e) { note(e, 'PRJ-017') }
-  try { fs.writeFileSync(tmp, text); fs.renameSync(tmp, to) } catch (e) { fs.rmSync(tmp, { force: true }); throw e }
-  history(file, text); return file;
+  writeSafe(file, text); wrote.set(file, fs.statSync(file).mtimeMs); history(file, text); kept.set(file, Date.now()); return file;
 });
 /** guarda uma versão. Falhar aqui não pode impedir de salvar */
 const history = (file: string, text: string) => { try { keepVersion(file, text) } catch (e) { note(e, 'PRJ-017') } };
 handle('versions', 'PRJ-017', (_e, file: string) => listVersions(file));
 handle('readVersion', 'PRJ-017', (_e, file: string, id: string) => readVersion(file, id));
 handle('keepVersion', 'PRJ-017', (_e, file: string, text: string) => { keepVersion(file, text) });
+handle('starVersion', 'PRJ-017', (_e, file: string, text: string) => starVersion(file, text));
 handle('favVersion', 'PRJ-017', (_e, file: string, id: string, on: boolean) => favVersion(file, id, on));
 handle('dropVersion', 'PRJ-017', (_e, file: string, id: string) => dropVersion(file, id));
 /** miniatura de uma versão, desenhada uma vez e guardada ao lado dela */
@@ -628,7 +652,7 @@ handle('storage', 'APP-008', async () => {
     logs: await logsSize(),
     model: await du(W.model),
     engine: (await Promise.all(W.engine.map(du))).reduce((a, b) => a + b, 0),
-    aiModels: process.platform !== 'darwin' ? await du(modelsDir()) : 0,
+    aiModels: await du(modelsDir()),
   };
 }, true);
 /** limpa uma parte de cada vez (ou todos os caches de uma vez com 'all'). busy: uma exportação ou o Whisper está usando agora */
@@ -685,7 +709,8 @@ handle('sfxOpenUrl', 'APP-007', async (_e, url: string) => {
   if (typeof url === 'string' && isAllowedSfxUrl(url) && url.startsWith('https://')) await shell.openExternal(url);
 });
 /** a voz já separada deste arquivo, ou null. Não separa nada */
-handle('voiceReady', 'AUD-006', (_e, file: string) => voicesReady(file));
+handle('voiceReady', 'AUD-006', (_e, file: string) => speechReady(file));
+handle('speechVoice', 'AUD-006', (_e, file: string) => speechVoices(file));
 handle('voice', 'AUD-006', (e, file: string) => voices(file, n => { if (!e.sender.isDestroyed()) e.sender.send('voiceProgress', file, n) }));
 handle('readAt', 'MED-009', (_e, file: string, off: number, len: number) => readAt(file, off, len));
 handle('hdrLut', 'APP-004', (_e, k: 'hlg' | 'pq') => hdrLut(k));

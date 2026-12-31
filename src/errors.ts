@@ -33,6 +33,7 @@ export const CATALOG = {
   'PRJ-017': ['The version history did not work', 'Avantik could not keep, read or delete a version. The project file itself is fine.', 'Check that the project folder can be written to and has space.'],
   'PRJ-015': ['The package could not be opened', 'Avantik could not turn this .avntk into a project. The package was not changed.', 'Check that the file is complete and that the folder for projects has space.'],
   'PRJ-016': ['The package was not deleted', 'The system did not move the .avntk to the Trash. The project made from it is fine.', 'Close anything that has the file open, or delete it yourself.'],
+  'PRJ-018': ['Your latest changes are not in the project file yet', 'Avantik could not write the project file, so it still has the last good save. The newest changes are in a backup copy, and Avantik keeps trying.', 'Check that the disk is connected, has space and can be written to, or use File > Save As.'],
   'PRJ-011': ['The package was not replaced', 'Files extracted from this package were cleared, and saving now would remove them from it. Your changes are still open.', 'Use File > Save As to keep your changes in a .json, then open the .avntk again to bring its files back.'],
 
   'MED-001': ['Media not found', 'A file used in this project is no longer in its folder.', 'Put it back, or put a copy in the same folder as the project and open the project again.'],

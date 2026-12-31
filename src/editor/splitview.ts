@@ -228,7 +228,7 @@ export function makeSplitView(X: Ctx) {
   const num = (id: string, l: string, a: number, b: number, st: number, key = '') => `<div class="f n${key ? '' : ' nk'}">${lab(id, l)}<input type="range" min="${a}" max="${b}" step="${st}" data-sv="${id}" aria-label="${l}"><input id="sv_${id}" type="number" step="${st}" data-sv="${id}">${key ? `<button class="kb" data-svk="${key}" aria-label="${l} keyframe" title="Keyframe"><i></i></button>` : ''}</div>`;
   const plain = (id: string, l: string, st: number) => `<div class="f w">${lab(id, l)}<input id="sv_${id}" type="number" min="0" step="${st}" data-sv="${id}"></div>`, chk = (id: string, l: string) => `<label class="f w"><span>${l}</span><input type="checkbox" data-sv="${id}"></label>`;
   const pickOne = (id: string, l: string, o: Record<string, string>) => `<div class="f w">${lab(id, l)}<select id="sv_${id}" data-sv="${id}">${Object.entries(o).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select></div>`;
-  const layouts = (n: number, k: string) => { const P = X.P(); return `<div class="svly" role="group" aria-label="Layout">${layoutsFor(n, P.H > P.W).map(q => `<button type="button" data-svl="${q}" aria-pressed="${q === k}" title="${layoutName(q)}" aria-label="${layoutName(q)}">${layoutIcon(q)}</button>`).join('')}</div>` };
+  const layouts = (n: number, k: string) => { const P = X.P(); return `<div class="svly" role="group" aria-label="Split layout">${layoutsFor(n, P.H > P.W).map(q => `<button type="button" data-svl="${q}" aria-pressed="${q === k}" title="${layoutName(q)}" aria-label="${layoutName(q)}">${layoutIcon(q)}</button>`).join('')}</div>` };
   let shown = 0; // número de células escolhido no painel
   /** controles do Split view inteiro */
   function html1(c: Clip): string {

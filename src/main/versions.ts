@@ -24,6 +24,9 @@ export function favVersion(file: string, id: string, on: boolean): string {
   const from = at(file, id), to = id.replace(/(-fav)?\.json\.gz$/, on ? '-fav.json.gz' : '.json.gz'); if (to !== id) fs.renameSync(from, at(file, to)); return to;
 }
 
+/** guarda este estado já como favorito. Se ele já é a versão mais nova, só marca */
+export function starVersion(file: string, text: string): string { keepVersion(file, text); const v = listVersions(file)[0]; return v.fav ? v.id : favVersion(file, v.id, true) }
+
 /** guarda este texto. Igual à versão mais nova, não guarda de novo. Devolve se guardou */
 export function keepVersion(file: string, text: string, when = Date.now(), cap = BYTES): boolean {
   const J = JSON.parse(text), Q = J.proj || J; if (!Array.isArray(Q.clips)) return false;

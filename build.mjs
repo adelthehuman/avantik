@@ -21,6 +21,7 @@ if (process.platform === 'win32' || process.platform === 'linux') {
     build({ ...common, entryPoints: [`src/main/${name}.ts`], outfile: `dist/${name}.js`, platform: 'node', format: 'cjs', external: ['onnxruntime-node'], target: 'node22' }),
   ));
 }
+if (process.platform === 'darwin') await build({ ...common, entryPoints: ['src/main/voice-rof.ts'], outfile: 'dist/voice-rof.js', platform: 'node', format: 'cjs', external: ['onnxruntime-node'], target: 'node22' }); // a voz isolada
 // máscara de pessoa e rastreamento (Vision) e separação de voz (AUSoundIsolation): os helpers vão junto com o dist, e o pack copia tudo
 if (process.platform === 'darwin') for (const [name, what] of [['matte', 'o recorte de pessoa (MED-010)'], ['track', 'o rastreamento (MED-011)'], ['voice', 'a separação de voz (AUD-006)'], ['flow', 'o fluxo óptico (MED-012)']]) {
   const r = spawnSync('swiftc', ['-O', '-target', 'arm64-apple-macos27.2', '-o', `dist/${name}`, `tools/${name}.swift`], { stdio: 'inherit' });

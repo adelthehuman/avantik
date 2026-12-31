@@ -26,7 +26,12 @@ else console.warn('aviso: sem ffmpeg/bin, o app vai depender do ffmpeg do sistem
 if (existsSync('whisper/bin/whisper-cli')) cpSync('whisper/bin', path.join(R, 'whisper'), { recursive: true });
 else console.warn('aviso: sem whisper/bin, as legendas vão compilar o Whisper no primeiro uso. Rode whisper/build.sh para embutir.');
 
-cpSync('LICENSE', path.join(R, 'LICENSE.txt'));
+// onnxruntime (voz isolada): só os binários deste Mac. A biblioteca vem duas vezes no pacote do npm, com nomes diferentes; o programa abre a libonnxruntime.1.dylib
+const NM = path.join(R, 'app/node_modules'), ORT = 'node_modules/onnxruntime-node'; mkdirSync(NM);
+cpSync('node_modules/onnxruntime-common', path.join(NM, 'onnxruntime-common'), { recursive: true });
+cpSync(ORT, path.join(NM, 'onnxruntime-node'), { recursive: true, filter: f => { const q = path.relative(ORT, f); return !/^bin\/napi-v\d+\/(?!darwin)/.test(q) && !/^bin\/.*libonnxruntime\.\d+\.\d+\.\d+\.dylib$/.test(q) && !/^script/.test(q) } });
+
+cpSync('LICENSE', path.join(R, 'LICENSE.txt')); cpSync('assets/licenses/voice.txt', path.join(R, 'LICENSE-voice.txt'));
 
 // ícone
 const tmp = mkdtempSync(path.join(tmpdir(), 'icone-')), set = path.join(tmp, 'icon.iconset');

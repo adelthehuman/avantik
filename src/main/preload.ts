@@ -9,7 +9,7 @@ const api = {
   addRecent: (p: string) => ipcRenderer.invoke('addRecent', p),
   /** painel de abertura */
   projectThumb: (p: string) => ipcRenderer.invoke('projectThumb', p) as Promise<string | null>,
-  duplicateProject: (p: string) => ipcRenderer.invoke('duplicateProject', p) as Promise<string>,
+  duplicateProject: (p: string, ver?: string) => ipcRenderer.invoke('duplicateProject', p, ver) as Promise<string>,
   trashPlan: (p: string, open: { file: string | null; paths: string[] }) => ipcRenderer.invoke('trashPlan', p, open) as Promise<{ dir: string | null; files: number; bytes: number; others: string[]; used: { name: string; files: string[] }[]; stuck: boolean }>,
   trashProject: (p: string, dir: string | null, open: { file: string | null; paths: string[] }) => ipcRenderer.invoke('trashProject', p, dir, open) as Promise<Record<string, string>>,
   forgetProject: (p: string) => ipcRenderer.invoke('forgetProject', p),
@@ -71,6 +71,8 @@ const api = {
   onPrepare: (cb: (name: string, pct: number) => void) => ipcRenderer.on('prepareProgress', (_e, n, p) => cb(n, p)),
   /** legendas pelo Whisper, no próprio Mac */
   voice: (p: string) => ipcRenderer.invoke('voice', p),
+  /** a voz em que a fala é lida (Whisper e pausas), que no Mac não é a que se ouve */
+  speechVoice: (p: string) => ipcRenderer.invoke('speechVoice', p) as Promise<{ voice: string; rest: string }>,
   voiceReady: (p: string) => ipcRenderer.invoke('voiceReady', p) as Promise<{ voice: string; rest: string } | null>,
   storage: () => ipcRenderer.invoke('storage'),
   clearStore: (kind: string) => ipcRenderer.invoke('clearStore', kind),
@@ -91,6 +93,7 @@ const api = {
   versions: (file: string) => ipcRenderer.invoke('versions', file) as Promise<{ id: string; at: number; bytes: number; clips: number; dur: number }[]>,
   readVersion: (file: string, id: string) => ipcRenderer.invoke('readVersion', file, id) as Promise<string>,
   keepVersion: (file: string, text: string) => ipcRenderer.invoke('keepVersion', file, text),
+  starVersion: (file: string, text: string): Promise<string> => ipcRenderer.invoke('starVersion', file, text),
   favVersion: (file: string, id: string, on: boolean): Promise<string> => ipcRenderer.invoke('favVersion', file, id, on),
   dropVersion: (file: string, id: string) => ipcRenderer.invoke('dropVersion', file, id),
   versionThumb: (file: string, id: string) => ipcRenderer.invoke('versionThumb', file, id) as Promise<string>,

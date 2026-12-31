@@ -74,7 +74,10 @@ export class Node {
     if (this.v[k] === v) return; this.v[k] = v; if (TF.has(k)) { this.dirty = true; return }
     if (this.own[k]) { if (v !== undefined) this.own[k](v); return }
     const S = (this.el as HTMLElement).style, s = v === undefined ? '' : typeof v === 'number' ? String(n5(v)) : v;
-    if (k.startsWith('--')) S.setProperty(k, s); else if (k === 'wipe') S.clipPath = s && `inset(0% ${s}% 0% 0%)`;
+    if (k.startsWith('--')) S.setProperty(k, s); else if (k === 'wipe') { // com fundo no texto (textbg.ts), o corte começa e acaba na borda da caixa
+      const x = +S.getPropertyValue('--wx') || 0, y = +S.getPropertyValue('--wy') || 0;
+      S.clipPath = s && (x || y ? `inset(${-y}em calc(${s}% + ${n5((+s / 50 - 1) * x)}em) ${-y}em ${-x}em)` : `inset(0% ${s}% 0% 0%)`);
+    }
     else (S as any)[k] = s && (k === 'width' || k === 'height' || k === 'fontSize') ? s + 'px' : s;
   }
   /** em movimento o elemento ganha camada própria na placa de vídeo, o que deixa a prévia lisa */

@@ -1,5 +1,6 @@
 // Conferência das pistas de legenda (capsUp), das maiúsculas e dos novos pedidos MCP. Sem Electron.
 import { capsUp, mk, normProject } from '../src/engine/model';
+import { backBox, hasBack, outline } from '../src/engine/textbg';
 import { TOOLS, checkArgs, checkProp } from '../src/mcp/spec';
 
 let failed = 0;
@@ -50,6 +51,21 @@ const eq = (a: unknown, b: unknown, msg: string) => ok(JSON.stringify(a) === JSO
   let bad = false; try { checkArgs(st.inputSchema, { tracks: [{ track: 'V3', caption: 'yes' }] }) } catch { bad = true } ok(bad, 'caption precisa ser booleano');
   const ad = TOOLS.find(t => t.name === 'add_clips')!;
   checkArgs(ad.inputSchema, { clips: [{ type: 'path', start: 0, d: 'M0 0 L10 0 L5 8 Z' }] });
+}
+
+// fundo do texto: desligado por padrão, valores fora do limite corrigidos ao abrir, e medidas da caixa
+{
+  eq(mk('text').p.tbg, '', 'texto novo sai sem fundo'); eq(checkProp('text', 'tbg', 'line'), ['tbg', 'line'], 'fundo aceito pelo MCP');
+  let bad = false; try { checkProp('rect', 'tbg', 'line') } catch { bad = true } ok(bad, 'fundo só em texto');
+  const q = normProject({ W: 1080, H: 1920, clips: [mk('text', { tbg: 'xyz', tbgC: 'red', tbgR: 9, tbgY: -9 })] }).clips[0].p; eq([q.tbg, q.tbgC, q.tbgR, q.tbgY], ['', '#000000', 1, -.5], 'fundo inválido é corrigido');
+  const b = backBox({ lh: 1.2, tbgX: .4, tbgY: .1, tbgR: 1 }), far = backBox({ lh: 2, tbgX: .4, tbgY: .1, tbgR: 1 });
+  ok(Math.abs(b.r - .7) < 1e-9 && Math.abs(b.y + .1) < 1e-9 && b.x === -.4, 'cantos em 100% fazem uma pílula'); ok(far.y > 0 && far.r === b.r, 'mais entrelinha separa as caixas sem mudar o tamanho delas');
+  const arcs = (d: string) => [...d.matchAll(/A[\d.]+ [\d.]+ 0 0 (\d)/g)].map(q => q[1]).join(''), row = (w: number, y: number, h = 1.1) => ({ x0: -w / 2, x1: w / 2, y0: y, y1: y + h });
+  eq(arcs(outline([row(4, 0)], .3)), '1111', 'uma linha: quatro cantos de fora');
+  const two = outline([row(8, 0), row(4, 1)], .3); eq([...arcs(two)].sort().join(''), '00111111', 'larga e estreita: seis cantos de fora e dois de dentro'); eq(two.split('Z').length - 1, 1, 'as duas linhas são um contorno só');
+  eq(arcs(outline([row(4, 0), row(4, 1)], .3)), '1111', 'linhas da mesma largura não deixam emenda'); eq(outline([row(8, 0), row(4, 2)], .3).split('Z').length - 1, 2, 'linhas separadas ficam em duas caixas');
+  ok(!/NaN|Infinity/.test(outline([row(8, 0), row(7.99, 1), row(2, 2), row(8, 3)], .7)), 'degraus pequenos não quebram o contorno');
+  ok(hasBack(mk('text', { tbg: 'box' })) && !hasBack(mk('text', { tbg: 'box', tPath: 'arc' })) && !hasBack(mk('text', { tbg: 'box', th: 20 })), 'sem fundo em caminho e em 3D');
 }
 
 if (failed) { console.error(`${failed} caption checks failed`); process.exit(1) }
