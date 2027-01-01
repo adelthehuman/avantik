@@ -424,12 +424,26 @@ export class Pipe {
 const pipes = new Set<Pipe>();
 app.on('will-quit', () => { for (const p of pipes) p.kill() });
 
+/** decodificar no chip, quando vale a pena. `av1`: a resposta de av1Chip */
+export const chipIn = (i: Info, av1: boolean) => (['hevc', 'h264'].includes(i.codec) && i.sw * i.sh > 9e5) || av1 ? (process.platform === 'darwin' ? ['-hwaccel', 'videotoolbox'] : WIN ? ['-hwaccel', 'd3d11va'] : []) : [];
+const av1 = new Map<string, Promise<boolean>>();
+/**
+ * Este Mac decodifica este AV1 no chip? Só os mais novos têm essa parte, e sem ela o ffmpeg para em vez de usar o processador.
+ * Por isso um quadro do próprio arquivo é lido antes, uma vez só.
+ */
+export const av1Chip = (file: string, i: Info) => {
+  if (process.platform !== 'darwin' || i.codec !== 'av1' || i.sw * i.sh <= 9e5) return Promise.resolve(false);
+  let r = av1.get(file); if (r) return r;
+  r = run(FFMPEG, ['-v', 'error', '-xerror', '-hwaccel', 'videotoolbox', '-hwaccel_output_format', 'videotoolbox_vld', '-i', file, '-map', '0:V:0', '-an', '-frames:v', '1', '-f', 'null', '-']).then(() => true, () => false); // recusa é resposta: fica no processador
+  av1.set(file, r); return r;
+};
+
 /** entrega os quadros em RGBA, em ordem, já na cadência do vídeo exportado (ou na cadência nativa da mídia em rampas de velocidade) */
 export class Frames {
   w: number; h: number; /** os quadros saem como o decodificador entrega (NV12 ou P010, sem girar); a cor fica com a placa de vídeo */ yuv: boolean;
   /** no modo rampa, entrega quadros da mídia original em srcFps a partir de src0 */ readonly ramped: boolean; readonly src0: number; readonly srcFps: number;
   private ff: Pipe; private q: Uint8Array[] = []; private n = -1; private cur: Uint8Array | null = null; private end = false; private told = false; private wake: (() => void) | null = null;
-  constructor(private file: string, i: Info, o: { at: number; /** em segundos da timeline */ dur: number; fps: number; scale: number; raw?: boolean; speed?: number; ramp?: { srcEnd: number } }) {
+  constructor(private file: string, i: Info, o: { at: number; /** decodificar no chip, já conferido por av1Chip */ chip?: boolean; /** em segundos da timeline */ dur: number; fps: number; scale: number; raw?: boolean; speed?: number; ramp?: { srcEnd: number } }) {
     const k = Math.min(1, o.scale), yuv = this.yuv = /^(yuvj?420p|yuv420p10le)$/.test(i.pix) && i.sw === (i.rot % 2 ? i.h : i.w) && i.sh === (i.rot % 2 ? i.w : i.h) && i.sw % 2 === 0 && i.sh % 2 === 0, deep = i.pix.includes('10'); this.w = Math.max(2, Math.round(i.w * k)); this.h = Math.max(2, Math.round(i.h * k));
     // começa um pouco antes e desconta, para o quadro que já estava na tela no ponto de corte aparecer
     const ss = Math.max(0, o.at - .25), d = o.at - ss + .001;
@@ -438,7 +452,7 @@ export class Frames {
     this.ramped = !!o.ramp; this.src0 = o.at; this.srcFps = this.ramped ? Math.max(1, Math.min(120, i.fps || o.fps)) : o.fps;
     const frames = this.ramped ? Math.max(1, Math.ceil(Math.max(0, o.ramp!.srcEnd - o.at) * this.srcFps) + 2) : Math.max(1, Math.round(o.dur * o.fps));
     const pts = this.ramped || !o.speed || o.speed === 1 ? `PTS-${d.toFixed(6)}/TB` : `(PTS-${d.toFixed(6)}/TB)/${o.speed}`;
-    const hwDec = ['hevc', 'h264'].includes(i.codec) && i.sw * i.sh > 9e5 ? (process.platform === 'darwin' ? ['-hwaccel', 'videotoolbox'] : WIN ? ['-hwaccel', 'd3d11va'] : []) : [];
+    const hwDec = chipIn(i, !!o.chip);
     this.ff = new Pipe(['-v', 'error', ...(yuv ? ['-noautorotate', ...hwDec] : decIn(i)), '-ss', ss.toFixed(6), '-i', file, '-map', '0:V:0', '-an', '-vf', `setpts=${pts},fps=${this.srcFps}:round=up:start_time=0,${col}`, '-frames:v', String(frames), '-f', 'rawvideo', '-'],
       { size: yuv ? this.w * this.h * 3 / 2 * (deep ? 2 : 1) : this.w * this.h * (o.raw ? 8 : 4), ahead: 4, cwd: cache() });
     this.ff.onframe = b => { this.q.push(b); this.wake?.() };

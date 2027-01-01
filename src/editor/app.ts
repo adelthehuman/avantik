@@ -54,6 +54,7 @@ import { maskBox, usesBlur } from '../engine/motion';
 import { Box, follow as followFace, followKeys, unseed, keysFor, maskBoxIn, Plan, screenBox, clipToFile, fileToClip, Seen, shared, spotIn, startAt, steady, tilted, TRACKED, under as videoUnder } from '../engine/track';
 import { aimCounter, canShake, countText, shakeOffset } from '../engine/count';
 import { CATS, catOf, inUse, oldTab, secRank, type Cat } from './cats';
+import { PX_PROPS, resizeFrame } from '../engine/resize';
 import { captionClipName, groupCaptionWords, mapClipWords, TEXT_COMBOS, TEXT_LOOPS, TEXT_ONLY_PRESETS, WORD_ANIMS, type TimedWord } from '../engine/textanim';
 import { normPath, parsePath, mapPath, Sub } from '../engine/path';
 import { makeShapes, libIcon, LIB } from './shapes';
@@ -80,7 +81,8 @@ const $ = <T extends HTMLElement = HTMLElement>(s: string) => (document.querySel
 const $$ = (s: string) => [...document.querySelectorAll(s), ...(popDoc()?.querySelectorAll(s) || [])] as HTMLElement[];
 const esc = (s: any) => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' } as any)[c]);
 const KEY = 'editor-animacao-v1';
-const FORMATS: Record<string, [number, number]> = { '16:9 · 1920×1080': [1920, 1080], '9:16 · 1080×1920': [1080, 1920], '1:1 · 1080×1080': [1080, 1080], '4:5 · 1080×1350': [1080, 1350], '4K · 3840×2160': [3840, 2160] };
+/** proporções prontas do projeto */ const RATIOS: Record<string, [number, number]> = { '16:9': [16, 9], '9:16': [9, 16], '1:1': [1, 1], '4:5': [4, 5], '21:9': [21, 9] };
+/** resoluções prontas: o lado menor do quadro, em pixels */ const LINES: Record<string, number> = { '720p': 720, '1080p': 1080, '1440p': 1440, '4K': 2160 };
 const ICON = {
   play: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M7 5v14l12-7z"/></svg>',
   pause: '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg>',
@@ -164,8 +166,14 @@ const hdrOf = (k: 'hlg' | 'pq') => needCube('hdr:' + k, () => api.hdrLut(k), 'fo
 let mediaEpoch = 0, clearing = false;
 const vidFail = (id: string, e: unknown) => { if (clearing) return; note(e, 'MED-006'); const R = ready[id]; if (!R?.vid) return; const epoch = mediaEpoch, was = R.real; R.vid = undefined; R.url = undefined; if (was) proxy(id, true, epoch); else { badMedia(id, e, 'MED-005', epoch); renderTL() } };
 const vhost = new VideoHost({ vid: id => ready[id]?.vid || null, lut: lutOf, hdrLut: hdrOf, read: api.readAt, fail: vidFail, steady: (c, s) => stabAt(P.media[c.media || ''], c, s), flow: c => flowOf(c), matte: (c, srcT, playing) => wantMatte(c, srcT, playing) });
-/** 'auto': toca o original; 'leve': usa cópias menores, para Macs mais antigos */
-let lite = localStorage.getItem('previa') === 'leve';
+/** qualidade da prévia (1, 1/2 ou 1/4): vale neste computador e nunca vai para o projeto nem para a exportação. Abaixo de 1, o vídeo toca de cópias leves. 'previa' é a opção de antes */
+let pq = +(localStorage.getItem('previaQ') || (localStorage.getItem('previa') === 'leve' ? .5 : 1)); if (![1, .5, .25].includes(pq)) pq = 1;
+const lite = () => pq < 1; vhost.cap = pq;
+function setQuality(q: number) {
+  const was = lite(); pq = q; vhost.cap = q; localStorage.setItem('previaQ', String(q)); localStorage.removeItem('previa');
+  if (lite() !== was) for (const [id, m] of Object.entries(P.media)) if (m.kind === 'video') { if (lite()) void lighten(id); else if (ready[id] && !ready[id].real) { delete ready[id]; loadMedia(id) } }
+  vhost.repaint(); draw();
+}
 const rig = new Rig();
 /** barra da mix da prévia. A escala vai de −48 a +6 dB; 0 dB fica na marca. */
 function paintVu() {
@@ -313,7 +321,7 @@ function updJobs() {
   if (syncBusy) tasks.push({ label: 'Syncing audio', pct: syncProg ?? undefined });
   if (packBusy) tasks.push({ label: 'Packaging project' });
   for (const [id, r] of Object.entries(ready)) {
-    if (r && r.pct !== undefined && !r.url && !r.err) {
+    if (r && r.pct !== undefined && (!r.url || r.real) && !r.err) {
       tasks.push({ label: 'Generating proxy', pct: Math.round(r.pct), detail: P?.media?.[id]?.name });
     }
   }
@@ -882,7 +890,7 @@ function addClips(list: Clip[], to: At | null = null) {
     const first = list.find(c => isMedia(c) && c.media && P.media[c.media]?.w && P.media[c.media]?.h);
     const m = first?.media ? P.media[first.media] : null;
     if (m?.w && m?.h) {
-      const [W, H] = formatOf() ? matchAspect(m.w, m.h, P.W, P.H) : [P.W, P.H]; // um tamanho personalizado foi escolhido: a primeira mídia não o troca
+      const [W, H] = autoFormat() ? frameSize(matchAspect(m.w, m.h, P.W, P.H), Math.min(P.W, P.H)) : [P.W, P.H]; // a resolução escolhida fica. Um tamanho personalizado foi escolhido: a primeira mídia não o troca
       if (W !== P.W || H !== P.H) {
         P.W = W; P.H = H; resized = true;
         for (const c of list) {
@@ -1115,7 +1123,7 @@ function pause() { stopScrubAudioNow(); segPreview = null; if (playing) t = clam
 const stepT = (d: number) => { if (playing) pause(); setTime(clamp(Math.round((t + d) * P.fps) / P.fps, 0, total(P))) };
 
 /* ---------- timeline ---------- */
-const badge = (c: Clip) => { const r = c.media ? ready[c.media] : null; return r?.err ? `<em class="pv err">${r.miss ? 'media missing' : 'media error'}</em>` : r && !r.url && r.pct !== undefined ? `<em class="pv" data-pv="${esc(c.media)}" title="You can already edit and export; playback becomes smooth when this finishes">preview ${r.pct}%</em>` : '' };
+const badge = (c: Clip) => { const r = c.media ? ready[c.media] : null; return r?.err ? `<em class="pv err">${r.miss ? 'media missing' : 'media error'}</em>` : r && !r.url && !r.real && r.pct !== undefined ? `<em class="pv" data-pv="${esc(c.media)}" title="You can already edit and export; playback becomes smooth when this finishes">preview ${r.pct}%</em>` : '' };
 function clipKeyTimes(c: Clip) {
   const all = [...new Set(Object.values(c.kf).flat().filter(q => q.t >= -1e-4 && q.t <= c.dur + 1e-4).map(q => f3(q.t)))].sort((a, b) => a - b);
   if (all.length <= 1) return all;
@@ -1240,7 +1248,7 @@ function scrubAudioTick() {
 const nearPlayhead = (clientX: number) => Math.abs(clientX - ($('#ticks').getBoundingClientRect().left + t * pps)) <= 14;
 function scrub(e: PointerEvent) {
   if (playing) pause();
-  let first = true;
+  let first = true; vhost.skim = true;
   const move = (ev: PointerEvent) => {
     const R = $('#ticks').getBoundingClientRect();
     const nt = clamp(Math.round((ev.clientX - R.left) / pps * P.fps) / P.fps, 0, total(P));
@@ -1250,8 +1258,9 @@ function scrub(e: PointerEvent) {
     first = false;
   };
   move(e);
-  dragLoop(e, move, () => {}); // ao soltar, o trecho curto termina sozinho
+  dragLoop(e, move, () => { vhost.skim = false }); // ao soltar, o trecho curto termina sozinho e o quadro exato chega
 }
+{ const q = $('#pqual') as HTMLSelectElement; q.value = String(pq); q.addEventListener('change', () => { setQuality(+q.value); q.blur() }) } // sem o foco, a barra de espaço volta a tocar
 $('#ticks').addEventListener('pointerdown', e => { if (marks.press(e) || e.button) return; e.preventDefault(); scrub(e) });
 $('#tl').addEventListener('pointermove', e => {
   const tg = e.target as HTMLElement;
@@ -1631,7 +1640,7 @@ const RANGE: Record<string, (c: Clip) => [number, number]> = {
   skI: () => [0, 80], skS: () => [0, 24], skX: () => [0, 200], skY: () => [0, 200], skR: () => [0, 45], skSeed: () => [1, 999], skSm: () => [0, 100],
   stab: () => [1, 100], stabZ: () => [100, 160], lkZ: () => [100, 400],
   crL: () => [0, 90], crT: () => [0, 90], crR: () => [0, 90], crB: () => [0, 90],
-  fTemp: () => [-100, 100], rgb: () => [0, 60], glow: () => [0, 100], hal: () => [0, 100], halS: () => [2, 100], halT: () => [0, 98], halH: () => [0, 100], fg: () => [0, 100], fgS: () => [25, 300], fgC: () => [0, 100], fgW: () => [0, 12], vig: () => [0, 100], grain: () => [0, 100], sharp: () => [0, 200], post: () => [0, 100], scan: () => [0, 100], bars: () => [0, 100], ht: () => [0, 100], htS: () => [4, 64], htCol: () => [0, 100], flk: () => [0, 100], flkS: () => [0, 60],
+  fTemp: () => [-100, 100], rgb: () => [0, 60], glow: () => [0, 100], hal: () => [0, 100], halS: () => [2, 100], scanS: () => [2, 60], halT: () => [0, 98], halH: () => [0, 100], fg: () => [0, 100], fgS: () => [25, 300], fgC: () => [0, 100], fgW: () => [0, 12], vig: () => [0, 100], grain: () => [0, 100], sharp: () => [0, 200], post: () => [0, 100], scan: () => [0, 100], bars: () => [0, 100], ht: () => [0, 100], htS: () => [4, 64], htCol: () => [0, 100], flk: () => [0, 100], flkS: () => [0, 60],
   disp: () => [0, 120], dispS: () => [24, 300], dispSp: () => [0, 6], rip: () => [0, 80], ripS: () => [24, 200], ripSp: () => [0, 10], bulge: () => [-100, 100], swirl: () => [-100, 100], gDisp: () => [0, 140], gDispS: () => [1, 30], mos: () => [0, 200], blX: () => [0, 120], blY: () => [0, 120], gm: () => [0, 100], edge: () => [0, 100], leak: () => [0, 100], leakS: () => [0, 5],
   cpTLx: () => [-100, 100], cpTLy: () => [-100, 100], cpTRx: () => [-100, 100], cpTRy: () => [-100, 100], cpBLx: () => [-100, 100], cpBLy: () => [-100, 100], cpBRx: () => [-100, 100], cpBRy: () => [-100, 100],
   tPathOff: () => [-100, 100], tPathBend: () => [-100, 100], tPathW: () => [80, 2400], tPathH: () => [80, 1600],
@@ -1639,7 +1648,8 @@ const RANGE: Record<string, (c: Clip) => [number, number]> = {
   tbgA: () => [0, 100], tbgR: () => [0, 100], tbgX: () => [0, 150], tbgY: () => [-20, 100],
   txLoopS: () => [.2, 5], txLoopA: () => [0, 200], wdS: () => [20, 200],
 };
-const num = (p: string, l: string, st = 1, mul = 1, anim = true) => { const r = RANGE[p]?.(cur()!); return `<div class="f n${anim ? '' : ' nk'}"><label for="i_${p}" title="Double-click to reset" data-reset="${p}">${l}</label>${r ? `<input type="range" min="${r[0]}" max="${r[1]}" step="${st}" data-p="${p}" data-mul="${mul}" aria-label="${l}">` : ''}<input id="i_${p}" type="number" step="${st}" data-p="${p}" data-mul="${mul}">${anim ? kb(p, l) : ''}</div>` };
+/** limites dos controles em pixels que não se medem pelo quadro: crescem com ele */ const PX_FIX = new Set(PX_PROPS.filter(k => !['x', 'y', 'w', 'h', 'rad'].includes(k)));
+const num = (p: string, l: string, st = 1, mul = 1, anim = true) => { const r0 = RANGE[p]?.(cur()!), u = PX_FIX.has(p) ? Math.max(1, cur()!.p.u || 1) : 1, r = r0 && [r0[0] < 0 || u === 1 ? r0[0] * u : r0[0], r0[1] * u]; return `<div class="f n${anim ? '' : ' nk'}"><label for="i_${p}" title="Double-click to reset" data-reset="${p}">${l}</label>${r ? `<input type="range" min="${r[0]}" max="${r[1]}" step="${st}" data-p="${p}" data-mul="${mul}" aria-label="${l}">` : ''}<input id="i_${p}" type="number" step="${st}" data-p="${p}" data-mul="${mul}">${anim ? kb(p, l) : ''}</div>` };
 const col = (p: string, l: string, anim = true) => `<div class="f${anim ? '' : ' w'}"><label for="i_${p}">${l}</label><input id="i_${p}" type="color" data-p="${p}">${anim ? kb(p, l) : ''}</div>`;
 const chk = (p: string, l: string) => `<label class="f w"><span>${l}</span><input type="checkbox" data-p="${p}"></label>`;
 const sel_ = (p: string, l: string, o: Record<string, string>, v: any) => `<div class="f w"><label for="i_${p}">${l}</label><select id="i_${p}" data-p="${p}">${opt(o, v)}</select></div>`;
@@ -1928,7 +1938,7 @@ function renderInsp() {
         + num('bulge', 'Bulge / Fisheye %', 1, 100) + num('swirl', 'Swirl / Vortex %', 1, 100)
         + num('gDisp', 'Glitch displace') + num('gDispS', 'Glitch speed', 1)
         + sel_('gmK', 'Tone colors', Object.fromEntries(Object.entries(TONES).map(([k, v]) => [k, v[0]])), c.p.gmK) + num('gm', 'Tone map %', 1, 100) + sel_('edK', 'Outline style', EDGES, c.p.edK) + num('edge', 'Outlines %', 1, 100) + num('leak', 'Light leak %', 1, 100) + num('leakS', 'Light leak speed', .1)
-        + num('post', 'Posterize %', 1, 100) + num('vig', 'Vignette %', 1, 100) + num('grain', 'Grain %', 1, 100) + num('scan', 'Scanlines %', 1, 100) + num('bars', 'Cinema bars %', 1, 100)
+        + num('post', 'Posterize %', 1, 100) + num('vig', 'Vignette %', 1, 100) + num('grain', 'Grain %', 1, 100) + num('scan', 'Scanlines %', 1, 100) + num('scanS', 'Scanline size', .5) + num('bars', 'Cinema bars %', 1, 100)
         + num('bright', 'Brightness %', 1, 100) + num('contrast', 'Contrast %', 1, 100) + num('sat', 'Saturation %', 1, 100) + num('fTemp', 'Temperature', 1, 100) + num('hue', 'Hue (°)') + num('gray', 'Grayscale %', 1, 100) + num('sepia', 'Sepia %', 1, 100) + num('invert', 'Invert %', 1, 100) + '<div class="acts sm"><button id="lzero">Reset effects</button></div>', openSecs.has('Layer effects'))
       + sec('Film', sel_('fgK', 'Film format', Object.fromEntries(['8', '16', '35'].map(k => [k, GAUGES[k as Gauge].name])), c.p.fgK) + num('fg', 'Film grain %', 1, 100) + num('fgS', 'Grain size %', 1, 100) + num('fgC', 'Grain color %', 1, 100) + num('fgW', 'Frame wobble', .1) + num('flk', 'Light flicker %', 1, 100) + num('flkS', 'Flicker speed', .5) + '<p class="hint">The smaller the film, the bigger its grain. It changes on every frame of the project and is stronger in the midtones.</p>', openSecs.has('Film'))
       + sec('Shake', shakeBody(c), openSecs.has('Shake'));
@@ -2125,17 +2135,19 @@ const sound = makeSound({ cur, rig, media: c => { const e = eng.els.get(c.id); r
 const ramp = makeRamp({ cur, t: () => t, fps: () => P?.fps || 30, locked, toast, setTime, apply: rampTo });
 const FXK = Object.keys(FX_DEF);
 const LAYK = ['blur', 'bright', 'contrast', 'sat', 'hue', 'gray', 'sepia', 'invert', ...Object.keys(LAYER_DEF).filter(k => k !== 'area')];
+/** valor de um preset no tamanho deste clipe: o que se mede em pixels acompanha o quadro (resize.ts) */
+const sized = (c: Clip, k: string, v: any) => typeof v === 'number' && c.p.u !== 1 && PX_PROPS.includes(k) ? +(v * c.p.u).toFixed(6) : v;
 /** o preset que a camada tem agora, ou null se os ajustes são próprios */
 function layerOf(c: Clip): string | null {
   const K = [...LAYK, ...WHEEL_KEYS, 'skOn', ...(c.p.skOn ? ['skI', 'skS', 'skR', 'skSm'] : [])]; if (K.some(k => c.kf[k]?.length)) return null;
-  return Object.keys(LAYERS).find(n => K.every(k => (LAYERS[n][1][k] ?? BASE[k]) === c.p[k])) || null;
+  return Object.keys(LAYERS).find(n => K.every(k => sized(c, k, LAYERS[n][1][k] ?? BASE[k]) === c.p[k])) || null;
 }
 function setLayer(c: Clip, k: string) {
   for (const q of LAYK) { delete c.kf[q]; c.p[q] = BASE[q] }
   for (const q of ['skI', 'skS', 'skX', 'skY', 'skR', ...WHEEL_KEYS]) delete c.kf[q];
   for (const q of WHEEL_KEYS) c.p[q] = (WHEELS_DEF as any)[q];
   c.p.skOn = false; c.p.skSm = BASE.skSm; c.p.skI = BASE.skI; c.p.skS = BASE.skS; c.p.skX = BASE.skX; c.p.skY = BASE.skY; c.p.skR = BASE.skR; c.p.skMb = BASE.skMb; c.p.skMbA = BASE.skMbA;
-  Object.assign(c.p, LAYERS[k][1]);
+  Object.assign(c.p, LAYERS[k][1]); for (const q of [...LAYK, 'skI']) c.p[q] = sized(c, q, c.p[q]);
 }
 function preset3D(c: Clip, k: string) {
   if (k === 'zero') { for (const p of ['rx', 'ry', 'z']) { delete c.kf[p]; c.p[p] = 0 } c.p.th = 0; c.p.thBev = 0; delete c.kf.persp; c.p.persp = BASE.persp }
@@ -2144,25 +2156,30 @@ function preset3D(c: Clip, k: string) {
   eng.build(P); commit(); renderTL(); renderInsp(); draw();
   if (k === 'spin' || k === 'sway' || k === 'push') previewSpan(c.start, Math.min(c.start + c.dur, c.start + 3));
 }
-/** o formato pronto que tem o tamanho do projeto, se houver */
-const formatOf = () => Object.keys(FORMATS).find(f => FORMATS[f][0] === P.W && FORMATS[f][1] === P.H);
-/** a pessoa pediu Custom e ainda está num tamanho pronto */
-let customFmt = false;
+/** o quadro de uma proporção com o lado menor pedido, em números pares */
+function frameSize([a, b]: [number, number], s: number): [number, number] { const r = clamp(a / b, .05, 20), w = r >= 1 ? s * r : s, h = r >= 1 ? s : s / r, k = Math.min(1, SIDE[1] / Math.max(w, h)); return [side(w * k), side(h * k)] }
+/** a proporção e a resolução prontas que o projeto tem, se houver */
+const ratioNow = () => Object.keys(RATIOS).find(k => { const [W, H] = frameSize(RATIOS[k], Math.min(P.W, P.H)); return W === P.W && H === P.H });
+const resNow = () => Object.keys(LINES).find(k => LINES[k] === Math.min(P.W, P.H));
+/** a primeira mídia pode mudar a proporção: só quando nada foi personalizado */
+const autoFormat = () => { const r = ratioNow(); return !!r && r !== '21:9' && !!resNow() };
+/** a pessoa pediu Custom e ainda está num valor pronto */
+let customR = false, customS = false;
 /** proporção em números pequenos: 1920×1080 é 16:9. Quando não fecha, um decimal para 1 */
 function ratioOf(W: number, H: number): [number, number] { const g = (a: number, b: number): number => b ? g(b, a % b) : a, d = g(W, H); return W / d <= 100 && H / d <= 100 ? [W / d, H / d] : W >= H ? [+(W / H).toFixed(2), 1] : [1, +(H / W).toFixed(2)] }
 /** a proporção como a pessoa digitou, enquanto valer para o tamanho atual: 21:9 não vira 7:3 entre um campo e outro */ let typed: { r: [number, number]; W: number; H: number } | null = null;
 function renderProject() {
-  const cf = customFmt ? undefined : formatOf(), rt = typed && typed.W === P.W && typed.H === P.H ? typed.r : ratioOf(P.W, P.H);
+  const cr = customR ? undefined : ratioNow(), cs = customS ? undefined : resNow(), rt = typed && typed.W === P.W && typed.H === P.H ? typed.r : ratioOf(P.W, P.H);
   const D = P.data;
   $('#insp').innerHTML = `<h3>Project</h3>
   <div class="f w"><label for="pname">Name</label><input id="pname" value="${esc(projName === 'Untitled' ? '' : projName)}" placeholder="Untitled" maxlength="120" spellcheck="false"></div>
   <p class="hint">Save and export use this name. On a saved project, renaming changes the file.</p>
-  <div class="f w"><label for="pfmt">Format</label><select id="pfmt">${Object.keys(FORMATS).map(f => `<option${f === cf ? ' selected' : ''}>${esc(f)}</option>`).join('')}<option value="custom"${cf ? '' : ' selected'}>Custom</option></select></div>
-  ${cf ? '' : `<div class="f w"><label for="prw">Aspect ratio</label><div class="pair"><input id="prw" data-ratio type="number" min="0.1" step="any" value="${rt[0]}" aria-label="Ratio width"><span>:</span><input id="prh" data-ratio type="number" min="0.1" step="any" value="${rt[1]}" aria-label="Ratio height"></div></div>
-  <div class="f w"><label for="pfw">Size (px)</label><div class="pair"><input id="pfw" data-size type="number" min="${SIDE[0]}" max="${SIDE[1]}" step="2" value="${P.W}" aria-label="Width"><span>×</span><input id="pfh" data-size type="number" min="${SIDE[0]}" max="${SIDE[1]}" step="2" value="${P.H}" aria-label="Height"></div></div>
-  <p class="hint">Type a ratio, like 21 : 9, or the exact size. The ratio keeps the shorter side.</p>`}
+  <div class="f w"><label for="pratio">Aspect ratio</label><select id="pratio">${Object.keys(RATIOS).map(k => `<option${k === cr ? ' selected' : ''}>${k}</option>`).join('')}<option value="custom"${cr ? '' : ' selected'}>Custom</option></select></div>
+  ${cr ? '' : `<div class="f w"><label for="prw">Custom ratio</label><div class="pair"><input id="prw" data-ratio type="number" min="0.1" step="any" value="${rt[0]}" aria-label="Ratio width"><span>:</span><input id="prh" data-ratio type="number" min="0.1" step="any" value="${rt[1]}" aria-label="Ratio height"></div></div>`}
+  <div class="f w"><label for="pres">Resolution</label><select id="pres">${Object.keys(LINES).map(k => `<option${k === cs ? ' selected' : ''}>${k}</option>`).join('')}<option value="custom"${cs ? '' : ' selected'}>Custom</option></select></div>
+  ${cs ? '' : `<div class="f w"><label for="pfw">Size (px)</label><div class="pair"><input id="pfw" data-size type="number" min="${SIDE[0]}" max="${SIDE[1]}" step="2" value="${P.W}" aria-label="Width"><span>×</span><input id="pfh" data-size type="number" min="${SIDE[0]}" max="${SIDE[1]}" step="2" value="${P.H}" aria-label="Height"></div></div>`}
+  <p class="hint">${P.W} × ${P.H} px. Changing the resolution keeps the picture the same.</p>
   <div class="f w"><label for="pfps">Frames/s</label><select id="pfps">${[24, 25, 30, 50, 60].map(n => `<option${n === P.fps ? ' selected' : ''}>${n}</option>`).join('')}</select></div>
-  <div class="f w"><label for="plite">Playback</label><select id="plite"><option value="auto">Real time (original)</option><option value="leve"${lite ? ' selected' : ''}>Light copies</option></select></div>
   <div class="f w"><label for="pbg">Background</label><input type="color" id="pbg" value="${esc(P.bg)}"></div>
   ${secHTML('Master audio', master.html(), openSecs.has('Master audio'))}
   ${secHTML('Data (CSV)', D ? `<p class="hint">${esc(D.name || 'Spreadsheet')}: ${D.rows.length} rows. In text clips, use ${D.cols.slice(0, 3).map(c => '{{' + esc(c) + '}}').join(', ')}.</p>
@@ -2225,26 +2242,22 @@ $('#insp').addEventListener('toggle', e => {
   if (d.open) { openSecs.add(s); sound.draw(); ramp.draw(); wheels.draw() } else openSecs.delete(s);
   savePrefs();
 }, true);
-function reformat(W: number, H: number) { rescale(W, H); eng.build(P); commit(); fit(); renderAll() }
+function reformat(W: number, H: number) { if (W === P.W && H === P.H) return renderProject(); rescale(W, H); eng.build(P); commit(); fit(); renderAll() }
 /** lado do quadro, em pixels: par, porque o vídeo exportado não aceita ímpar */
 const SIDE = [16, 8192] as const, side = (v: number) => clamp(Math.round(v / 2) * 2, SIDE[0], SIDE[1]);
 /** campos do formato personalizado: a proporção mantém o lado menor, e o tamanho vale como foi digitado */
 function customSize(el: HTMLInputElement) {
   const v = (id: string) => parseFloat(($('#' + id) as HTMLInputElement).value); let W: number, H: number;
   if (el.hasAttribute('data-ratio')) {
-    const a = v('prw'), b = v('prh'); if (!(a > 0 && b > 0)) return renderProject(); const r = clamp(a / b, .05, 20), s = Math.min(P.W, P.H);
-    [W, H] = r >= 1 ? [s * r, s] : [s, s / r]; const k = Math.min(1, SIDE[1] / Math.max(W, H)); W *= k; H *= k; typed = { r: [a, b], W: side(W), H: side(H) };
-  } else { W = v('pfw'); H = v('pfh'); if (!(W > 0 && H > 0)) return renderProject() }
-  W = side(W); H = side(H); if (W === P.W && H === P.H) return renderProject(); customFmt = true; reformat(W, H);
+    const a = v('prw'), b = v('prh'); if (!(a > 0 && b > 0)) return renderProject();
+    customR = true; [W, H] = frameSize([a, b], Math.min(P.W, P.H)); typed = { r: [a, b], W, H };
+  } else { W = v('pfw'); H = v('pfh'); if (!(W > 0 && H > 0)) return renderProject(); customS = true }
+  reformat(side(W), side(H));
 }
-/** muda o tamanho do quadro e leva junto a posição do que não tem pai. Só muda o projeto: quem chama desenha e guarda */
-function rescale(W: number, H: number) {
-  const fx = W / P.W, fy = H / P.H;
-  for (const c of P.clips) { if (c.parent) continue; c.p.x *= fx; c.p.y *= fy; if (c.type === 'fx') { c.p.w *= fx; c.p.h *= fy; for (const q of c.kf.w || []) q.v *= fx; for (const q of c.kf.h || []) q.v *= fy } for (const q of c.kf.x || []) q.v *= fx; for (const q of c.kf.y || []) q.v *= fy }
-  // um Split view do tamanho do quadro acompanha o quadro
-  for (const c of P.clips) { const q = c.nest ? P.nests[c.nest] : null; if (q?.split && q.W === P.W && q.H === P.H) { q.W = c.p.w = W; q.H = c.p.h = H } }
-  P.W = W; P.H = H;
-}
+/** troca só a resolução: a proporção fica, mesmo a que a pessoa digitou */
+function resize(s: number) { const r = typed && typed.W === P.W && typed.H === P.H ? typed.r : null, k = ratioNow(), [W, H] = frameSize(r || (k ? RATIOS[k] : [P.W, P.H]), s); if (r) typed = { r, W, H }; reformat(W, H) }
+/** muda o tamanho do quadro; na mesma proporção a imagem fica igual (resize.ts). Só muda o projeto: quem chama desenha e guarda */
+function rescale(W: number, H: number) { const id = nst.openId(); resizeFrame(P, W, H, id ? { id, others: nst.seqs().filter(S => S !== P) } : undefined) }
 $('#insp').addEventListener('input', e => {
   const el = e.target as HTMLInputElement, c = cur(); if (sv.input(el, false)) return;
   if (el.id === 'pbg') { P.bg = el.value; root.style.background = P.bg; return }
@@ -2275,7 +2288,7 @@ $('#insp').addEventListener('input', e => {
     else if (p === 'skSeed') v = clamp(Math.round(v), 1, 1e9);
     else if (p === 'n0' || p === 'n1') v = clamp(v, -1e12, 1e12);
     else if (p === 'nAt' || p === 'nDur') v = clamp(v, 0, 36000);
-    else if (p === 'skI') v = clamp(v, 0, 4000);
+    else if (p === 'skI') v = clamp(v, 0, 4000 * Math.max(1, c.p.u || 1));
     else if (p === 'skS') v = clamp(v, 0, 80);
     else if (p === 'skX' || p === 'skY') v = clamp(v, 0, 2);
     else if (p === 'skR') v = clamp(v, 0, 180);
@@ -2339,9 +2352,9 @@ $('#insp').addEventListener('change', e => {
   const el = e.target as HTMLInputElement, c = cur(); if (sv.input(el, true)) return;
   if (el.id === 'pname') { void applyName(el.value); return } // o nome do arquivo não entra no projeto nem no desfazer
   if (el.hasAttribute('data-ratio') || el.hasAttribute('data-size')) { customSize(el as HTMLInputElement); return }
-  if (el.id === 'pfmt') { const f = FORMATS[el.value]; customFmt = !f; if (!f) renderProject(); else reformat(f[0], f[1]); return }
+  if (el.id === 'pratio') { const r = RATIOS[el.value]; customR = !r; if (!r) renderProject(); else reformat(...frameSize(r, Math.min(P.W, P.H))); return }
+  if (el.id === 'pres') { const s = LINES[el.value]; customS = !s; if (!s) renderProject(); else resize(s); return }
   if (el.id === 'pfps') { P.fps = +el.value; commit(); renderAll(); return }
-  if (el.id === 'plite') { lite = el.value === 'leve'; localStorage.setItem('previa', el.value); for (const [id, m] of Object.entries(P.media)) if (m.kind === 'video') delete ready[id]; for (const id of Object.keys(P.media)) loadMedia(id); eng.build(P); return }
   if (master.change(el)) return;
   if (el.id === 'pbg' || el.id === 'pcss') { eng.build(P); commit(); return }
   if (el.hasAttribute('data-speed')) { const v = parseFloat(el.value); if (v > 0) speedTo(v); else renderInsp(); return }
@@ -2593,7 +2606,7 @@ function loadMedia(id: string) {
   if (m.kind === 'image') { api.image(m.path).then((f: string) => { if (mine()) R.url = pics[id] = api.fileUrl(f) }).catch((e: unknown) => { if (mine()) badMedia(id, e, 'MED-008', epoch) }).then(() => { if (mine()) refresh() }); return }
   // enquanto o proxy não fica pronto, mostra o primeiro quadro
   if (m.kind === 'video') api.poster(m.path).then((p: string | null) => { if (!mine()) return; if (p) { pics[id] = p; renderPool() } if (p && !R.url && !R.vid) { R.poster = p; refresh() } }).catch((e: unknown) => { if (mine()) mild('MED-007')(e) });
-  if (m.kind === 'video') realtime(id, epoch).catch(e => { if (!mine()) return false; note(e, 'MED-006'); return false }).then(ok => { if (mine() && !ok) return proxy(id, false, epoch) }); else api.prepare(m.path).then((f: string) => { if (mine()) R.url = api.fileUrl(f) }).catch((e: unknown) => { if (mine()) badMedia(id, e, 'MED-005', epoch) }).then(() => { if (mine()) refresh() });
+  if (m.kind === 'video') realtime(id, epoch).catch(e => { if (!mine()) return false; note(e, 'MED-006'); return false }).then(ok => { if (mine()) return ok ? lighten(id, epoch) : proxy(id, false, epoch) }); else api.prepare(m.path).then((f: string) => { if (mine()) R.url = api.fileUrl(f) }).catch((e: unknown) => { if (mine()) badMedia(id, e, 'MED-005', epoch) }).then(() => { if (mine()) refresh() });
   api.peaks(m.path).then((pk: number[]) => { if (!mine()) return; peaks[id] = pk; renderTL() }).catch((e: unknown) => { if (mine()) mild('AUD-002')(e) });
   if (m.kind === 'video') api.thumbs(m.path).then((f: any) => { if (!mine() || !f) return; const im = new Image(); im.onload = () => { if (!mine()) return; films[id] = { im, n: f.n, step: f.step }; renderTL() }; im.src = f.url }).catch((e: unknown) => { if (mine()) mild('MED-007')(e) });
 }
@@ -2608,7 +2621,7 @@ async function playTrack(id: string, file: string, hdrOff = false, epoch = media
   R.vid = v; R.pct = undefined; return true;
 }
 async function realtime(id: string, epoch = mediaEpoch) {
-  const m = P.media[id], R = ready[id]; await api.info(m.path); if (clearing || epoch !== mediaEpoch || ready[id] !== R || lite) return false;
+  const m = P.media[id], R = ready[id]; await api.info(m.path); if (clearing || epoch !== mediaEpoch || ready[id] !== R) return false;
   if (!await playTrack(id, m.path!, false, epoch)) return false;
   if (clearing || epoch !== mediaEpoch || ready[id] !== R) return false;
   R.real = true; R.poster = undefined; rebuilt(id); snd(id, m.path!, epoch); return true;
@@ -2930,6 +2943,14 @@ function forgetStore(kind: string) {
 }
 /** troca a língua da interface: a janela agora, o menu do Mac pelo processo principal */
 function setLang(l: string) { setLanguage(l); api.setLang(l).catch((e: unknown) => note(e, 'APP-004')) }
+/** com a prévia em 1/2 ou 1/4, troca o original pela cópia leve quando ela fica pronta. Até lá, e se ela falhar, o original continua tocando */
+async function lighten(id: string, epoch = mediaEpoch) {
+  const m = P.media[id], R = ready[id], mine = () => !clearing && epoch === mediaEpoch && ready[id] === R; if (!lite() || !m?.path || !R?.real || R.pct !== undefined || !mine()) return;
+  R.pct = 0; updJobs();
+  try { const f: string = await api.prepare(m.path, { keepHdr: true }); if (mine() && lite() && f !== m.path && !f.endsWith('.webm') && await playTrack(id, f, false, epoch)) { R.real = false; rebuilt(id) } }
+  catch (e) { if (mine()) note(e, 'MED-005') }
+  if (ready[id] === R) { R.pct = undefined; updJobs() }
+}
 /** cópia leve em segundo plano, para formatos que a placa não decodifica */
 async function proxy(id: string, force = false, epoch = mediaEpoch) {
   const m = P.media[id], R = ready[id]; if (!m?.path || !R || clearing || epoch !== mediaEpoch) return; R.real = false; R.pct = 0; updJobs();
@@ -3974,13 +3995,14 @@ async function runWhisper(targets: Clip[], lang: string, then: (T: Clip[], lang:
     await then(targets, lang);
   } catch (e) { showError(e, 'WHI-001') }
 }
+const HEARING = api.isMac() ? 'Transcribing locally on this Mac' : 'Transcribing locally on this PC';
 /** transcreve com a janela de andamento, sem criar legendas. null: cancelou ou falhou, e o erro já apareceu */
 async function listen(targets: Clip[], lang: string) {
-  const dlg = whisperProgressDialog('Transcribing locally', api.hasLocalAi() ? 'Isolating the voice…' : 'Preparing audio…');
+  const dlg = whisperProgressDialog(HEARING, api.hasLocalAi() ? 'Isolating the voice…' : 'Preparing audio…');
   try { const m = await hearFiles(targets, lang, () => whisperStopped, (pre, msg) => dlg.step(pre, msg)); dlg(); return m } catch (e) { dlg(); if (!whisperWasCancelled(e)) showError(e, 'WHI-002'); return null }
 }
 async function transcribeWords(targets: Clip[], lang: string) {
-  const dlg = whisperProgressDialog('Transcribing locally', api.hasLocalAi() ? 'Isolating the voice…' : 'Preparing audio…');
+  const dlg = whisperProgressDialog(HEARING, api.hasLocalAi() ? 'Isolating the voice…' : 'Preparing audio…');
   try {
     const clips = await hearClips(targets, lang, () => whisperStopped, (pre, msg) => dlg.step(pre, msg));
     dlg(); if (!clips) return; // cancelou enquanto a voz era separada; a separação fica pronta para a prévia
@@ -4340,7 +4362,7 @@ addEventListener('keydown', e => {
 }, true);
 const openPending = async () => { let r: any; try { r = await api.pending() } catch (e) { showError(e, 'PRJ-003'); return false } if (!r) return false; if (await canClose()) await openRead(r); return true };
 api.onOpenPending(openPending);
-api.onPrepare((path: string, p: number) => { if (clearing) return; for (const [id, m] of Object.entries(P.media)) if (m.path === path && ready[id] && !ready[id].url) { const first = ready[id].pct === undefined; ready[id].pct = p; if (first) renderTL(); else for (const e of $$(`[data-pv="${id}"]`)) e.textContent = `preview ${p}%` } updJobs() });
+api.onPrepare((path: string, p: number) => { if (clearing) return; for (const [id, m] of Object.entries(P.media)) if (m.path === path && ready[id] && (ready[id].real ? ready[id].pct !== undefined : !ready[id].url)) { const first = ready[id].pct === undefined; ready[id].pct = p; if (first) renderTL(); else for (const e of $$(`[data-pv="${id}"]`)) e.textContent = `preview ${p}%` } updJobs() });
 api.onMatte((pct: number, file: string) => {
   if (!cutRun) return; const c = byId(P, cutRun.id), m = c?.media && P.media[c.media]; if (!m || m.path !== file) return;
   cutRun.pct = pct; updJobs(); const b = $('#cutgo'); if (b && cur()?.id === cutRun.id) b.textContent = `Making mask… ${pct}%`;

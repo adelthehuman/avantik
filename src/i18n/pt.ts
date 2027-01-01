@@ -103,7 +103,8 @@ export const PT: Record<string, string> = {
   'There is already a clip there': 'Já existe um clipe ali', 'That track is locked': 'Essa pista está travada', 'No clips': 'Sem clipes',
   'Property': 'Propriedade', 'Animated property': 'Propriedade animada', 'Interpolation': 'Interpolação', 'Reset curve': 'Redefinir curva', 'Value': 'Valor', 'No curve': 'Sem curva',
   'Aspect ratio': 'Proporção', 'Size (px)': 'Tamanho (px)', 'Ratio width': 'Largura da proporção', 'Ratio height': 'Altura da proporção',
-  'Type a ratio, like 21 : 9, or the exact size. The ratio keeps the shorter side.': 'Digite uma proporção, como 21 : 9, ou o tamanho exato. A proporção mantém o lado menor.',
+  'Custom ratio': 'Proporção livre', 'Full': 'Inteira',
+  'Size of the video in the preview. 1/2 and 1/4 play light copies, made in the background, so 4K footage is faster to skim. Exports always use the original files at full quality': 'Tamanho do vídeo na prévia. Em 1/2 e 1/4 ela toca cópias leves, feitas em segundo plano, e percorrer vídeo em 4K fica mais rápido. A exportação usa sempre os arquivos originais, na qualidade inteira',
   // painel de abertura
   'Projects': 'Projetos', 'Projects…': 'Projetos…', 'New project': 'Novo projeto', 'Render video': 'Renderizar vídeo', 'Package (.avntk)': 'Empacotar (.avntk)',
   'Remove from this list': 'Tirar desta lista', 'Close this project before deleting it': 'Feche este projeto antes de apagar', 'Delete this project?': 'Apagar este projeto?', 'Move to Trash': 'Mover para a Lixeira',
@@ -119,7 +120,7 @@ export const PT: Record<string, string> = {
   'Drag a box around the object. Esc cancels': 'Arraste uma caixa em volta do objeto. Esc cancela', 'Drag a box around the object': 'Arraste uma caixa em volta do objeto',
   'Put the playhead where both clips show': 'Ponha o cursor onde os dois clipes aparecem', 'Pick another clip to follow': 'Escolha outro clipe para seguir', 'That video already follows this clip': 'Esse vídeo já segue este clipe', 'Draw the box over the object, inside the video': 'Desenhe a caixa sobre o objeto, dentro do vídeo',
   'That video is a frozen frame: there is no movement to follow': 'Esse vídeo é um quadro congelado: não há movimento para seguir', 'Audio clips cannot follow a video': 'Clipes de áudio não seguem um vídeo',
-  'Playback': 'Reprodução', 'Real time (original)': 'Tempo real (original)', 'Light copies': 'Cópias leves', 'Background': 'Fundo', 'Format': 'Formato', 'Frames/s': 'Quadros/s',
+  'Background': 'Fundo', 'Format': 'Formato', 'Frames/s': 'Quadros/s',
   // ---------- inspetor ----------
   'Animate': 'Animar', 'Look': 'Visual', 'In use': 'Em uso', 'Name': 'Nome', 'Transform': 'Transformar', 'Fill': 'Preenchimento', 'Shadow': 'Sombra', 'In and out animation': 'Animação de entrada e saída', 'Text animation': 'Animação de texto',
   'Person': 'Pessoa', 'Color and LUT': 'Cor e LUT', 'Chroma key': 'Chroma key', 'Equalizer': 'Equalizador', 'Compressor': 'Compressor', 'Reverb': 'Reverberação', 'Distortion': 'Distorção',
@@ -232,7 +233,7 @@ export const PT: Record<string, string> = {
   'Voiceover / Dialogue': 'Locução / Diálogo', 'Podcast / Broadcast': 'Podcast / Transmissão', 'Gentle glue': 'Suave (cola)', 'Punchy / Drums': 'Impacto / Bateria', 'Background music': 'Música de fundo', 'Peak limiter': 'Limitador de picos', 'Heavy squash': 'Compressão forte',
   'Preset applied': 'Preset aplicado',
   '8 mm film': 'Filme 8 mm', '16 mm film': 'Filme 16 mm', '35 mm film': 'Filme 35 mm', 'Film': 'Filme', 'Film format': 'Formato do filme', 'Film grain %': 'Grão de filme %', 'Grain size %': 'Tamanho do grão %', 'Grain color %': 'Cor do grão %', 'Frame wobble': 'Balanço do quadro', 'Light flicker %': 'Cintilação da luz %', 'The smaller the film, the bigger its grain. It changes on every frame of the project and is stronger in the midtones.': 'Quanto menor o filme, maior o grão. Ele muda a cada quadro do projeto e é mais forte nos meios-tons.',
-  'Halation': 'Halação', 'Halation %': 'Halação %', 'Halation size': 'Tamanho da halação', 'Halation from %': 'Halação a partir de %', 'Halation warmth %': 'Calor da halação %', 'Glow %': 'Brilho difuso %', 'RGB split': 'Separação RGB', 'Vignette %': 'Vinheta %', 'Grain %': 'Granulado %', 'Sharpen %': 'Nitidez %', 'Halftone %': 'Meio-tom %', 'Dot size': 'Tamanho dos pontos', 'Halftone color %': 'Cor do meio-tom %', 'Flicker %': 'Cintilação %', 'Flicker speed': 'Velocidade da cintilação', 'Posterize %': 'Posterizar %', 'Scanlines %': 'Linhas de TV %', 'Cinema bars %': 'Barras de cinema %', 'Brightness %': 'Brilho %', 'Contrast %': 'Contraste %',
+  'Halation': 'Halação', 'Halation %': 'Halação %', 'Halation size': 'Tamanho da halação', 'Scanline size': 'Tamanho das linhas', 'Halation from %': 'Halação a partir de %', 'Halation warmth %': 'Calor da halação %', 'Glow %': 'Brilho difuso %', 'RGB split': 'Separação RGB', 'Vignette %': 'Vinheta %', 'Grain %': 'Granulado %', 'Sharpen %': 'Nitidez %', 'Halftone %': 'Meio-tom %', 'Dot size': 'Tamanho dos pontos', 'Halftone color %': 'Cor do meio-tom %', 'Flicker %': 'Cintilação %', 'Flicker speed': 'Velocidade da cintilação', 'Posterize %': 'Posterizar %', 'Scanlines %': 'Linhas de TV %', 'Cinema bars %': 'Barras de cinema %', 'Brightness %': 'Brilho %', 'Contrast %': 'Contraste %',
   'Saturation %': 'Saturação %', 'Hue (°)': 'Matiz (°)', 'Grayscale %': 'Preto e branco %', 'Sepia %': 'Sépia %', 'Invert %': 'Inverter %', 'Reset effects': 'Redefinir efeitos', 'Effects and filters': 'Efeitos e filtros', 'Blend mode': 'Modo de mesclagem',
   'Normal': 'Normal', 'Multiply': 'Multiplicação', 'Screen': 'Tela', 'Overlay': 'Sobreposição', 'Darken': 'Escurecer', 'Lighten': 'Clarear', 'Color dodge': 'Subexposição de cores',
   'Color burn': 'Superexposição de cores', 'Soft light': 'Luz suave', 'Hard light': 'Luz direta', 'Difference': 'Diferença', 'Exclusion': 'Exclusão', 'Hue': 'Matiz', 'Color': 'Cor', 'Luminosity': 'Luminosidade',
@@ -329,7 +330,7 @@ export const PT: Record<string, string> = {
   'Audio is transcribed on this Mac and is never uploaded. Entire project skips muted tracks/clips and transcribes each source file only once. The first time, the app downloads a roughly 550 MB model.': 'O áudio é transcrito neste Mac e nunca sai dele. Projeto inteiro pula pistas e clipes mudos e transcreve cada arquivo-fonte apenas uma vez. Na primeira vez, o app baixa um modelo de cerca de 550 MB.',
   'Whisper large-v3-turbo Q5_0 · about 550 MB. The audio stays on this Mac. Setup downloads the model once.': 'Whisper large-v3-turbo Q5_0 · cerca de 550 MB. O áudio fica neste Mac. A configuração baixa o modelo uma vez só.',
   'Set up local Whisper?': 'Configurar o Whisper local?', 'Set up Whisper': 'Configurar o Whisper', 'Setting up Whisper': 'Configurando o Whisper', 'Preparing the local engine…': 'Preparando o motor local…',
-  'Transcribing locally': 'Transcrevendo neste Mac', 'Isolating the voice…': 'Isolando a voz…', 'Preparing audio…': 'Preparando o áudio…', 'Whisper caption': 'Legenda Whisper',
+  'Transcribing locally on this Mac': 'Transcrevendo neste Mac', 'Transcribing locally on this PC': 'Transcrevendo neste PC', 'Isolating the voice…': 'Isolando a voz…', 'Preparing audio…': 'Preparando o áudio…', 'Whisper caption': 'Legenda Whisper',
   'Show in Explorer': 'Mostrar no Explorer', 'Reveal in Explorer': 'Mostrar no Explorer',
   'Show in Files': 'Mostrar nos Arquivos', 'Reveal in Files': 'Mostrar nos Arquivos',
   'Local AI models': 'Modelos de IA locais',
@@ -854,6 +855,7 @@ export const PT_PARTS: [string, [string, string][]][] = [
 const TRACK: Record<string, string> = { 'Solo track': 'Ouvir só a pista', 'Unsolo track': 'Desligar o solo da pista', 'Hide track': 'Ocultar pista', 'Show track': 'Mostrar pista', 'Lock track': 'Travar pista', 'Unlock track': 'Destravar pista', 'Mute track': 'Silenciar pista', 'Unmute track': 'Ativar som da pista', 'Remove track': 'Remover pista' };
 const VIEW: Record<string, string> = { Both: 'Ambos', Thumbs: 'Quadros', Wave: 'Onda' };
 export const PT_RULES: [RegExp, string | ((...m: string[]) => string)][] = [
+  [/^(\d+) × (\d+) px\. Changing the resolution keeps the picture the same\.$/, '$1 × $2 px. Mudar a resolução mantém a imagem igual.'],
   [/^Cover saved: (.+)$/, 'Capa salva: $1'],
   // Split view
   [/^(\d) columns$/, '$1 colunas'], [/^(\d) rows$/, '$1 linhas'], [/^Grid of (\d)$/, 'Grade de $1'], [/^Large on the (left|right|top|bottom), (\d) in all$/, (_, a, b) => `Uma grande ${({ left: 'à esquerda', right: 'à direita', top: 'em cima', bottom: 'embaixo' } as Record<string, string>)[a]}, ${b} no total`],

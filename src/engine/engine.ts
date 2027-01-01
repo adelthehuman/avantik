@@ -48,8 +48,8 @@ export const ENGINE_CSS = `
 .hf-root .trn.d3{transform-style:preserve-3d}
 .hf-root .lay{position:absolute;inset:0;pointer-events:none;border-radius:inherit}
 .hf-root .vig{background:radial-gradient(ellipse 75% 75%,transparent 35%,#000 135%);opacity:var(--vig)}
-.hf-root .grn{opacity:var(--grn);background-position:calc(var(--gx,0)*137px) calc(var(--gx,0)*91px)}
-.hf-root .scn{background:repeating-linear-gradient(0deg,rgba(0,0,0,.55) 0 2px,transparent 2px 5px);opacity:var(--scn,0)}
+.hf-root .grn{opacity:var(--grn);background-size:calc(var(--u,1)*384px);background-position:calc(var(--gx,0)*var(--u,1)*137px) calc(var(--gx,0)*var(--u,1)*91px)}
+.hf-root .scn{background:repeating-linear-gradient(0deg,rgba(0,0,0,.55) 0 calc(var(--scs,5)*.4px),transparent calc(var(--scs,5)*.4px) calc(var(--scs,5)*1px));opacity:var(--scn,0)}
 .hf-root .bar{background:linear-gradient(to bottom,#000 0 calc(var(--bar,0)*18%),transparent calc(var(--bar,0)*18%) calc(100% - var(--bar,0)*18%),#000 calc(100% - var(--bar,0)*18%) 100%)}
 .hf-root .fx{filter:${FXCHAIN}}
 .hf-root .aux{position:absolute;left:0;top:0;pointer-events:none}
@@ -71,7 +71,7 @@ const G: Record<string, string> = {
   x: 'x', y: 'y', w: 'width', h: 'height', rot: 'rotation', scale: 'scale', op: 'opacity', size: 'fontSize',
   rad: '--rad', fill: '--c1', fill2: '--c2', fill3: '--c3', ang: '--ang', ls: '--ls',
   rx: 'rotationX', ry: 'rotationY', z: 'z', persp: '--pp',
-  blur: '--blur', bright: '--bri', contrast: '--con', sat: '--sat', hue: '--hue', gray: '--gry', sepia: '--sep', invert: '--inv', vig: '--vig', grain: '--grn', scan: '--scn', bars: '--bar',
+  blur: '--blur', bright: '--bri', contrast: '--con', sat: '--sat', hue: '--hue', gray: '--gry', sepia: '--sep', invert: '--inv', vig: '--vig', grain: '--grn', scan: '--scn', scanS: '--scs', bars: '--bar',
 };
 const CSSF: Record<string, string> = { blur: 'blur(calc(var(--blur)*1px))', bright: 'brightness(var(--bri))', flk: 'brightness(var(--flk,1))', contrast: 'contrast(var(--con))', sat: 'saturate(var(--sat))', hue: 'hue-rotate(calc(var(--hue)*1deg))', gray: 'grayscale(var(--gry))', sepia: 'sepia(var(--sep,0))', invert: 'invert(var(--inv,0))' };
 /** efeitos feitos com filtro SVG: peças do filtro e os atributos para cada valor (sempre lineares, para os keyframes) */
@@ -508,6 +508,7 @@ export class Engine {
       const dpOn = on('disp'), rpOn = on('rip'), bgOn = on('bulge'), swOn = on('swirl'), gdOn = on('gDisp'), mzOn = on('mos'), hlOn = on('hal'), fgOn = on('fg') || on('fgW');
       const anySvg = S.length > 0 || htOn || whOn || dpOn || rpOn || bgOn || swOn || gdOn || mzOn || hlOn || fgOn;
       let n = 0, prev = 'SourceGraphic', body = ''; for (const k of S) { const out = 'o' + n++; body += SVGF[k].body.replace(/class="q/g, `data-f="${k}" class="q`).replace(/"IN"/g, `"${prev}"`).replace(/"OUT"/g, `"${out}"`); prev = out }
+      const U = p.u || 1; if (U !== 1) body = body.replace('stdDeviation="28"', `stdDeviation="${28 * U}"`).replace('stdDeviation="2.2"', `stdDeviation="${2.2 * U}"`);
       if (S.includes('gm')) { const T = toneTables(p.gmK); body = body.replace('TONE_R', T[0]).replace('TONE_G', T[1]).replace('TONE_B', T[2]) }
       if (S.includes('edge')) body = body.replace('EDGE', EDGE_MAT[p.edK] || EDGE_MAT.neon);
       if (whOn) { const out = 'o' + n++; body += WH_BODY.replace(/"IN"/g, `"${prev}"`).replace(/"OUT"/g, `"${out}"`); prev = out }
@@ -521,7 +522,7 @@ export class Engine {
       if (htOn) { const out = 'o' + n++; body += HT_BODY.replace(/"IN"/g, `"${prev}"`).replace(/"OUT"/g, `"${out}"`); prev = out }
       if (fgOn) { const out = 'o' + n++; body += FILM_BODY.replace(/"IN"/g, `"${prev}"`).replace(/"OUT"/g, `"${out}"`); prev = out }
       V.innerHTML = (anySvg ? `<svg width="0" height="0" style="position:absolute"><filter id="fx_${c.id}" x="0" y="0" width="1" height="1" color-interpolation-filters="sRGB">${body}</filter></svg>` : '') + (on('leak') ? '<i class="lay lek"></i>' : '') + (on('vig') ? '<i class="lay vig"></i>' : '') + (on('grain') ? '<i class="lay grn"></i>' : '') + (on('scan') ? '<i class="lay scn"></i>' : '') + (on('bars') ? '<i class="lay bar"></i>' : '');
-      const gr = V.querySelector<HTMLElement>('.grn'); if (gr) gr.style.backgroundImage = `url(${noise()})`;
+      const gr = V.querySelector<HTMLElement>('.grn'); if (gr) gr.style.backgroundImage = `url(${noise()})`; if (U !== 1) V.style.setProperty('--u', String(U)); else V.style.removeProperty('--u');
       V.style.backdropFilter = [...Object.keys(CSSF).filter(k => on(k) || k === 'blur' && (c.inA.k === 'blurIn' || c.outA.k === 'blurIn')).map(k => CSSF[k]), ...(anySvg ? [`url(#fx_${c.id})`] : [])].join(' ') || 'none';
       V.style.borderRadius = p.area === 'ellipse' ? '50%' : 'calc(var(--rad,0)*1px)'; V.style.overflow = 'hidden';
     } else V.innerHTML = '';
@@ -548,7 +549,7 @@ export class Engine {
     const OP = E !== V ? [nE] : S, FL = E !== V ? nE : nV;
     const vars: any = { '--c1': r0.fill, '--c2': r0.fill2, '--c3': r0.fill3, '--ang': r0.ang, '--rad': r0.rad, '--ls': r0.ls }, evars: any = { opacity: r0.op };
     for (const f of FILTERS) evars[G[f]] = r0[f];
-    if (c.type === 'fx') { vars['--vig'] = r0.vig; vars['--grn'] = r0.grain; vars['--scn'] = r0.scan; vars['--bar'] = r0.bars }
+    if (c.type === 'fx') { vars['--vig'] = r0.vig; vars['--grn'] = r0.grain; vars['--scn'] = r0.scan; vars['--scs'] = r0.scanS; vars['--bar'] = r0.bars }
     const xf: any = { x: r0.x, y: r0.y, rotation: r0.rot, scale: r0.scale };
     if (d3) Object.assign(xf, { z: r0.z - th / 2, rotationX: r0.rx, rotationY: r0.ry });
     nK?.set({ '--s3': r0.scale });
@@ -586,10 +587,10 @@ export class Engine {
         const htF = [V.querySelector('.htR')!, V.querySelector('.htG')!, V.querySelector('.htF')!];
         const st = { ht: +r0.ht || 0, htS: +r0.htS || 12, htCol: +r0.htCol || 0 }; let lastD = -1;
         const applyHt = () => {
-          const q = halftoneParams(st.ht, st.htS, st.htCol);
+          const q = halftoneParams(st.ht, st.htS, st.htCol, c.p.u);
           htB.setAttribute('stdDeviation', String(q.blur));
           if (q.tile !== lastD) {
-            lastD = q.tile; const url = halftoneTile(q.tile);
+            lastD = q.tile; const url = halftoneTile(Math.max(4, Math.round(q.tile)));
             htP.setAttribute('href', url); htP.setAttributeNS('http://www.w3.org/1999/xlink', 'xlink:href', url);
             htP.setAttribute('width', String(q.tile)); htP.setAttribute('height', String(q.tile));
           }
@@ -628,7 +629,7 @@ export class Engine {
         const [hlB, hlS, hlW, hlN] = ['.hlB', '.hlS', '.hlW', '.hlN'].map(q => V.querySelector(q)!); let was = '';
         const applyHl = (t: number) => {
           const lt = clamp(t - c.start, 0, c.dur), v = ['hal', 'halS', 'halT', 'halH'].map(k => +kv(c, k, lt)), sig = v.join(); if (sig === was) return; was = sig;
-          const q = halationParams(v[0], v[1], v[2], v[3]); hlT.setAttribute('tableValues', q.table);
+          const q = halationParams(v[0], v[1], v[2], v[3], c.p.u); hlT.setAttribute('tableValues', q.table);
           hlB.setAttribute('stdDeviation', String(q.wide)); hlS.setAttribute('stdDeviation', String(q.tight)); hlW.setAttribute('values', q.wideC); hlN.setAttribute('values', q.tightC);
         };
         applyHl(c.start); if (['hal', 'halS', 'halT', 'halH'].some(k => c.kf[k]?.length)) R.step(aL - 1e-4, bL + 1e-4, applyHl);
@@ -662,12 +663,12 @@ export class Engine {
       if (swI) setHref(swI, swirlDispMap());
       if (dpM || rpM || bgM || swM || gdM || mzM) {
         let lastD = '';
-        const applyDisp = (t: number) => {
+        const U = c.p.u || 1, applyDisp = (t: number) => {
           const lt = clamp(t - c.start, 0, c.dur);
           const w = Math.max(1, this.val(V, 'width') || p.w), h = Math.max(1, this.val(V, 'height') || p.h), ref = Math.min(w, h);
           let sig = '';
           if (dpM && dpI) {
-            const sc = Math.max(0, +kv(c, 'disp', lt) || 0), sz = clamp(+kv(c, 'dispS', lt) || 96, 16, 400), sp = Math.max(0, +kv(c, 'dispSp', lt) || 0);
+            const sc = Math.max(0, +kv(c, 'disp', lt) || 0), sz = clamp(+kv(c, 'dispS', lt) || 96, 16 * Math.min(1, U), 400 * Math.max(1, U)), sp = Math.max(0, +kv(c, 'dispSp', lt) || 0);
             const ox = ((lt * sp * sz * 0.35) % sz + sz) % sz, oy = ((lt * sp * sz * 0.21) % sz + sz) % sz;
             sig += `d:${sc.toFixed(2)},${sz.toFixed(1)},${ox.toFixed(1)},${oy.toFixed(1)}|`;
             dpM.setAttribute('scale', sc.toFixed(2));
@@ -675,7 +676,7 @@ export class Engine {
             dpI.setAttribute('x', ox.toFixed(1)); dpI.setAttribute('y', oy.toFixed(1));
           }
           if (rpM && rpI) {
-            const sc = Math.max(0, +kv(c, 'rip', lt) || 0), sz = clamp(+kv(c, 'ripS', lt) || 64, 16, 256), sp = Math.max(0, +kv(c, 'ripSp', lt) || 0);
+            const sc = Math.max(0, +kv(c, 'rip', lt) || 0), sz = clamp(+kv(c, 'ripS', lt) || 64, 16 * Math.min(1, U), 256 * Math.max(1, U)), sp = Math.max(0, +kv(c, 'ripSp', lt) || 0);
             const ox = ((lt * sp * sz * 0.45) % sz + sz) % sz, oy = ((lt * sp * sz * 0.72) % sz + sz) % sz;
             sig += `r:${sc.toFixed(2)},${sz.toFixed(1)},${ox.toFixed(1)},${oy.toFixed(1)}|`;
             rpM.setAttribute('scale', sc.toFixed(2));
@@ -699,9 +700,9 @@ export class Engine {
           if (gdM && gdT) {
             const sc = Math.max(0, +kv(c, 'gDisp', lt) || 0), rate = clamp(+kv(c, 'gDispS', lt) || 12, 1, 30);
             const seed = 1 + (Math.floor(lt * rate) % 997);
-            const fy = (16 / h).toFixed(5);
+            const f0 = (16 / h * U).toFixed(5), fy = U === 1 ? f0 : String(+f0 / U); // o mesmo sorteio de faixas em qualquer tamanho
             sig += `g:${sc.toFixed(2)},${seed},${fy}|`;
-            gdT.setAttribute('baseFrequency', `0.00015 ${fy}`);
+            gdT.setAttribute('baseFrequency', `${0.00015 / U} ${fy}`);
             gdT.setAttribute('seed', String(seed));
             gdM.setAttribute('scale', (sc * 2).toFixed(2));
           }
@@ -732,12 +733,12 @@ export class Engine {
       if (A.k === 'wipe') { for (const n of S) R.add(n, 'wipe', isIn ? 100 : 0, isIn ? 0 : 100, at, d, isIn ? powOut(3) : powIn(3)); continue }
       const soft = powOut(4), F = ({
         fade: [{ opacity: 0 }, EF.linear], pop: [{ scale: 0 }, EF.back], quickPop: [{ scale: r.scale * .72 }, quickPopEase], zoom: [{ scale: r.scale * .6, opacity: 0 }, soft],
-        blurIn: [{ '--blur': 24, opacity: 0 }, powOut(3)],
+        blurIn: [{ '--blur': 24 * (c.p.u || 1), opacity: 0 }, powOut(3)],
         slideL: [{ x: r.x - W * .25, opacity: 0 }, soft], slideR: [{ x: r.x + W * .25, opacity: 0 }, soft],
         slideU: [{ y: r.y + H * .25, opacity: 0 }, soft], slideD: [{ y: r.y - H * .25, opacity: 0 }, soft],
         bounce: [{ y: r.y - H * .3 }, EF.bounce], spin: [{ rotation: r.rot - 180, scale: 0 }, soft],
         flipY: [{ rotationY: r.ry - 100, opacity: 0 }, soft], flipX: [{ rotationX: r.rx + 100, opacity: 0 }, soft],
-        depth: [{ z: r.z - 2400, opacity: 0 }, soft],
+        depth: [{ z: r.z - 2400 * (c.p.u || 1), opacity: 0 }, soft],
       } as Record<string, [Record<string, number>, Ease]>)[A.k];
       if (!F) continue;
       const RV: any = { opacity: r.op, scale: r.scale, x: r.x, y: r.y, rotation: r.rot, '--blur': r.blur, rotationX: r.rx, rotationY: r.ry, z: r.z }, f = isIn ? F[1] : flip(F[1]);
@@ -748,7 +749,7 @@ export class Engine {
     }
     // animações exclusivas de texto: entrada/saída por letra ou palavra, loop contínuo e ritmo por palavra
     if (tx && hasTextAnim(c)) {
-      const split = textSplitMode(c), inK = c.inA.k, outK = c.outA.k;
+      const U = c.p.u || 1, split = textSplitMode(c), inK = c.inA.k, outK = c.outA.k;
       const inD = Math.min(c.inA.d, c.dur), outD = Math.min(c.outA.d, c.dur);
       const inWhole = TEXT_WHOLE_IO.has(inK), outWhole = TEXT_WHOLE_IO.has(outK);
       const inWord = TEXT_WORD_IO.has(inK), outWord = TEXT_WORD_IO.has(outK);
@@ -777,11 +778,11 @@ export class Engine {
 
         for (const L of layers) {
           if (L.txt && (lp || inWhole || outWhole)) {
-            const dx = (lp?.dx || 0) + (wi?.dx || 0) + (wo?.dx || 0);
-            const dy = lp?.dy || 0, sc = lp?.s ?? 1, rot = lp?.rot || 0, skew = (wi?.skew || 0) + (wo?.skew || 0);
+            const dx = ((lp?.dx || 0) + (wi?.dx || 0) + (wo?.dx || 0)) * U;
+            const dy = (lp?.dy || 0) * U, sc = lp?.s ?? 1, rot = lp?.rot || 0, skew = (wi?.skew || 0) + (wo?.skew || 0);
             const op = (lp?.op ?? 1) * (wi?.op ?? 1) * (wo?.op ?? 1);
             const lsEm = (wi?.lsEm || 0) + (wo?.lsEm || 0);
-            const bl = (wi?.blur || 0) + (wo?.blur || 0);
+            const bl = ((wi?.blur || 0) + (wo?.blur || 0)) * U;
             const trs: string[] = [];
             if (Math.abs(dx) > .02 || Math.abs(dy) > .02) trs.push(`translate(${dx.toFixed(2)}px,${dy.toFixed(2)}px)`);
             if (Math.abs(rot) > .02) trs.push(`rotate(${rot.toFixed(2)}deg)`);
@@ -792,7 +793,7 @@ export class Engine {
             L.txt.style.letterSpacing = Math.abs(lsEm) > 1e-3 ? `calc(var(--ls,0)*1px + ${lsEm.toFixed(4)}em)` : '';
             const fs: string[] = [];
             if (bl > .05) fs.push(`blur(${bl.toFixed(2)}px)`);
-            if (L.front && lp && lp.glow > .2) fs.push(`drop-shadow(0 0 ${lp.glow.toFixed(1)}px ${neonCol})`);
+            if (L.front && lp && lp.glow > .2) fs.push(`drop-shadow(0 0 ${(lp.glow * U).toFixed(1)}px ${neonCol})`);
             if (L.front && lp && Math.abs(lp.hue) > .1) fs.push(`hue-rotate(${lp.hue.toFixed(1)}deg)`);
             L.txt.style.filter = fs.join(' ');
             if (L.bg) { L.bg.style.transform = L.txt.style.transform; L.bg.style.letterSpacing = L.txt.style.letterSpacing; L.bg.style.filter = bl > .05 ? `blur(${bl.toFixed(2)}px)` : '' }
@@ -816,7 +817,7 @@ export class Engine {
               const dy = (pi?.dy || 0) + (po?.dy || 0) + (wp?.dy || 0);
               const sc = (pi?.s ?? 1) * (po?.s ?? 1) * (wp?.s ?? 1);
               const rot = (pi?.rot || 0) + (po?.rot || 0);
-              const bl = (pi?.blur || 0) + (po?.blur || 0);
+              const bl = ((pi?.blur || 0) + (po?.blur || 0)) * U;
               const trs: string[] = [];
               if (Math.abs(dy) > 1e-3) trs.push(`translateY(${dy.toFixed(4)}em)`);
               if (Math.abs(rot) > .02) trs.push(`rotate(${rot.toFixed(2)}deg)`);
@@ -830,7 +831,7 @@ export class Engine {
                 el.style.background = wp.bg || '';
                 el.style.borderRadius = wp.bg ? '.14em' : '';
                 el.style.boxShadow = wp.bg ? `0 0 0 .14em ${wp.bg}` : wp.underline ? `inset 0 -.11em 0 0 ${wp.underline}` : '';
-                el.style.textShadow = wp.glow || '';
+                el.style.textShadow = (wp.glow && U !== 1 ? wp.glow.replace(/(\d+)px/g, (_, n) => +n * U + 'px') : wp.glow) || '';
               }
             }
           }
@@ -845,7 +846,7 @@ export class Engine {
               const dy = (pi?.dy || 0) + (po?.dy || 0) + (cl?.dy || 0);
               const sc = (pi?.s ?? 1) * (po?.s ?? 1) * (cl?.s ?? 1);
               const rot = (pi?.rot || 0) + (po?.rot || 0) + (cl?.rot || 0);
-              const bl = (pi?.blur || 0) + (po?.blur || 0);
+              const bl = ((pi?.blur || 0) + (po?.blur || 0)) * U;
               const trs: string[] = [];
               if (Math.abs(dy) > 1e-3) trs.push(`translateY(${dy.toFixed(4)}em)`);
               if (Math.abs(rot) > .02) trs.push(`rotate(${rot.toFixed(2)}deg)`);

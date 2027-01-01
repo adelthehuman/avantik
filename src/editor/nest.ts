@@ -119,5 +119,5 @@ export function makeNests(X: Ctx) {
   const root = () => top || P(), inCover = () => path[0]?.n === COVER_ID;
   /** abre a composição da capa, a partir da timeline principal */
   function openCover() { const R = whole(); if (path.length || !R.cover || !R.nests[COVER_ID]) return false; refitCover(R.nests[COVER_ID], R); top = R; path = [{ c: COVER_ID, n: COVER_ID }]; X.set(view(R, COVER_ID)); return true }
-  return { whole, root, inCover, openCover, seqs, load, snap, prune, open, close, trail, count, nest, unnest, detach, apart, length, room: () => level() + 1 <= NEST_MAX, depth: () => path.length };
+  return { whole, root, inCover, openCover, seqs, load, snap, prune, open, close, trail, count, nest, unnest, detach, apart, length, room: () => level() + 1 <= NEST_MAX, depth: () => path.length, /** qual aninhado está aberto */ openId: () => path[path.length - 1]?.n };
 }
