@@ -12,7 +12,7 @@ Cut a reel in minutes. Then go deeper: keyframes, parenting, nulls, 3D, masks, m
 
 ## Two editors, one timeline
 
-Claude can work inside your open project, through Avantik's built-in MCP server. Select a title, say "make it spin in faster", and watch it change live. It can cut across every track at once, change speed, animate, cut out the person, draw free shapes and masks, transcribe captions locally, import, save and export, and look at real frames to check its own work. Every AI edit shares your undo history: ⌘Z / Ctrl+Z takes it back.
+Any AI agent that speaks MCP, such as Claude, can work inside your open project, through Avantik's built-in MCP server. Select a title, say "make it spin in faster", and watch it change live. It can cut across every track at once, change speed, animate, cut out the person, draw free shapes and masks, transcribe captions locally, import, save and export, and look at real frames to check its own work. Every AI edit shares your undo history: ⌘Z / Ctrl+Z takes it back.
 
 Don't like AI? Cool. The connection is off until you turn it on, and Avantik is a complete editor on its own. The AI is the co-editor; you're the director.
 
@@ -113,7 +113,7 @@ Hardware encoding (NVIDIA NVENC, VAAPI, Intel QSV) and offline ONNX AI models (p
 - Import `.srt` and `.vtt`, export `.srt` and `.txt`
 
 **The app**
-- Claude connection (MCP), off until you turn it on
+- AI agent connection (MCP), off until you turn it on
 - Fast, parallel, hardware-encoded export
 - Autosave, version history and crash recovery
 - Brand kits with colors, fonts, caption style, logo and outro
@@ -140,7 +140,7 @@ These need the internet:
 - **The first use of Whisper captions** (and of the local AI models), to download the models once
 - **Online sound effects search** in the Sounds panel (Wikimedia Commons, Internet Archive, optional Freesound). Built-in starter sounds and anything you save offline work with no internet
 - **Google Fonts**, when a project uses one. Fonts installed on your computer or imported from a file work offline. The app also asks Google Fonts for its own interface font when it opens, and uses a system font if it can't get it
-- **The Claude connection**, which is optional and off by default
+- **The AI agent connection**, which is optional and off by default
 - **Reporting an error**, which opens a GitHub page in your browser, only when you ask
 
 ## Supported formats
@@ -178,14 +178,9 @@ The app also accepts these, with limits:
 - **Versions:** one video for each spreadsheet row
 - **Captions:** `.srt` or `.txt`
 
-## Coming next
-
-- 🤝 An AI co-editor panel inside the app, with shared presets
-- 🎙️ More local, token-free tools
-
 ## Your files are yours
 
-Avantik is free software and projects are open JSON. No account, no telemetry, no update that can lock you out of your own work. If you connect Claude, what it reads from your project, frames and captions included, goes to your own Claude account.
+Avantik is free software and projects are open JSON. No account, no telemetry, no update that can lock you out of your own work. If you connect an AI agent, what it reads from your project, frames and captions included, goes to the AI service you use with it.
 
 ## Build it
 
@@ -227,7 +222,7 @@ npm run pkg:linux      # builds both .deb and AppImage
 
 GitHub also builds the Windows and Linux packages on every change to `main`: open the latest run in [Actions](https://github.com/adelthehuman/avantik/actions/workflows/build.yml) and download the packages at the bottom of the page (you need to be signed in to GitHub). These are test builds. When a version is published, GitHub adds its Windows and Linux packages to [Releases](https://github.com/adelthehuman/avantik/releases).
 
-To connect Claude, open **File › Claude Connection…**, turn it on and copy the command it shows.
+To connect an AI agent, open **File › Claude Connection…** and turn it on. For Claude Code, copy the command it shows. For other MCP agents, use the `mcpServers` settings shown there for Claude Desktop, in the place your agent keeps its own.
 
 ## Local Whisper captions
 

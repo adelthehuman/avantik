@@ -12,7 +12,7 @@ Corte um reel em minutos. Depois vá mais fundo: keyframes, vínculos (parenting
 
 ## Dois editores, uma timeline
 
-O Claude pode trabalhar dentro do seu projeto aberto, pelo servidor MCP que já vem no Avantik. Selecione um título, diga "faça girar mais rápido na entrada" e veja mudar na hora. Ele corta em todas as pistas de uma vez, muda a velocidade, anima, recorta a pessoa, desenha formas livres e máscaras, transcreve legendas localmente, importa, salva e exporta, e olha quadros de verdade para conferir o próprio trabalho. Toda edição da IA entra no mesmo histórico que as suas: ⌘Z / Ctrl+Z desfaz.
+Qualquer agente de IA que use MCP, como o Claude, pode trabalhar dentro do seu projeto aberto, pelo servidor MCP que já vem no Avantik. Selecione um título, diga "faça girar mais rápido na entrada" e veja mudar na hora. Ele corta em todas as pistas de uma vez, muda a velocidade, anima, recorta a pessoa, desenha formas livres e máscaras, transcreve legendas localmente, importa, salva e exporta, e olha quadros de verdade para conferir o próprio trabalho. Toda edição da IA entra no mesmo histórico que as suas: ⌘Z / Ctrl+Z desfaz.
 
 Não gosta de IA? Sem problema. A conexão fica desligada até você ligar, e o Avantik é um editor completo sozinho. A IA é a coeditora; quem dirige é você.
 
@@ -113,7 +113,7 @@ A codificação por placa de vídeo (NVIDIA NVENC, VAAPI, Intel QSV) e os modelo
 - Importa `.srt` e `.vtt`, exporta `.srt` e `.txt`
 
 **O app**
-- Conexão com o Claude (MCP), desligada até você ligar
+- Conexão com agentes de IA (MCP), desligada até você ligar
 - Exportação rápida, em paralelo e com codificação por hardware
 - Salvamento automático, histórico de versões e recuperação depois de uma queda
 - Kits de marca com cores, fontes, estilo de legenda, logo e encerramento
@@ -140,7 +140,7 @@ Precisam de internet:
 - **O primeiro uso das legendas pelo Whisper** (e dos modelos de IA locais), para baixar os modelos uma única vez
 - **Busca online de efeitos sonoros** no painel Sons (Wikimedia Commons, Internet Archive e Freesound opcional). O pacote inicial e os sons salvos offline funcionam sem internet
 - **Google Fonts**, quando um projeto usa uma delas. Fontes instaladas no computador ou importadas de um arquivo funcionam sem internet. O app também pede ao Google Fonts a fonte da própria interface quando abre, e usa uma fonte do sistema se não conseguir
-- **A conexão com o Claude**, que é opcional e vem desligada
+- **A conexão com agentes de IA**, que é opcional e vem desligada
 - **Relatar um erro**, que abre uma página do GitHub no navegador, só quando você pede
 
 ## Formatos aceitos
@@ -178,14 +178,9 @@ O app também aceita estes, com limites:
 - **Versões:** um vídeo para cada linha da planilha
 - **Legendas:** `.srt` ou `.txt`
 
-## O que vem por aí
-
-- 🤝 Painel da IA coeditora dentro do app, com predefinições compartilhadas
-- 🎙️ Mais ferramentas locais, sem gastar tokens
-
 ## Seus arquivos são seus
 
-O Avantik é software livre, e os projetos são JSON aberto. Sem conta, sem telemetria, sem atualização que tranque você fora do próprio trabalho. Se você conectar o Claude, o que ele lê do projeto, inclusive quadros e legendas, vai para a sua conta do Claude.
+O Avantik é software livre, e os projetos são JSON aberto. Sem conta, sem telemetria, sem atualização que tranque você fora do próprio trabalho. Se você conectar um agente de IA, o que ele lê do projeto, inclusive quadros e legendas, vai para o serviço de IA que você usa com ele.
 
 ## Como compilar
 
@@ -227,7 +222,7 @@ npm run pkg:linux      # gera .deb e AppImage
 
 O GitHub também compila os pacotes para Windows e Linux a cada mudança na `main`: abra a execução mais recente em [Actions](https://github.com/adelthehuman/avantik/actions/workflows/build.yml) e baixe os pacotes no fim da página (é preciso estar conectado ao GitHub). São versões de teste. Quando uma versão é publicada, o GitHub põe os pacotes dela para Windows e Linux em [Releases](https://github.com/adelthehuman/avantik/releases).
 
-Para conectar o Claude, abra **File › Claude Connection…**, ligue e copie o comando que aparece.
+Para conectar um agente de IA, abra **File › Claude Connection…** e ligue. No Claude Code, copie o comando que aparece. Em outros agentes com MCP, use a configuração `mcpServers` que aparece ali para o Claude Desktop, no lugar em que o seu agente guarda a dele.
 
 ## Legendas locais pelo Whisper
 

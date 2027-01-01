@@ -1,6 +1,6 @@
 # Avantik
 
-Editor de vídeo e animação para Mac, Windows e Linux (Electron + TypeScript), com o objetivo de substituir o CapCut. Leia o `docs/MANUAL.md` para saber o que cada recurso faz. O `README.md` é a apresentação do projeto no GitHub, em inglês: só entra nele o que já funciona, e o que falta fica em "Coming next".
+Editor de vídeo e animação para Mac, Windows e Linux (Electron + TypeScript), com o objetivo de substituir o CapCut. Leia o `docs/MANUAL.md` para saber o que cada recurso faz. O `README.md` é a apresentação do projeto no GitHub, em inglês: só entra nele o que já funciona.
 
 ## Comandos
 
