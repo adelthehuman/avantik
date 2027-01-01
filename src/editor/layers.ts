@@ -1,5 +1,5 @@
 // Predefinições das camadas de efeitos. As miniaturas do menu são desenhadas pelo próprio motor: mudou aqui, rode `node tools/fx-thumbs.mjs`.
-/** nome e valores */
+/** nome e valores. Cada uma mora numa categoria de LAYER_CATS */
 export const LAYERS: Record<string, [string, Record<string, any>]> = {
   vazia: ['Blank adjustment', {}], desfoque: ['Blur', { blur: 18 }], pb: ['Black and white', { gray: 1, contrast: 1.15 }],
   quente: ['Warm', { fTemp: .6, sat: 1.1, contrast: 1.05 }], frio: ['Cool', { fTemp: -.6, sat: .95, contrast: 1.05 }],
@@ -16,6 +16,7 @@ export const LAYERS: Record<string, [string, Record<string, any>]> = {
   sepia: ['Sepia', { sepia: .85, contrast: 1.05, vig: .4 }],
   nitidez: ['Sharpen', { sharp: .8, contrast: 1.06 }],
   cyber: ['Cyberpunk', { sat: 1.6, contrast: 1.25, hue: -22, glow: .55, rgb: 8, scan: .3 }],
+  fritura: ['Deepfry', { sat: 2.8, contrast: 1.7, bright: 1.1, fTemp: .6, sharp: 1, post: .35, grain: .45, glow: .15, mos: 4 }],
   poster: ['Posterize', { post: .65, sat: 1.35, contrast: 1.2 }],
   mosaico: ['Mosaic', { mos: 40 }],
   halftone: ['Halftone', { ht: 1, htS: 12, htCol: 0 }],
@@ -27,8 +28,57 @@ export const LAYERS: Record<string, [string, Record<string, any>]> = {
   olhoPeixe: ['Fisheye lens', { bulge: .65, vig: .35 }],
   vortice: ['Vortex swirl', { swirl: .55, sat: 1.15 }],
   rasgo: ['Glitch tear', { gDisp: 48, gDispS: 14, rgb: 8, scan: .25 }],
+  suave: ['Soft focus', { glow: .3, blur: 1.2, bright: 1.04, contrast: .95 }],
+  tealOrange: ['Teal and orange', { contrast: 1.1, sat: 1.12, wLr: -.14, wLg: .02, wLb: .16, wHr: .16, wHg: .01, wHb: -.15 }],
+  branqueado: ['Bleach bypass', { sat: .42, contrast: 1.38, bright: 1.03, sharp: .25 }],
+  pastel: ['Pastel', { contrast: .82, bright: 1.1, sat: .88, wLr: .06, wLb: .08, wLy: .12 }],
+  vivido: ['Vivid', { sat: 1.45, contrast: 1.12 }],
+  noiteAzul: ['Day for night', { bright: .62, contrast: 1.15, sat: .6, fTemp: -.55, wLb: .22, wLr: -.1, vig: .5 }],
+  dourado: ['Golden hour', { fTemp: .5, sat: 1.15, bright: 1.05, glow: .3, wHr: .14, wHb: -.14 }],
+  polaroid: ['Instant photo', { contrast: .88, sat: .82, bright: 1.08, fTemp: .2, wLg: .05, wLb: .1, wLy: .16, vig: .3, grain: .12 }],
+  superOito: ['Home movie', { fgK: '8', fg: .5, fgW: 5, fTemp: .5, sat: 1.15, contrast: .95, leak: .45, leakS: 1.4, flk: .18, flkS: 8, vig: .45 }],
+  cinemaMudo: ['Silent film', { gray: 1, sepia: .35, contrast: 1.35, fgK: '16', fg: .7, fgW: 3, flk: .35, flkS: 12, vig: .8 }],
+  vazamento: ['Light leak', { leak: .85, leakS: 1 }],
+  flare: ['Anamorphic streaks', { glow: .45, hal: .5, halS: 60, halT: .8, halH: .9, contrast: 1.08, wLb: .1 }],
+  nevoa: ['Mist', { glow: .5, contrast: .78, bright: 1.1, sat: .8, blur: 1 }],
+  estrobo: ['Strobe', { flk: 1, flkS: 24, contrast: 1.2 }],
+  duoSunset: ['Sunset duotone', { gm: 1, gmK: 'sunset' }],
+  duoOcean: ['Ocean duotone', { gm: 1, gmK: 'ocean' }],
+  duoBerry: ['Berry and mint', { gm: 1, gmK: 'berry', contrast: 1.15 }],
+  duoGold: ['Black and gold', { gm: 1, gmK: 'gold', contrast: 1.15 }],
+  blueprint: ['Blueprint', { gm: 1, gmK: 'blueprint', contrast: 1.1 }],
+  quartoVermelho: ['Red room', { gm: 1, gmK: 'red', contrast: 1.2, vig: .5 }],
+  contornoNeon: ['Neon outlines', { edge: 1, edK: 'neon', sat: 1.6, contrast: 1.15 }],
+  nanquim: ['Ink drawing', { edge: 1, edK: 'ink' }],
+  quadrinhos: ['Comic book', { post: .7, sat: 1.5, contrast: 1.25, edge: .25, edK: 'ink', ht: .25, htS: 8, htCol: 1 }],
+  noturna: ['Night vision', { gm: 1, gmK: 'night', bright: 1.25, grain: .4, scan: .35, vig: .75 }],
+  termica: ['Thermal camera', { gm: 1, gmK: 'thermal', contrast: 1.2, blur: 2 }],
+  cameraSeg: ['Security camera', { gray: .85, contrast: 1.15, scan: .6, grain: .35, sharp: .6, bulge: .18, vig: .5 }],
+  sinalRuim: ['Bad signal', { gDisp: 90, gDispS: 20, rgb: 18, scan: .5, grain: .4, sat: .7 }],
+  pixel: ['8-bit pixels', { mos: 16, post: .6, sat: 1.35 }],
+  tuboTV: ['CRT TV', { scan: .85, rgb: 3, glow: .35, bulge: .25, vig: .55, contrast: 1.12 }],
+  ondas: ['Waves', { rip: 42, ripS: 150, ripSp: 2 }],
+  espelhoDagua: ['Melting', { disp: 90, dispS: 260, dispSp: 1 }],
+  beliscao: ['Pinch', { bulge: -.6 }],
+  velocidadeH: ['Speed blur, sideways', { blX: 36 }],
+  velocidadeV: ['Speed blur, vertical', { blY: 36 }],
+  terremoto: ['Earthquake', { skOn: true, skI: 46, skS: 14, skR: 2.5, skMb: true }],
+  camMao: ['Handheld camera', { skOn: true, skI: 9, skS: 2, skR: .6, skSm: .9 }],
+  impacto: ['Impact', { skOn: true, skI: 30, skS: 18, rgb: 16, blX: 6, contrast: 1.15 }],
 };
+/** as categorias do menu Effects e do seletor de preset, na ordem em que aparecem */
+export const LAYER_CATS: [string, string[]][] = [
+  ['Basics', ['vazia', 'desfoque', 'suave', 'nitidez', 'vinheta', 'mosaico', 'barras']],
+  ['Color and mood', ['pb', 'quente', 'frio', 'vivido', 'tealOrange', 'dourado', 'cinema', 'branqueado', 'pastel', 'noiteAzul', 'noir', 'sepia']],
+  ['Film and retro', ['filme8', 'filme16', 'filme35', 'grao', 'antigo', 'superOito', 'cinemaMudo', 'polaroid', 'vhs', 'tuboTV']],
+  ['Light', ['brilho', 'halacao', 'vazamento', 'flare', 'sonho', 'nevoa', 'neon', 'cintilar', 'estrobo']],
+  ['Duotone', ['duoSunset', 'duoOcean', 'duoBerry', 'duoGold', 'blueprint', 'quartoVermelho']],
+  ['Art', ['poster', 'halftone', 'halftoneC', 'quadrinhos', 'contornoNeon', 'nanquim', 'negativo']],
+  ['Glitch and screens', ['rgb', 'rasgo', 'sinalRuim', 'pixel', 'fritura', 'cyber', 'noturna', 'termica', 'cameraSeg']],
+  ['Distortion', ['calor', 'agua', 'ondas', 'espelhoDagua', 'olhoPeixe', 'beliscao', 'vortice']],
+  ['Motion', ['tremor', 'camMao', 'terremoto', 'impacto', 'velocidadeH', 'velocidadeV']],
+];
 /** as que se mexem: a miniatura toca com o mouse em cima. Nas outras, o mouse mostra a imagem sem o efeito */
-export const MOVING = new Set(['filme8', 'filme16', 'filme35', 'antigo', 'cinema', 'grao', 'tremor', 'cintilar', 'vhs', 'noir', 'calor', 'agua', 'rasgo']);
+export const MOVING = new Set(['filme8', 'filme16', 'filme35', 'antigo', 'cinema', 'grao', 'tremor', 'cintilar', 'vhs', 'noir', 'calor', 'agua', 'rasgo', 'superOito', 'cinemaMudo', 'polaroid', 'vazamento', 'estrobo', 'noturna', 'cameraSeg', 'sinalRuim', 'fritura', 'ondas', 'espelhoDagua', 'terremoto', 'camMao', 'impacto']);
 /** quadros de cada miniatura que se mexe, lado a lado no arquivo */
 export const THUMB_FRAMES = 12;

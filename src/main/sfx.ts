@@ -58,7 +58,7 @@ export const SFX_CATEGORIES: [SfxCategory, string][] = [
   ['cartoon', 'Cartoon'],
 ];
 
-const UA = 'Avantik/0.15.1 (https://github.com/adelthehuman/avantik; sound-effects-browser)';
+const UA = 'Avantik/1.0.0 (https://github.com/adelthehuman/avantik; sound-effects-browser)';
 const SEARCH_TIMEOUT = 9000;
 const DOWNLOAD_TIMEOUT = 18000;
 const MAX_BYTES = 25 * 1024 * 1024; // 25 MB

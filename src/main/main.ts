@@ -1,5 +1,5 @@
 // Processo principal do Electron: janela, menus, diálogos de arquivo e exportação de vídeo.
-import { app, BrowserWindow, Menu, clipboard, dialog, shell, systemPreferences, NativeImage } from 'electron';
+import { app, BrowserWindow, Menu, clipboard, dialog, screen, shell, systemPreferences, NativeImage } from 'electron';
 import { createHash } from 'node:crypto';
 import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -13,7 +13,7 @@ import { heardDir, initWhisper, whisperParts, removeWhisper } from './whisper';
 import { PT } from '../i18n/pt';
 import { voices, forPreview, heard, cleanVoices, emptyVoices, voiceDir, speechReady, speechVoices } from './voice';
 import { initLibrary } from './library';
-import { FFMPEG, ffError, softFFmpeg, proxyH264, winVideoArgs, probe, playable, poster, thumbs, image, cleanCache, emptyCache, Frames, Pipe, pcm, syncPcm, loudness, stereo, tempo, track, sound, readAt, hdrLut } from './media';
+import { FFMPEG, ffError, softFFmpeg, proxyH264, winVideoArgs, probe, playable, poster, thumbs, image, cleanCache, emptyCache, av1Chip, chipIn, Frames, Pipe, pcm, syncPcm, loudness, stereo, tempo, track, sound, readAt, hdrLut } from './media';
 import { emptyModels, modelsDir } from './models';
 import { cancelStab, lockVideo, stabVideo } from './stab';
 import { masterFile, Mastered } from './master';
@@ -23,6 +23,7 @@ import { buildMatte, cancelMatte, cleanMattes, emptyMattes, matteFrame, matteInf
 import { findUses, rescue, stuck, type OpenNow } from './shared';
 import { buildFlow, cancelFlow, cleanFlows, emptyFlows, flowDir, flowReady, FlowAsset } from './flow';
 import { audioCrossfades, channelPanFilter, fxTail, needsFx, upGain } from '../engine/audio';
+import { directRuns, Run, Src } from '../engine/direct';
 import { alignAll, cleanName, flat, hasRamp, holdLt, liveSpan, marked, normProject, rate, span, srcAt, total as duration } from '../engine/model';
 import { isGraded } from '../engine/grade';
 import { addItem, dropItem, kitDir, listKits, readItem, saveKit, type KitIn, type Role } from '../library/brand';
@@ -53,6 +54,26 @@ let cancelExport = false;
 /** a janela só fecha de verdade depois que o editor confirma, para poder perguntar pelo projeto não salvo */
 let allowClose = false;
 
+/** a janela da prévia (popout.ts). O conteúdo é da página do editor; aqui ficam o lugar, que é lembrado, e quem está na frente */
+let prev: BrowserWindow | null = null;
+function popWindow(w: BrowserWindow) {
+  const file = path.join(app.getPath('userData'), 'preview-window.json');
+  w.webContents.setWindowOpenHandler(({ frameName, url }) => {
+    if (frameName !== 'preview' || url !== 'about:blank') return { action: 'deny' };
+    let b: Partial<Electron.Rectangle> = { width: 720, height: 560 };
+    // num monitor que foi desligado a janela nasceria fora da tela
+    try { const q = JSON.parse(fs.readFileSync(file, 'utf8')), a = screen.getDisplayMatching(q).workArea; if (q.width >= 240 && q.height >= 200 && q.x < a.x + a.width - 80 && q.x + q.width > a.x + 80 && q.y >= a.y - 8 && q.y < a.y + a.height - 60) b = { x: q.x, y: q.y, width: q.width, height: q.height } } catch { /* primeira vez */ }
+    return { action: 'allow', overrideBrowserWindowOptions: { ...b, minWidth: 240, minHeight: 200, backgroundColor: '#171719', title: NAME, autoHideMenuBar: true, icon: path.join(DIST, 'icon.png'), show: !process.env.EDITOR_TEST, webPreferences: { preload: undefined, contextIsolation: true, sandbox: false, offscreen: false, backgroundThrottling: false } } };
+  });
+  w.webContents.on('did-create-window', (p, { frameName }) => {
+    if (frameName !== 'preview') return; prev = p; let T: NodeJS.Timeout; const keep = () => { clearTimeout(T); T = setTimeout(() => { if (!p.isDestroyed() && !p.isFullScreen() && !p.isMinimized()) try { fs.writeFileSync(file, JSON.stringify(p.getBounds())) } catch (e) { note(e, 'APP-008') } }, 400) };
+    p.on('move', keep); p.on('resize', keep); p.on('closed', () => { clearTimeout(T); if (prev === p) prev = null }); p.webContents.on('will-navigate', e => e.preventDefault()); p.setAlwaysOnTop(true, 'floating');
+  });
+  w.on('closed', () => { if (prev && !prev.isDestroyed()) prev.destroy() });
+}
+// flutua sobre a janela principal, mas não sobre os outros apps
+app.on('browser-window-focus', () => { if (prev && !prev.isDestroyed()) prev.setAlwaysOnTop(true, 'floating') });
+app.on('browser-window-blur', () => setTimeout(() => { if (prev && !prev.isDestroyed() && !BrowserWindow.getFocusedWindow()) prev.setAlwaysOnTop(false) }, 50));
 function createWindow() {
   win = new BrowserWindow({
     width: 1480, height: 920, minWidth: 900, minHeight: 600, backgroundColor: '#171719', title: 'Avantik',
@@ -60,6 +81,7 @@ function createWindow() {
     show: !process.env.EDITOR_TEST, // testes automáticos rodam sem aparecer na tela
     webPreferences: { preload: path.join(DIST, 'preload.js'), contextIsolation: true, sandbox: false, offscreen: !!process.env.EDITOR_TEST },
   });
+  popWindow(win);
   win.loadFile(path.join(DIST, 'editor.html'));
   // a lista de fontes do sistema só é liberada com um gesto do usuário; daqui ela conta como gesto
   win.webContents.on('did-finish-load', () => { win?.webContents.executeJavaScript('window.__fonts && window.__fonts()', true).catch(e => note(e, 'APP-006')) });
@@ -146,7 +168,7 @@ function buildMenu() {
       { label: 'Nest Clips', accelerator: 'Alt+G', click: () => send('nest') },
       { label: 'Unnest', accelerator: 'Alt+Shift+G', click: () => send('unnest') },
     ] },
-    { label: 'View', submenu: [{ label: 'Multicam', click: () => send('camsView') }, { label: 'Motion Path', click: () => send('motionPath') }, { label: 'Captions', accelerator: 'Shift+CmdOrCtrl+T', click: () => send('captions') }, { label: 'Transcript', click: () => send('transcript') }, { label: 'Sound Effects', click: () => send('sfx') }, { label: 'Brand Kits', click: () => send('brand') }, { label: 'Video Scopes', click: () => send('scopes') }, { type: 'separator' }, { role: 'reload' }, { role: 'toggleDevTools' }, { type: 'separator' }, { role: 'togglefullscreen' }] },
+    { label: 'View', submenu: [{ label: 'Multicam', click: () => send('camsView') }, { label: 'Motion Path', click: () => send('motionPath') }, { label: 'Captions', accelerator: 'Shift+CmdOrCtrl+T', click: () => send('captions') }, { label: 'Transcript', click: () => send('transcript') }, { label: 'Sound Effects', click: () => send('sfx') }, { label: 'Brand Kits', click: () => send('brand') }, { label: 'Cover', click: () => send('cover') }, { label: 'Preview in Separate Window', click: () => send('popout') }, { label: 'Video Scopes', click: () => send('scopes') }, { type: 'separator' }, { role: 'reload' }, { role: 'toggleDevTools' }, { type: 'separator' }, { role: 'togglefullscreen' }] },
     mac ? { role: 'windowMenu', submenu: [{ role: 'minimize' }, { role: 'zoom' }, { type: 'separator' }, { role: 'front' }] } : { label: 'Window', submenu: [{ role: 'minimize' }, { role: 'close' }] },
     { role: 'help', label: 'Help', submenu: [...(mac ? [] : [{ label: 'About ' + NAME, click: () => send('about') } as Electron.MenuItemConstructorOptions, { type: 'separator' } as Electron.MenuItemConstructorOptions]), { label: 'Report a Bug…', click: () => send('report') }, { label: 'Show Log Files', click: () => showLogs().catch(e => note(e, 'APP-007')) }] },
   ];
@@ -178,11 +200,11 @@ handle('unpackProject', 'PRJ-015', async (_e, p: string) => {
 });
 handle('trashPackage', 'PRJ-016', async (_e, p: string) => { if (!unpacked.has(p) || !fs.existsSync(p)) throw new AvantikError('PRJ-001'); hide([p]); await shell.trashItem(p); unpacked.delete(p) });
 /** captura o palco já composto (vídeo, LUT, camadas de ajuste e texto) reduzido para os escopos ao vivo */
-handle('captureStage', 'APP-005', async (e, rect: { x: number; y: number; width: number; height: number }, maxW = 320) => {
-  const x = Math.max(0, Math.round(rect?.x || 0)), y = Math.max(0, Math.round(rect?.y || 0));
+handle('captureStage', 'APP-005', async (e, rect: { x: number; y: number; width: number; height: number }, maxW = 320, apart = false) => {
+  const from = apart && prev && !prev.isDestroyed() ? prev.webContents : e.sender, x = Math.max(0, Math.round(rect?.x || 0)), y = Math.max(0, Math.round(rect?.y || 0));
   const w = Math.max(0, Math.round(rect?.width || 0)), h = Math.max(0, Math.round(rect?.height || 0));
   if (w < 8 || h < 8) return null;
-  const img = await e.sender.capturePage({ x, y, width: w, height: h });
+  const img = await from.capturePage({ x, y, width: w, height: h });
   const sz = img.getSize();
   if (sz.width < 2 || sz.height < 2) return null;
   const tw = Math.min(Math.max(64, Math.round(maxW)), sz.width);
@@ -352,7 +374,7 @@ handle('projectThumb', 'EXP-003', (_e, p: string) => {
   const job = thumbLine.then(async () => {
     if (!fs.existsSync(listed(p))) return null; const name = `${thumbKey(p)}-${Math.round(fs.statSync(p).mtimeMs)}.jpg`, out = path.join(thumbDir(), name); if (fs.existsSync(out)) return out;
     if (isAvntk(p) && !avntkReady(p, userDir('Packages'))) return null;
-    const P = normProject(JSON.parse(readProjAny(p)!.text)), im = await stillOf(JSON.stringify(P), Math.min(5, duration(flat(P)) / 4), 480);
+    const P = normProject(JSON.parse(readProjAny(p)!.text)), im = await stillOf(...faceOf(P), 480);
     fs.mkdirSync(thumbDir(), { recursive: true }); fs.writeFileSync(out, im); dropThumbs(p, name); return out;
   });
   thumbLine = job.catch(() => { }); return job; // o erro vai para quem pediu; a fila segue
@@ -462,7 +484,7 @@ handle('versionThumb', 'EXP-003', (_e, file: string, id: string) => {
   const job = thumbLine.then(async () => {
     const out = versionThumb(file, id); if (fs.existsSync(out)) return out; const J = JSON.parse(readVersion(file, id)), Q = J.proj || J;
     for (const m of [...Object.values<any>(Q.media || {}), ...Object.values<any>(Q.luts || {}), ...(Q.fonts || [])]) { const n = m?.path && beside(file, m.path); if (n) { m.path = n; delete m.url } }
-    const P = normProject(J), im = await stillOf(JSON.stringify(P), Math.min(5, duration(flat(P)) / 4), 240); fs.writeFileSync(out, im); return out;
+    const P = normProject(J), im = await stillOf(...faceOf(P), 240); fs.writeFileSync(out, im); return out;
   });
   thumbLine = job.catch(() => { }); return job;
 }, true);
@@ -748,7 +770,7 @@ handle('exportVideo', 'EXP-002', async (e, json: string, out: string, opts: Expo
   return renderVideo(json, out, opts, (f, n) => e.sender.send('exportProgress', f, n));
 });
 handle('measureMix', 'AUD-012', (_e, json: string) => { cancelExport = false; return renderVideo(json, '', { mixOnly: true, jobs: 1 }, () => { }) });
-handle('extractFrame', 'EXP-003', async (_e, json: string, at: number, projFile: string | null) => extractFramePng(json, at, projFile));
+handle('extractFrame', 'EXP-003', async (_e, json: string, at: number, projFile: string | null, name?: string) => extractFramePng(json, at, projFile, name));
 
 // ---------- renderização quadro a quadro ----------
 export interface ExportOpts {
@@ -810,17 +832,29 @@ export async function renderVideo(json: string, out: string, opts: ExportOpts, p
   // quantas janelas ao mesmo tempo: pelos núcleos, pela memória e pelo tamanho do quadro
   const cores = os.cpus().length, big = W * H > 4.5e6;
   const K = Math.max(1, Math.min(opts.jobs || Math.min(big ? 2 : 4, Math.floor(cores / 2), Math.floor(os.totalmem() / 3e9)), Math.ceil(total / (fps * 1.5))));
-  const len = Math.max(Math.ceil(fps * 2), Math.ceil(total / (K * 4))), parts: [number, number][] = [];
-  if (K === 1) parts.push([n0, n1]); else for (let a = n0; a < n1; a += len) parts.push([a, Math.min(n1, a + len)]);
-  if (parts.length > 1 && parts[parts.length - 1][1] - parts[parts.length - 1][0] < fps) { const l = parts.pop()!; parts[parts.length - 1][1] = l[1] }
+  const len = Math.max(Math.ceil(fps * 2), Math.ceil(total / (K * 4)));
+  /** um pedaço do vídeo, num arquivo só. `run`: vai direto do decodificador ao codificador (direct.ts) */
+  interface Part { a: number; b: number; run?: Run; /** outros pedaços tomaram o lugar deste */ off?: boolean; /** já está no arquivo */ made?: boolean }
+  const parts: Part[] = [], split = (a: number, b: number) => {
+    if (b <= a) return; const from = parts.length;
+    if (K === 1) parts.push({ a, b }); else for (let x = a; x < b; x += len) parts.push({ a: x, b: Math.min(b, x + len) });
+    const last = parts[parts.length - 1]; if (parts.length - from > 1 && last.b - last.a < fps) { parts.pop(); parts[parts.length - 1].b = last.b }
+  };
+  // só no Mac, onde foi conferido. AVANTIK_DIRECT=0 desliga, para comparar os dois caminhos
+  const srcs = new Map<string, Src>(), direct = process.platform === 'darwin' && !opts.still && !opts.mixOnly && !transparent && opts.row === undefined && process.env.AVANTIK_DIRECT !== '0' && !process.env.EDITOR_CRC && !process.env.EDITOR_RAW;
+  if (direct) for (const id of new Set<string>(vids.map((c: any) => c.media))) await probe(P.media[id].path).then(v => srcs.set(id, v), () => { }); // ilegível: a página mostra o erro com o nome do arquivo
+  let at0 = n0; for (const run of direct ? directRuns(P, n0, n1, fps, W, H, m => srcs.get(m) || null, { min: Math.ceil(fps), items: process.env.AVANTIK_DIRECT !== 'video' }) : []) {
+    split(at0, run.a); for (let x = run.a; x < run.b;) { const y = run.b - x < fps * 45 ? run.b : x + Math.ceil(fps * 30); parts.push({ a: x, b: y, run }); x = y } at0 = run.b;
+  }
+  split(at0, n1);
 
   const dir = path.join(app.getPath('temp'), `export-${process.pid}-${++exportN}`); fs.mkdirSync(dir, { recursive: true });
   const procs = new Set<{ kill: (s?: any) => any }>(), wins: BrowserWindow[] = [];
   let stop = false, done = 0, sent = 0, mastered: Mastered | undefined;
   const halted = () => stop || (cancelExport && !opts.still);
   const chip = !!opts.hw || !softFFmpeg(); // sem x264 e x265 por perto, o chip faz o trabalho
-  const ffmpeg = (args: string[], code: 'EXP-005' | 'AUD-005') => {
-    const proc = spawn(FFMPEG, ['-y', '-v', 'error', ...args], { windowsHide: process.platform === 'win32' }), st = { proc, err: '', dead: false, closed: null as unknown as Promise<void> }; procs.add(proc);
+  const ffmpeg = (args: string[], code: 'EXP-002' | 'EXP-005' | 'AUD-005', bin = FFMPEG) => {
+    const proc = spawn(bin, ['-y', '-v', 'error', ...args], { windowsHide: process.platform === 'win32' }), st = { proc, err: '', dead: false, closed: null as unknown as Promise<void> }; procs.add(proc);
     proc.stderr!.on('data', d => st.err += d); proc.stdin!.on('error', () => { }); // aqui só o cano fechado: o erro de verdade chega pelo stderr
     st.closed = new Promise<void>((res, rej) => { const end = (c: number) => { st.dead = true; procs.delete(proc); if (c && !halted()) rej(ffError(st.err, code)); else res() }; proc.on('error', e => { st.err += e.message; end(1) }); proc.on('close', c => end(c ?? 1)) });
     st.closed.catch(() => { }); return st; // quem espera por closed recebe o erro
@@ -837,7 +871,7 @@ export async function renderVideo(json: string, out: string, opts: ExportOpts, p
     encBin = wv ? wv.bin : null;
   } else {
     venc = pro ? ['-c:v', 'prores_ks', '-profile:v', codec === 'prores4444' ? '4444' : q === 'baixa' ? 'lt' : q === 'media' ? 'standard' : 'hq', '-vendor', 'apl0']
-      : chip ? ['-c:v', codec + '_videotoolbox', '-q:v', String(VTQ[q])]
+      : chip ? ['-c:v', codec + '_videotoolbox', '-q:v', String(VTQ[q]), ...(codec === 'hevc' ? ['-prio_speed', '1'] : [])] // no HEVC, 1,7 vez mais rápido pelo mesmo tamanho e até 0,6 dB a menos; no H.264 não muda nada
         : ['-c:v', codec === 'hevc' ? 'libx265' : 'libx264', '-crf', String(CRF[codec][q]), '-preset', q === 'maxima' ? 'slow' : 'medium', ...(codec === 'hevc' ? ['-x265-params', 'log-level=error'] : [])];
     if (codec === 'hevc') venc.push('-tag:v', 'hvc1');
     encBin = pro || chip ? FFMPEG : softFFmpeg();
@@ -853,21 +887,43 @@ export async function renderVideo(json: string, out: string, opts: ExportOpts, p
   const page = async (wc: Electron.WebContents, js: string) => unwrap(await alive(wc, wc.executeJavaScript(js)));
   let warn: string[] = [];
   /** janela escondida com o projeto montado */
-  const openStage = async () => {
+  // o projeto só com o que pode ir por cima do vídeo no caminho direto
+  const loose = JSON.stringify({ ...src, cover: undefined, nests: {}, clips: src.clips.filter((c: any) => !['video', 'audio', 'nest', 'fx', 'null'].includes(c.type)) });
+  const openStage = async (over = false) => {
     const rw = new BrowserWindow({
       show: false, width: W, height: H, useContentSize: true, frame: false, enableLargerThanScreen: true,
-      transparent, backgroundColor: transparent ? '#00000000' : '#000000',
+      transparent: transparent || over, backgroundColor: transparent || over ? '#00000000' : '#000000',
       webPreferences: { preload: path.join(DIST, 'preload.js'), offscreen: true, contextIsolation: true, sandbox: false, backgroundThrottling: false },
     });
     wins.push(rw); rw.setContentSize(W, H + 4); // 4 linhas a mais embaixo: o marcador de quadro, cortado fora do vídeo
     rw.webContents.setFrameRate(240); // o relógio não segura a exportação: quem garante o quadro certo é o marcador
-    try { await rw.loadFile(path.join(DIST, 'render.html')); warn = await page(rw.webContents, `window.__init(${JSON.stringify(json)}, ${opts.row ?? 'undefined'}, ${transparent}, ${W / P.W}, ${H / P.H}, ${fps})`) }
+    try { await rw.loadFile(path.join(DIST, 'render.html')); const bad = await page(rw.webContents, `window.__init(${JSON.stringify(over ? loose : json)}, ${opts.row ?? 'undefined'}, ${transparent || over}, ${W / P.W}, ${H / P.H}, ${fps})`); if (!over) warn = bad }
     catch (e) { throw AvantikError.from(e, 'EXP-008') }
     return rw;
   };
+  /**
+   * Espera a imagem que mostra o marcador `want`: a captura pode chegar com a de um instante antes.
+   * Ler só a linha do marcador evita copiar o quadro inteiro das que não servem.
+   */
+  const catchFrame = (wc: Electron.WebContents, want: number) => {
+    let im: NativeImage | undefined, tell: (() => void) | null = null, nudge: NodeJS.Timeout | undefined, late: NodeJS.Timeout | undefined;
+    const see = (_e: unknown, _d: unknown, shot: NativeImage) => {
+      if (im) return; const s = shot.getSize(), z = s.width / W, row = shot.crop({ x: 0, y: Math.floor((H + 2) * z), width: Math.ceil(64 * z), height: 1 }).toBitmap(); let n = 0;
+      for (let q = 0; q < 16; q++) if (row[Math.floor((q * 4 + 2) * z) * 4 + 1] > 127) n |= 1 << q;
+      if (n === want) { im = shot; tell?.() }
+    };
+    wc.on('paint', see);
+    return {
+      got: () => new Promise<NativeImage | undefined>(res => {
+        if (im) { res(im); return } tell = () => res(im); late = setTimeout(() => res(undefined), 30000);
+        nudge = setInterval(() => { if (!wc.isDestroyed()) wc.invalidate() }, 100); // nada mudou na tela, ou a imagem se perdeu
+      }),
+      stop: () => { clearInterval(nudge); clearTimeout(late); if (!wc.isDestroyed()) wc.off('paint', see) },
+    };
+  };
   /** desenha e codifica os quadros [a, b) */
   const renderPart = async (rw: BrowserWindow, idx: number) => {
-    const [a, b] = parts[idx], w0 = Math.max(0, a - WARM), wc = rw.webContents, wcId = wc.id;
+    const { a, b } = parts[idx], w0 = Math.max(0, a - WARM), wc = rw.webContents, wcId = wc.id;
     // cada clipe de vídeo tem o seu leitor, aberto pouco antes de o clipe entrar e fechado quando sai
     const readers = new Map<string, Promise<{ R: Frames; I: Awaited<ReturnType<typeof probe>>; fl: FlowAsset | null }>>(), winOf = (c: any) => liveSpan(P, c);
     const firstOf = (c: any) => { const [sa, sb] = span(c), f0 = Math.ceil(sa * fps - 1e-4), fLast = Math.max(f0, Math.ceil(sb * fps - 1e-4) - 1); return Math.min(Math.max(w0, f0), fLast) };
@@ -878,11 +934,11 @@ export async function renderVideo(json: string, out: string, opts: ExportOpts, p
         const useFlow = (process.platform === 'darwin' || process.platform === 'win32' || process.platform === 'linux') && c.type === 'video' && !!c.p?.optFlow && (rate(c) < 1 - 1e-3 || hasRamp(c));
         const fl = useFlow ? await buildFlow(orig, c.srcIn || 0, srcAt(c, c.dur)) : null;
         const file = fl ? fl.path : orig, off = fl ? fl.t0 : 0;
-        const info = await probe(file), mx = (p: string) => Math.max(c.p[p], ...(c.kf?.[p] || []).map((k: any) => k.v)), startF = firstOf(c), left = Math.max(1 / fps, Math.min(span(c)[1], b / fps) - startF / fps);
+        const info = await probe(file), chipDec = await av1Chip(file, info), mx = (p: string) => Math.max(c.p[p], ...(c.kf?.[p] || []).map((k: any) => k.v)), startF = firstOf(c), left = Math.max(1 / fps, Math.min(span(c)[1], b / fps) - startF / fps);
         const startLt = Math.max(0, startF / fps - c.start), endLt = Math.min(c.dur, Math.max(startLt + 1 / fps, Math.min(span(c)[1], b / fps) - c.start));
         const reader = c.p.freeze
-          ? new Frames(file, info, { raw: isGraded(c), speed: 1, at: Math.max(0, +c.p.freezeT || 0), dur: 2 / fps, fps, scale: Math.max(mx('w') / info.w, mx('h') / info.h) * Math.max(1, mx('pnZ') || 1) * maxScale(P, c) * k })
-          : new Frames(file, info, { raw: isGraded(c), speed: rate(c), at: Math.max(0, srcAt(c, startLt) - off), dur: left, fps, scale: Math.max(mx('w') / info.w, mx('h') / info.h) * Math.max(1, mx('pnZ') || 1) * maxScale(P, c) * k, ...(hasRamp(c) ? { ramp: { srcEnd: Math.max(0, srcAt(c, endLt) - off) } } : {}) });
+          ? new Frames(file, info, { chip: chipDec, raw: isGraded(c), speed: 1, at: Math.max(0, +c.p.freezeT || 0), dur: 2 / fps, fps, scale: Math.max(mx('w') / info.w, mx('h') / info.h) * Math.max(1, mx('pnZ') || 1) * maxScale(P, c) * k })
+          : new Frames(file, info, { chip: chipDec, raw: isGraded(c), speed: rate(c), at: Math.max(0, srcAt(c, startLt) - off), dur: left, fps, scale: Math.max(mx('w') / info.w, mx('h') / info.h) * Math.max(1, mx('pnZ') || 1) * maxScale(P, c) * k, ...(hasRamp(c) ? { ramp: { srcEnd: Math.max(0, srcAt(c, endLt) - off) } } : {}) });
         return { R: reader, I: info, fl };
       })(); R.catch(() => { }) /* aberto antes da hora: quem pede o quadro recebe o erro */; readers.set(c.id, R); return R;
     };
@@ -901,20 +957,14 @@ export async function renderVideo(json: string, out: string, opts: ExportOpts, p
       for (let i = w0; i < b; i++) {
         if (halted() || ff.code !== null) break;
         for (const c of vids) { const w = winOf(c), f = Math.ceil(w[0] * fps - 1e-4); if (f < b && i >= f - 15 && i / fps < w[1]) open(c) }
-        await page(wc, `window.__seek(${i / fps}, ${i})`);
+        // escuta antes de pedir o quadro: ele sai uma vez só da placa de vídeo, sem redesenhos pedidos à toa
+        const shot = i < a ? null : catchFrame(wc, i % 65535 + 1);
+        try { await page(wc, `window.__seek(${i / fps}, ${i}, ${i + 1 < b ? (i + 1) / fps : -1})`) } catch (e) { shot?.stop(); throw e }
         for (const [id, R] of readers) { const c = byId.get(id); if (i / fps >= winOf(c)[1]) { R.then(r => r.R.close(), () => { }); readers.delete(id) } }
-        if (i < a) continue;
-        // a captura pode chegar com a imagem de um instante antes: só vale quando o marcador mostra este quadro
-        let im: NativeImage | undefined, d!: Buffer, ok = false;
-        for (const t0 = Date.now(); !ok && Date.now() - t0 < 30000;) {
-          if (im) await new Promise(r => setTimeout(r, 2));
-          const shot = im = await alive(wc, new Promise<NativeImage | undefined>(res => { const T = setTimeout(() => res(undefined), 30000); wc.once('paint', (_e, _d, im) => { clearTimeout(T); res(im) }); wc.invalidate() })); if (!shot) break; d = shot.toBitmap();
-          const s = shot.getSize(), z = s.width / W, y = Math.floor((H + 2) * z); let n = 0;
-          for (let q = 0; q < 16; q++) if (d[(y * s.width + Math.floor((q * 4 + 2) * z)) * 4 + 1] > 127) n |= 1 << q;
-          ok = n === i % 65535 + 1;
-        }
-        if (!ok || !im) throw new AvantikError('EXP-003', `frame ${i + 1} of ${N}`);
-        const s = im.getSize(), z = s.width / W;
+        if (!shot) continue;
+        let im: NativeImage | undefined; try { im = await alive(wc, shot.got()) } finally { shot.stop() }
+        if (!im) throw new AvantikError('EXP-003', `frame ${i + 1} of ${N}`);
+        let d = im.toBitmap(); const s = im.getSize(), z = s.width / W;
         if (z === 1) d = d.subarray(0, W * H * 4); else { im = im.crop({ x: 0, y: 0, width: s.width, height: Math.round(H * z) }); d = im.toBitmap() }
         if (d.length !== W * H * 4) { im = im.resize({ width: W, height: H, quality: 'best' }); d = im.toBitmap() }
         if (d.length !== W * H * 4) throw new AvantikError('EXP-004', `${JSON.stringify(im.getSize())}, expected ${W}x${H}`);
@@ -927,21 +977,97 @@ export async function renderVideo(json: string, out: string, opts: ExportOpts, p
       await busy; ff.finish(); if (await ff.closed && !halted()) throw ffError(ff.err, 'EXP-002');
     } finally { procs.delete(ff); sessions.delete(wcId); for (const R of readers.values()) R.then(r => r.R.close(), () => { }) }
   };
+  /** elemento desenhado uma vez e posto por cima dos quadros [a, b) do vídeo */
+  interface Over { a: number; b: number; x: number; y: number; w: number; h: number; file: string }
+  let tags0 = 0;
+  /** guarda só as partes da imagem que têm alguma coisa, em faixas: um logo em cima e uma legenda embaixo viram dois arquivos pequenos */
+  const cutOut = async (im: NativeImage, name: string): Promise<Omit<Over, 'a' | 'b'>[]> => {
+    const s = im.getSize(); if (s.width !== W) throw new AvantikError('EXP-004', `${JSON.stringify(s)}, expected ${W}x${H}`);
+    const d = im.toBitmap(), p = d.byteOffset % 4 ? new Uint32Array(d.buffer.slice(d.byteOffset, d.byteOffset + W * H * 4)) : new Uint32Array(d.buffer, d.byteOffset, W * H), out: Omit<Over, 'a' | 'b'>[] = [];
+    const GAP = 32, bands: [number, number][] = []; // em pares: a cor do vídeo vale para 2x2 pixels
+    for (let y = 0; y < H; y++) { let on = false; for (let i = y * W, e = i + W; i < e; i++) if (p[i]) { on = true; break } if (!on) continue; const l = bands[bands.length - 1]; if (l && y - l[1] < GAP) l[1] = y + 1; else bands.push([y, y + 1]) }
+    for (let [y0, y1] of bands) {
+      let x0 = W, x1 = 0; for (let y = y0; y < y1; y++) { const o = y * W; for (let x = 0; x < x0; x++) if (p[o + x]) { x0 = x; break } for (let x = W - 1; x >= x1; x--) if (p[o + x]) { x1 = x + 1; break } }
+      x0 &= ~1; y0 &= ~1; const w = Math.min(W, x1 + (x1 & 1)) - x0, h = Math.min(H, y1 + (y1 & 1)) - y0, o = Buffer.allocUnsafe(w * h * 4);
+      // a janela entrega a cor já multiplicada pela transparência. O overlay do ffmpeg erra 16 níveis nesse modo: aqui ela volta à cor cheia
+      for (let y = 0, q = 0; y < h; y++) for (let x = 0, i = ((y0 + y) * W + x0) * 4; x < w; x++, i += 4, q += 4) {
+        const A = d[i + 3]; if (A === 255) { o[q] = d[i]; o[q + 1] = d[i + 1]; o[q + 2] = d[i + 2] } else if (A) { const f = 255 / A; o[q] = Math.min(255, d[i] * f + .5); o[q + 1] = Math.min(255, d[i + 1] * f + .5); o[q + 2] = Math.min(255, d[i + 2] * f + .5) } else o[q] = o[q + 1] = o[q + 2] = 0;
+        o[q + 3] = A;
+      }
+      const file = path.join(dir, `${name}-${out.length}.bgra`); await fs.promises.writeFile(file, o); out.push({ x: x0, y: y0, w, h, file });
+    }
+    return out;
+  };
+  /** os quadros [a, b) vão do decodificador ao codificador, sem a página. São escolhidos pelos mesmos filtros de `Frames` */
+  const encodeDirect = async (idx: number, overs: Over[]) => {
+    const { a, b, run } = parts[idx], c = run!.base, file = P.media[c.media!].path, n = b - a; let got = 0;
+    try {
+      const i = await probe(file), from = srcAt(c, a / fps - c.start), ss = Math.max(0, from - .25);
+      const pick = `setpts=PTS-${(from - ss + .001).toFixed(6)}/TB,fps=${fps}:round=up:start_time=0${i.w === W && i.h === H ? '' : `,scale=${W}:${H}:flags=lanczos+accurate_rnd`},format=yuv420p`;
+      // sem cortar o que passa do branco do vídeo: quem mostra corta depois de converter, como a página. Cortar só o brilho aqui tinge os realces
+      const tag = 'setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709', end = `format=${pix},${tag}`;
+      // com elementos por cima a mistura é em RGB, como na página: em YUV o arredondamento puxa a cor, e um realce acima do branco
+      // apareceria através de um elemento transparente. O rótulo no vídeo evita que um arquivo sem padrão de cor seja lido como BT.601
+      const over = !!overs.length, rgb = ',scale=in_color_matrix=bt709:in_range=tv:out_range=pc:flags=bilinear+accurate_rnd+full_chroma_inp+full_chroma_int,format=gbrp';
+      const g = [`[0:V:0]${tag},${pick},tpad=stop=-1:stop_mode=clone${over ? rgb : ''}[v0]`]; overs.forEach((o, k) => {
+        g.push(`[${k + 1}:v]format=gbrap[o${k}]`, `[v${k}][o${k}]overlay=x=${o.x}:y=${o.y}:format=gbrp:eof_action=repeat:enable='between(n,${o.a - a},${o.b - a - 1})'[v${k + 1}]`);
+      });
+      g.push(`[v${overs.length}]${over ? 'scale=out_color_matrix=bt709:out_range=tv,' : ''}${end}[out]`);
+      const st = ffmpeg(['-progress', 'pipe:1', '-nostats', '-noautorotate', ...chipIn(i, await av1Chip(file, i)), '-ss', ss.toFixed(6), '-i', file, ...overs.flatMap(o => ['-f', 'rawvideo', '-pix_fmt', 'bgra', '-s', `${o.w}x${o.h}`, '-r', String(fps), '-i', o.file]),
+        '-filter_complex', g.join(';'), '-map', '[out]', '-an', '-frames:v', String(n), ...venc, ...tags, '-video_track_timescale', String(Math.round(fps * 1000)), partFile(idx)], 'EXP-002', encBin!);
+      st.proc.stdout!.on('data', (d: Buffer) => { const m = [...String(d).matchAll(/frame=\s*(\d+)/g)].pop(); if (!m) return; const f = Math.min(n, +m[1]); done += f - got; got = f; if (done - sent >= 3) progress(sent = done, total) });
+      await st.closed; if (!halted() && got !== n) throw new AvantikError('EXP-002', `direct part: ${got} of ${n} frames`);
+    } catch (e) { done -= got; throw e }
+  };
+  /**
+   * Caminho direto de um pedaço. Com elementos por cima, anda pelo trecho, desenha cada um só quando muda e divide em pedaços
+   * menores. Onde eles mudam quase a cada quadro, a página é mais rápida: esses voltam para a fila sem `run`.
+   */
+  const directPart = async (idx: number, over: () => Promise<BrowserWindow>) => {
+    const { a, b, run } = parts[idx];
+    if (!run!.items.length) { await encodeDirect(idx, []); parts[idx].made = true; return }
+    const wc = (await over()).webContents, kept: number[] = [];
+    try {
+      for (let x = a; x < b && !halted();) {
+        const top = Math.min(b, x + Math.ceil(fps * 10)), L: Over[] = []; let i = x, y = top, drawn = 0, size = 0, busy = false; await page(wc, `window.__only(${JSON.stringify(run!.items)})`);
+        while (i < top && !halted()) {
+          const tag = tags0++ % 65535 + 1, shot = catchFrame(wc, tag);
+          try {
+            const r: { i: number; none: boolean } = await page(wc, `window.__still(${i}, ${top}, ${fps}, ${tag})`), cut = r.i; for (const o of L) if (o.b === top) o.b = cut; if (cut >= top) break;
+            if (drawn >= 32 || size > 256e6) { y = r.i; break } // cada imagem fica na memória do ffmpeg até o fim do pedaço
+            if (drawn >= 10 && r.i - x < drawn * 2) { busy = true; y = Math.min(top, r.i + Math.ceil(fps)); break }
+            i = r.i + 1; if (r.none) continue; drawn++;
+            const im = await alive(wc, shot.got()); if (!im) throw new AvantikError('EXP-003', `frame ${r.i + 1} of ${N}`);
+            for (const o of await cutOut(im, `o${tag}`)) { L.push({ ...o, a: r.i, b: top }); size += o.w * o.h * 4 }
+          } finally { shot.stop() }
+        }
+        if (halted()) break; const k = parts.push({ a: x, b: y, ...(busy ? {} : { run }), made: !busy }) - 1; kept.push(k);
+        for (const o of L) o.b = Math.min(o.b, y);
+        if (!busy) await encodeDirect(k, L); for (const o of L) await fs.promises.rm(o.file, { force: true }); x = y;
+      }
+      parts[idx].off = true;
+    } catch (e) { for (const k of kept) { if (parts[k].made && k !== kept[kept.length - 1]) done -= parts[k].b - parts[k].a; parts[k].off = true } throw e }
+  };
   /** som: clipes de áudio e vídeos com som, menos os mudos e as pistas mudas */
   const mixSound = async (wc: Electron.WebContents) => {
     const old = P.atracks === undefined, Q = { ...P, vt: P.vt || [], at: P.at || [] }, quiet = (c: any) => { if (c.p?.freeze) return true; for (let u = c; u; u = u.up) if (u.p.mute) return true; const [a, b] = span(c); return b <= a || (!old && marked(Q, c, 'mute')) }, aud: any[] = [];
     for (const c of P.clips) if ((c.type === 'audio' || c.type === 'video') && !quiet(c) && exists(P.media[c.media]) && (await probe(P.media[c.media].path)).audio) aud.push(c);
     if (!aud.length) return null;
+    // só um trecho: entra apenas o que soa nele, já cortado no começo dele. Misturar desde o zero fazia a imagem esperar pelo som
+    const s0 = Math.round(n0 / fps * 48000), len = Math.round(total / fps * 48000), from = (c: any) => Math.round(span(c)[0] * 1000) * 48 - s0;
+    const all = aud.length, later = aud.some(c => from(c) >= len), heardIn = (c: any) => { const [a, b] = span(c); return from(c) < len && from(c) + Math.ceil((b - a + fxTail(c)) * 48000) + 480 > 0 };
+    aud.splice(0, all, ...aud.filter(heardIn));
+    if (!aud.length) { const f = path.join(dir, 'som.f32'); fs.writeFileSync(f, ''); fs.truncateSync(f, len * 8); return f } // há som no projeto, mas não aqui: silêncio, e não um vídeo sem faixa de som
     const args: string[] = [], fil: string[] = [];
     for (const [i, c] of aud.entries()) {
       // dentro de um aninhado, só entra o trecho que ele mostra
       const [a, b] = span(c), tail = fxTail(c), cut = a > c.start + 1e-6 || b < c.start + c.dur - 1e-6 || tail > 1e-4 ? `atrim=start=${Math.max(0, a - c.start).toFixed(6)}:duration=${(b - a + tail).toFixed(6)},asetpts=PTS-STARTPTS,` : '';
-      const ms = Math.round(a * 1000), file = await heard(P.media[c.media].path, c.p.voice); // com a voz separada, o arquivo é o que a prévia toca
+      const at0 = from(c), put = at0 >= 0 ? `adelay=${at0}S|${at0}S` : `atrim=start_sample=${-at0}:end_sample=${len - at0},asetpts=PTS-STARTPTS`, file = await heard(P.media[c.media].path, c.p.voice); // com a voz separada, o arquivo é o que a prévia toca
       if (needsFx(c) || upGain(c) || hasRamp(c)) { // equalizador, compressor, reverberação, distorção, volume animado ou rampa de velocidade: o mesmo grafo da prévia
         const f = path.join(dir, `som-${i}.f32`), fd = fs.openSync(f, 'w');
         sinks.set(wc.id, b => fs.writeSync(fd, b));
         try { await page(wc, `window.__bake(${JSON.stringify(c.id)}, ${JSON.stringify(file)})`) } finally { fs.closeSync(fd); sinks.delete(wc.id) }
-        args.push('-f', 'f32le', '-ar', '48000', '-ac', '2', '-i', f); fil.push(`[${i}:a:0]${cut}adelay=${ms}|${ms}[a${i}]`); continue;
+        args.push('-f', 'f32le', '-ar', '48000', '-ac', '2', '-i', f); fil.push(`[${i}:a:0]${cut}${put}[a${i}]`); continue;
       }
       // vai direto ao ponto do corte, com meio segundo de folga; em MP3 o salto não é exato, então lê do começo
       const info = await probe(file), at = c.srcIn || 0, ss = info.acodec === 'mp3' ? 0 : Math.max(0, at - .5), v = c.p.vol ?? 1, fi = c.p.fi || 0, fo = c.p.fo || 0, sp = rate(c), src = c.dur * sp;
@@ -949,9 +1075,9 @@ export async function renderVideo(json: string, out: string, opts: ExportOpts, p
       const cfIn = cf.inDur > 1e-5 ? `,afade=t=in:st=0:d=${cf.inDur.toFixed(5)}:curve=${cf.inEq ? 'qsin' : 'tri'}` : '';
       const cfOut = cf.outDur > 1e-5 ? `,afade=t=out:st=${Math.max(0, c.dur - cf.outDur).toFixed(5)}:d=${cf.outDur.toFixed(5)}:curve=${cf.outEq ? 'qsin' : 'tri'}` : '';
       if (ss) args.push('-ss', ss.toFixed(6)); args.push('-t', (at - ss + src + .5).toFixed(6), '-vn', '-i', file);
-      fil.push(`[${i}:a:0]atrim=start=${(at - ss).toFixed(6)}:duration=${src.toFixed(6)},asetpts=PTS-STARTPTS,${stereo(info)}${channelPanFilter(c.p.chMode)}${tempo(sp, !!c.p.vari)}${sp === 1 ? '' : `,atrim=duration=${c.dur}`},volume=${v}${fi ? `,afade=t=in:st=0:d=${fi}` : ''}${fo ? `,afade=t=out:st=${Math.max(0, c.dur - fo)}:d=${fo}` : ''}${cfIn}${cfOut},${cut}adelay=${ms}|${ms}[a${i}]`);
+      fil.push(`[${i}:a:0]atrim=start=${(at - ss).toFixed(6)}:duration=${src.toFixed(6)},asetpts=PTS-STARTPTS,${stereo(info)}${channelPanFilter(c.p.chMode)}${tempo(sp, !!c.p.vari)}${sp === 1 ? '' : `,atrim=duration=${c.dur}`},volume=${v}${fi ? `,afade=t=in:st=0:d=${fi}` : ''}${fo ? `,afade=t=out:st=${Math.max(0, c.dur - fo)}:d=${fo}` : ''}${cfIn}${cfOut},${cut}${put}[a${i}]`);
     }
-    fil.push(`${aud.map((_, i) => `[a${i}]`).join('')}amix=inputs=${aud.length}:normalize=0:duration=longest${n0 ? `,atrim=start=${n0 / fps},asetpts=PTS-STARTPTS` : ''}[aout]`);
+    fil.push(`${aud.map((_, i) => `[a${i}]`).join('')}amix=inputs=${aud.length}:normalize=0:duration=longest${later ? ',apad' : ''}[aout]`);
     const f = path.join(dir, 'som.f32'); await ffmpeg([...args, '-filter_complex', fil.join(';'), '-map', '[aout]', '-f', 'f32le', '-ar', '48000', '-ac', '2', '-t', String(total / fps), f], 'AUD-005').closed;
     if (halted() || !masterOn(P)) return f; const r = await masterFile(f, P.master, halted); mastered = r.info; return r.file;
   };
@@ -963,14 +1089,21 @@ export async function renderVideo(json: string, out: string, opts: ExportOpts, p
     // quem tem som tratado espera a janela: o grafo de áudio usa a mesma página
     if (P.clips.some((c: any) => (c.type === 'audio' || c.type === 'video') && (needsFx(c) || upGain(c) || hasRamp(c)))) await sound;
     let next = 0;
-    const worker = async (n: number) => { const rw = n ? await openStage() : first; while (next < parts.length && !halted()) await renderPart(rw, next++) };
+    const worker = async (n: number) => {
+      let rw = n ? null : first, ov: BrowserWindow | null = null; const over = async () => ov ||= await openStage(true);
+      while (next < parts.length && !halted()) {
+        const idx = next++, p = parts[idx]; if (p.made || p.off) continue;
+        if (p.run) try { await directPart(idx, over); continue } catch (e) { if (halted()) continue; note(e, 'EXP-002') } // não deu certo: a página desenha o pedaço inteiro
+        await renderPart(rw ||= await openStage(), idx);
+      }
+    };
     const jobs = Array.from({ length: K }, (_, n) => worker(n).catch(e => { stop = true; for (const p of procs) p.kill('SIGKILL'); throw e }));
     const bad = (await Promise.allSettled(jobs)).find(r => r.status === 'rejected') as PromiseRejectedResult | undefined;
     if (cancelExport) return { ok: false, canceled: true };
     if (bad) throw bad.reason;
     const wav = await sound, list = path.join(dir, 'list.txt'), mov = pro || out.toLowerCase().endsWith('.mov');
     if (cancelExport) return { ok: false, canceled: true };
-    fs.writeFileSync(list, parts.map((_, i) => `file 'p${i}${ext}'\n`).join(''));
+    fs.writeFileSync(list, parts.map((p, i) => ({ p, i })).filter(v => !v.p.off).sort((u, v) => u.p.a - v.p.a).map(v => `file 'p${v.i}${ext}'\n`).join(''));
     await ffmpeg(['-f', 'concat', '-safe', '0', '-i', list, ...(wav ? ['-f', 'f32le', '-ar', '48000', '-ac', '2', '-i', wav, '-map', '0:v', '-map', '1:a', ...(pro ? ['-c:a', 'pcm_s16le'] : ['-c:a', 'aac', '-b:a', ABR[q]])] : ['-map', '0:v']),
       '-c:v', 'copy', ...(codec === 'hevc' ? ['-tag:v', 'hvc1'] : []), ...tags, '-video_track_timescale', String(Math.round(fps * 1000)), '-t', String(total / fps), ...(mov ? [] : ['-movflags', '+faststart']), out], 'EXP-005').closed;
     if (cancelExport) { fs.rmSync(out, { force: true }); return { ok: false, canceled: true } }
@@ -980,13 +1113,15 @@ export async function renderVideo(json: string, out: string, opts: ExportOpts, p
 }
 
 /** um quadro do projeto, como sairia na exportação, em JPEG */
+/** o quadro que representa o projeto: a capa, se houver, mesmo que ela não apareça na timeline */
+const faceOf = (P: ReturnType<typeof normProject>): [string, number] => P.cover ? [JSON.stringify({ ...P, cover: { ...P.cover, show: true } }), 0] : [JSON.stringify(P), Math.min(5, duration(flat(P)) / 4)];
 async function stillOf(json: string, t: number, side: number): Promise<Buffer> {
   const P = JSON.parse(json), f = P.fps || 30, k = Math.min(1, side / Math.max(P.W, P.H)), at = Math.round(t * f) / f; let out: Buffer | null = null;
   await renderVideo(json, '', { size: Math.max(2, Math.round(Math.min(P.W, P.H) * k)), range: [at, at], jobs: 1, codec: 'h264', hw: true, still: im => { out = im.toJPEG(88) } }, () => { });
   if (!out) throw new AvantikError('EXP-003', 'no still image'); return out;
 }
 /** extrai o quadro atual na resolução do projeto em PNG, sem sobrescrever arquivos existentes */
-async function extractFramePng(json: string, t: number, projFile: string | null): Promise<{ path: string; name: string; w: number; h: number }> {
+async function extractFramePng(json: string, t: number, projFile: string | null, name?: string): Promise<{ path: string; name: string; w: number; h: number }> {
   const P = JSON.parse(json), f = P.fps || 30, at = Math.max(0, Math.round(t * f) / f);
   let png: Buffer | null = null, w = P.W || 1920, h = P.H || 1080;
   await renderVideo(json, '', { range: [at, at], jobs: 1, codec: 'h264', hw: true, still: im => { const s = im.getSize(); w = s.width || w; h = s.height || h; png = im.toPNG() } }, () => { });
@@ -995,7 +1130,7 @@ async function extractFramePng(json: string, t: number, projFile: string | null)
   const dir = near || path.join(app.getPath('userData'), 'Frames');
   fs.mkdirSync(dir, { recursive: true });
   const tot = Math.floor(at), mm = String(Math.floor(tot / 60)).padStart(2, '0'), ss = String(tot % 60).padStart(2, '0'), ff = String(Math.round((at - tot) * f)).padStart(2, '0');
-  const out = freeName(dir, `Frame ${mm}-${ss}-${ff}`, 'png');
+  const out = freeName(dir, cleanName(name || '') || `Frame ${mm}-${ss}-${ff}`, 'png');
   fs.writeFileSync(out, png);
   return { path: out, name: path.basename(out), w, h };
 }

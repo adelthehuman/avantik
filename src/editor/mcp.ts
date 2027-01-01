@@ -727,7 +727,7 @@ export function makeMcp(X: Ctx) {
       return edit(() => {
         if (a.width !== undefined || a.height !== undefined) {
           const W = a.width ?? P().W, H = a.height ?? P().H; if (![W, H].every(v => Number.isInteger(v) && v >= 16 && v <= 8192 && v % 2 === 0)) no('width and height are even whole pixels from 16 to 8192.');
-          if (W !== P().W || H !== P().H) { X.rescale(W, H); said.push(`frame ${W}x${H}, positions moved along`) }
+          if (W !== P().W || H !== P().H) { X.rescale(W, H); said.push(`frame ${W}x${H}, everything scaled along when the ratio is kept`) }
         }
         if (a.fps !== undefined) { if (![24, 25, 30, 50, 60].includes(a.fps)) no('fps is 24, 25, 30, 50 or 60.'); P().fps = a.fps; said.push(`${a.fps} fps`) }
         if (a.background !== undefined) { if (!/^#[0-9a-f]{6}$/i.test(a.background)) no('background must be a color like "#101014".'); P().bg = a.background.toLowerCase(); said.push('background ' + P().bg) }

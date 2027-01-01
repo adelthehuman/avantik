@@ -14,7 +14,9 @@ run('ditto', ['node_modules/electron/dist/Electron.app', APP]);
 rmSync(path.join(R, 'default_app.asar'), { force: true });
 mkdirSync(path.join(R, 'app'));
 cpSync('dist', path.join(R, 'app/dist'), { recursive: true, filter: f => !f.endsWith('.map') });
-cpSync('projects/relogio-laptop-controle', path.join(R, 'app/examples'), { recursive: true }); // só o exemplo do menu File
+const EX = 'projects/relogio-laptop-controle', EXF = `${EX}/relogio-laptop-controle.json`; // só o exemplo do menu File
+if (existsSync(EXF)) cpSync(EX, path.join(R, 'app/examples'), { recursive: true });
+else { mkdirSync(path.join(R, 'app/examples')); writeFileSync(path.join(R, 'app/examples/relogio-laptop-controle.json'), run('git', ['show', `HEAD:${EXF}`])) } // apagado da pasta: vale o do último commit
 const { name, productName, version, main } = pkg;
 writeFileSync(path.join(R, 'app/package.json'), JSON.stringify({ name, productName, version, main }));
 

@@ -351,13 +351,13 @@ async function transcribe(file: string, language: string) {
       }
     }
     try {
-      await run(cli(), args, 'Transcribing locally', path.dirname(cli()));
+      await run(cli(), args, process.platform === 'darwin' ? 'Transcribing locally on this Mac' : 'Transcribing locally on this PC', path.dirname(cli()));
     } catch (e) {
       if (cancelled || !WIN || OURS || backendName() === 'cpu') throw e;
       // se o Vulkan falhar na placa de vídeo (driver antigo, memória ou CPU sem AVX-VNNI), troca para o motor CPU oficial
       progress('Switching Whisper to CPU…');
       await installWinBackend(WIN_CPU);
-      await run(cli(), args, 'Transcribing locally', path.dirname(cli()));
+      await run(cli(), args, process.platform === 'darwin' ? 'Transcribing locally on this Mac' : 'Transcribing locally on this PC', path.dirname(cli()));
     }
     const jsonFile = output + '.json';
     if (!fs.existsSync(jsonFile)) throw new Error('Whisper did not create its word-timing output');

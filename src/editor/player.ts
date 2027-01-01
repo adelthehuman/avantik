@@ -15,7 +15,7 @@ class Source {
   cur: VideoFrame | null = null; curP = -1; drops = 0; dead = false;
   private N: number; private pres: Uint32Array; private order: Uint32Array; private pp: Float64Array; private dec: VideoDecoder | null = null;
   private frames: VideoFrame[] = []; private flying = new Set<number>(); private next = 0; private alive = false; private flushing = false; private epoch = 0;
-  private goal = -1; private met = true; private pend = -1; private playing = false;
+  private goal = -1; private met = true; private pend = -1; private playing = false; /** arrastando o cursor: mostra o quadro completo mais perto antes do exato */ private skim = false; private peeked = false;
   private ranges: { a: number; b: number; off: number; d: Uint8Array }[] = []; private loading = new Set<number>();
   constructor(public v: Vid, private read: Read, private shown: () => void, private fail: (e: unknown) => void) {
     const N = this.N = v.size.length, o = Array.from({ length: N }, (_, i) => i).sort((a, b) => v.pts[a] - v.pts[b] || a - b);
@@ -26,34 +26,44 @@ class Source {
   at(t: number) { let lo = 0, hi = this.N - 1; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (this.pp[m] <= t + .0015) lo = m; else hi = m - 1 } return lo }
   private keyOf(w: number) { let k = this.order[w]; while (k > 0 && !(this.v.key[k] && this.pres[k] <= w)) k--; return k }
   private restarts(w: number) { const s = this.order[w]; return !this.alive || this.flushing && !this.flying.has(w) || (s < this.next && !this.flying.has(w)) || this.keyOf(w) > this.next }
-  want(t: number, playing: boolean) {
-    if (this.dead) return; const w = this.at(t); this.playing = playing;
+  want(t: number, playing: boolean, skim = false) {
+    if (this.dead) return; const w = this.at(t); this.playing = playing; this.skim = skim && !playing;
     if (w === this.curP) { this.goal = w; this.met = true; this.pend = -1; this.pump(); return }
     let hit: VideoFrame | null = null;
     if (w > this.curP || this.frames.some(f => f.timestamp === w)) while (this.frames.length && this.frames[0].timestamp <= w) { if (hit) { hit.close(); this.drops++ } hit = this.frames.shift()! }
     if (hit) { const p = hit.timestamp; this.show(hit); if (p === w) { this.goal = w; this.met = true; this.pend = -1; this.pump(); return } }
     if (w === this.goal && !this.met) { this.pend = -1; this.pump(); return }
     if (this.restarts(w)) {
-      if (!this.met && this.alive) { this.pend = w; this.pump(); return } // termina o salto em andamento antes de começar outro: arrastar mostra quadros no caminho
+      if (!this.met && this.alive && !(this.skim && this.peeked)) { this.pend = w; this.pump(); return } // termina o salto em andamento antes de começar outro: arrastar mostra quadros no caminho. Se ele já mostrou o quadro completo mais perto, pode ser largado
       this.restart(w);
     }
     this.goal = w; this.met = false; this.pend = -1; this.pump();
   }
   private restart(w: number) {
-    for (const f of this.frames) f.close(); this.frames = []; this.flying.clear(); this.flushing = false; this.next = this.keyOf(w); this.epoch++;
+    for (const f of this.frames) f.close(); this.frames = []; this.flying.clear(); this.flushing = false; this.peeked = false; this.next = this.keyOf(w); this.epoch++;
     try {
       if (!this.dec || this.dec.state === 'closed') { this.dec = new VideoDecoder({ output: f => this.out(f), error: e => this.die(e) }); this.dec.addEventListener('dequeue', () => this.pump()) } else this.dec.reset();
       this.dec.configure(config(this.v)); this.alive = true;
     } catch (e: any) { this.die(e) }
   }
+  /** o cursor já passou deste clipe: larga o salto pela metade, para a placa cuidar só do que aparece */
+  drop() { if (this.dead || this.met || !this.alive || !this.dec || this.dec.state !== 'configured') return; this.epoch++; this.dec.reset(); this.alive = false; this.flushing = false; this.flying.clear(); this.met = true; this.goal = this.pend = -1 }
   private show(f: VideoFrame) { this.cur?.close(); this.cur = f; this.curP = f.timestamp; this.shown() }
   private out(f: VideoFrame) {
     const p = f.timestamp; for (const q of this.flying) if (q <= p) this.flying.delete(q);
     if (!this.met) {
-      if (p < this.goal) f.close(); // quadros entre o anterior completo e o alvo do salto
+      if (p < this.goal) this.peek(f); // quadros entre o anterior completo e o alvo do salto
       else { this.met = true; this.show(f); if (this.pend >= 0) { const w = this.pend; this.pend = -1; if (w !== p) { if (this.restarts(w)) this.restart(w); this.goal = w; this.met = false } } }
     } else this.frames.push(f);
     this.pump();
+  }
+  /** no caminho de um salto. Arrastando, o primeiro quadro já aparece, se estiver mais perto do alvo do que o da tela: num arquivo com um quadro completo a cada segundo ou dois,
+   *  quase todo o tempo iria para quadros que ninguém vê. Num arraste lento para trás o da tela está mais perto, e nada pisca */
+  private peek(f: VideoFrame) {
+    const p = f.timestamp, goal = this.pend >= 0 ? this.pend : this.goal;
+    if (!this.skim || this.peeked || (this.curP >= 0 && Math.abs(this.pp[p] - this.pp[goal]) >= Math.abs(this.pp[this.curP] - this.pp[goal]))) return f.close();
+    this.peeked = true; this.show(f); if (this.pend < 0) return;
+    const w = this.pend; this.pend = -1; if (this.restarts(w)) this.restart(w); this.goal = w;
   }
   private bytes(i: number) {
     const o = this.v.off[i], n = this.v.size[i], r = this.ranges.find(r => o >= r.off && o + n <= r.off + r.d.length);
@@ -88,12 +98,12 @@ interface St { it: VItem; /** começo do arquivo que está sendo lido, no tempo 
 const STEPS = [.1, .15, .2, .25, .33, .42, .5, .6, .75, 1];
 
 export class VideoHost {
-  view = 1; /** velocidade da timeline na prévia, para a folga do som não disparar saltos em 2× */ clock = 1; painter = new Painter(); private playing = false; private hold: OffscreenCanvas | null = null; private st = new Map<string, St>();
+  view = 1; /** qualidade da prévia: teto do tamanho desenhado, em partes do quadro do projeto (1, 1/2, 1/4) */ cap = 1; /** o cursor está sendo arrastado */ skim = false; /** velocidade da timeline na prévia, para a folga do som não disparar saltos em 2× */ clock = 1; painter = new Painter(); private playing = false; private hold: OffscreenCanvas | null = null; private st = new Map<string, St>();
   constructor(private H: Host) { setInterval(() => { const n = performance.now(); for (const [id, s] of this.st) if (n - s.used > 2500 && !s.it.cv.isConnected) { s.src?.close(); this.st.delete(id) } else if (n - s.used > 2500 && s.src && !s.it.show) { s.src.close(); s.src = undefined } }, 1000) }
   rt(id: string | null) { return !!id && !!this.H.vid(id) }
   sync(items: VItem[], playing: boolean) {
     this.playing = playing; const now = performance.now(), on = new Set(items.map(i => i.c.id));
-    for (const [id, s] of this.st) if (!on.has(id)) s.it.show = false;
+    for (const [id, s] of this.st) if (!on.has(id)) { s.it.show = false; if (this.skim) s.src?.drop() }
     for (const it of items) {
       let s = this.st.get(it.c.id); if (!s) this.st.set(it.c.id, s = { it, t0: 0, sig: '', used: now, off: 0 });
       if (s.it.cv !== it.cv) s.sig = ''; s.it = it; s.used = now;
@@ -109,7 +119,7 @@ export class VideoHost {
       // o som tem relógio próprio: a imagem acompanha o som do clipe para a fala não descolar (nunca em quadro congelado)
       let t = it.t; const m = it.media;
       if (!it.c.p.freeze && playing && it.show && m && !m.paused && m.readyState > 2) { const d = m.currentTime - it.t; if (Math.abs(d) < .25 * Math.max(1, speedAt(it.c, it.lt) * this.clock)) s.off += (d - s.off) * .08; t += s.off } else s.off = 0;
-      s.t0 = fl?.t0 || 0; s.src.want(Math.max(0, t - s.t0), playing && !it.c.p.freeze); this.paint(s);
+      s.t0 = fl?.t0 || 0; s.src.want(Math.max(0, t - s.t0), playing && !it.c.p.freeze, this.skim); this.paint(s);
     }
   }
   /** encerra decodificadores e descarta os quadros do projeto anterior */
@@ -139,7 +149,7 @@ export class VideoHost {
     else if (s.vid && s.src?.cur) { const v = s.vid; src = s.src.cur; sw = v.sw; sh = v.sh; W = v.w; H = v.h; rot = v.rot; hdr = v.hdr; deep = v.deep; id = s.src.curP }
     else if (!s.vid && it.media?.tagName === 'VIDEO') { const m = it.media as HTMLVideoElement; if (m.readyState < 2 || !m.videoWidth || m.seeking) return; src = m; sw = W = m.videoWidth; sh = H = m.videoHeight; id = m.currentTime }
     else return;
-    const need = Math.max(it.w / W, it.h / H) * this.view * 1.1, k = STEPS.find(q => q >= need) || 1, w = clamp(Math.round(W * k), 2, 8192), h = clamp(Math.round(H * k), 2, 8192);
+    const need = Math.max(it.w / W, it.h / H) * Math.min(this.view * 1.1, this.cap), k = STEPS.find(q => q >= need) || 1, w = clamp(Math.round(W * k), 2, 8192), h = clamp(Math.round(H * k), 2, 8192);
     const g = isGraded(c) ? gradeAt(c, it.lt) : null, lut = g && c.p.lut ? this.H.lut(c.p.lut) : null, hl = hdr ? this.H.hdrLut(hdr) : null; if (hdr && !hl) return;
     const F = it.img ? null : this.H.steady(c, s.vid && s.src?.cur ? s.src.time() + s.t0 : it.media?.currentTime ?? it.t);
     // a máscara entra antes do bitmaprenderer: depois da transferência o canvas 2D não existe mais

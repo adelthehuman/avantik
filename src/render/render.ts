@@ -2,7 +2,7 @@
 import { Engine } from '../engine/engine';
 import { Painter, parseCube, Cube, isGraded, gradeAt } from '../engine/grade';
 import { bake } from '../engine/audio';
-import { flat, holdLt, normProject, Project, srcAt } from '../engine/model';
+import { flat, holdLt, liveSpan, normProject, Project, srcAt } from '../engine/model';
 import { punchMatte } from '../engine/matte';
 import { drawSteady, stabAt } from '../engine/stab';
 import { AvantikError, bridge, note, setSink } from '../errors';
@@ -43,8 +43,27 @@ const personMask = (c: { type: string; p: any; media: string | null }, t: number
   const at = c.type === 'image' ? 0 : srcAt(c as any, holdLt(c as any, t, P.fps));
   return api.matteFrame(file, c.p.cutQ, at);
 };
-(window as any).__seek = safe(async (t: number, i: number) => {
-  const L = eng.canvases(t), both = await Promise.all(L.map(({ c, img }) => Promise.all([img ? null : api.frame(c.id, i), personMask(c, t)])));
+let only = new Set<string>(), seen: string | null = null;
+/** elementos que ficam na tela, um por linha do DOM: se o texto é o mesmo, a imagem é a mesma */
+const look = (t: number) => { let s = ''; for (const e of eng.els.values()) if (only.has(e.c.id)) { const [a, b] = liveSpan(P, e.c); if (t >= a - 1e-5 && t < b - 1e-5) s += topOf(e.V).outerHTML + '\n' } return s };
+const topOf = (el: HTMLElement) => { const root = document.getElementById('root')!; while (el.parentElement && el.parentElement !== root) el = el.parentElement; return el };
+/** caminho direto (direct.ts): daqui em diante só estes elementos aparecem, e a próxima imagem é sempre nova */
+(window as any).__only = safe(async (ids: string[]) => { only = new Set(ids); seen = null; for (const e of eng.els.values()) topOf(e.V).style.display = only.has(e.c.id) ? '' : 'none'; return true });
+/** anda de `i` até `b` e para no primeiro quadro em que os elementos mudam, com o marcador em `tag`. `none`: não há nada na tela */
+(window as any).__still = safe(async (i: number, b: number, fps: number, tag: number) => {
+  for (; i < b; i++) {
+    const t = i / fps; eng.render(t); const s = look(t); if (s === seen) continue; seen = s;
+    if (s) { for (let q = 0; q < 16; q++) (mark.children[q] as HTMLElement).style.background = tag >> q & 1 ? '#fff' : '#000'; await new Promise(r => requestAnimationFrame(r)) }
+    return { i, none: !s };
+  }
+  return { i: b, none: true };
+});
+/** quadros de vídeo pedidos antes da hora, enquanto o anterior é capturado */
+const ahead = new Map<string, Promise<any>>();
+const frameOf = (id: string, i: number) => { const k = id + '|' + i, p = ahead.get(k); if (!p) return api.frame(id, i); ahead.delete(k); return p };
+/** `next`: instante do quadro seguinte, ou -1 quando este é o último do trecho */
+(window as any).__seek = safe(async (t: number, i: number, next = -1) => {
+  const L = eng.canvases(t), both = await Promise.all(L.map(({ c, img }) => Promise.all([img ? null : frameOf(c.id, i), personMask(c, t)])));
   const F = both.map(b => b[0]), M = both.map(b => b[1]);
   for (const h of ['hlg', 'pq']) if (F.some(f => f?.hdr === h)) await hdrCube(h);
   // daqui em diante sem esperas: animação, vídeos e marcador mudam juntos
@@ -66,6 +85,7 @@ const personMask = (c: { type: string; p: any; media: string | null }, t: number
     x.globalCompositeOperation = 'copy'; x.drawImage(b, 0, 0); b.close(); punch(); eng.painted(c.id);
   });
   for (let q = 0; q < 16; q++) (mark.children[q] as HTMLElement).style.background = (i % 65535 + 1) >> q & 1 ? '#fff' : '#000';
+  if (next >= 0) for (const { c, img } of eng.canvases(next)) if (!img) { const p = api.frame(c.id, i + 1); p.catch(() => { }) /* quem desenhar o quadro recebe o erro */; ahead.set(c.id + '|' + (i + 1), p) }
   await new Promise(r => requestAnimationFrame(r)); // a captura confere o marcador antes de aceitar o quadro
   return true;
 });

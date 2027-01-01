@@ -8,6 +8,8 @@ import { normBeats, normIo, normMarks } from './marks';
 import { normCams } from './cams';
 import { Master, normMaster } from './master';
 import { expand, normCell, normSplit, type Cell, type Split } from './split';
+import { Cover, coverClip, COVER_ID, normCover, oldCover } from './cover';
+import { EDGES, TONES } from './tones';
 import { Lock, LOCK_DEF, normLock, normStab, STAB_DEF, type Stab } from './stab';
 
 /** alças de uma Bézier cúbica, no estilo CSS: x entre 0 e 1, y pode passar de 0 e 1 */
@@ -68,6 +70,7 @@ export interface Project {
   /** limitador e volume da mixagem inteira (master.ts) */ master?: Master;
   /** multicâmeras, comuns a todas as timelines do projeto */ cams?: Record<string, Cam>;
   /** kit de marca aplicado: as legendas novas nascem no estilo dele */ brand?: string;
+  /** capa do vídeo (cover.ts), só na raiz do projeto. O conteúdo fica em nests.cover */ cover?: Cover;
 }
 
 export const TYPES: Record<string, string> = {
@@ -85,8 +88,8 @@ export const ANIM = ['x', 'y', 'w', 'h', 'rot', 'scale', 'op', 'fill', 'fill2', 
   'blur', 'bright', 'contrast', 'sat', 'hue', 'gray', 'sepia', 'invert', 'vol', 'rx', 'ry', 'z', 'persp', 'gExp', 'gCon', 'gHi', 'gSh', 'gTemp', 'gTint', 'gSat', 'lutMix', 'chkMix', 'ckSim', 'ckSm', 'ckSp',
   'wLr', 'wLg', 'wLb', 'wLy', 'wMr', 'wMg', 'wMb', 'wMy', 'wHr', 'wHg', 'wHb', 'wHy',
   'cpTLx', 'cpTLy', 'cpTRx', 'cpTRy', 'cpBLx', 'cpBLy', 'cpBRx', 'cpBRy',
-  'fTemp', 'rgb', 'glow', 'vig', 'grain', 'sharp', 'post', 'scan', 'bars', 'ht', 'htS', 'htCol', 'flk', 'flkS', 'hal', 'halS', 'halT', 'halH', 'fg', 'fgS', 'fgC', 'fgW',
-  'disp', 'dispS', 'dispSp', 'rip', 'ripS', 'ripSp', 'bulge', 'swirl', 'gDisp', 'gDispS', 'mos',
+  'fTemp', 'rgb', 'glow', 'vig', 'grain', 'sharp', 'post', 'scan', 'scanS', 'bars', 'ht', 'htS', 'htCol', 'flk', 'flkS', 'hal', 'halS', 'halT', 'halH', 'fg', 'fgS', 'fgC', 'fgW',
+  'disp', 'dispS', 'dispSp', 'rip', 'ripS', 'ripSp', 'bulge', 'swirl', 'gDisp', 'gDispS', 'mos', 'blX', 'blY', 'gm', 'edge', 'leak', 'leakS',
   'tPathOff', 'tPathBend', 'repX', 'repY', 'repRot', 'repSc', 'repOp',
   'mX', 'mY', 'mW', 'mH', 'mRot', 'mRad', 'mFe', 'pnX', 'pnY', 'pnZ', 'skI', 'skS', 'skX', 'skY', 'skR'];
 /** máscara: posição e tamanho em % do clipe, cantos e borda suave em pixels */
@@ -196,21 +199,23 @@ export const TM_MODES: Record<string, string> = { '': 'None', alpha: 'Alpha matt
 export const TM_DEF = { tmTrack: -1, tmMode: '' };
 /** camada de efeitos: age sobre tudo o que está nas pistas de baixo, dentro da área dela */
 export const LAYER_DEF = {
-  fTemp: 0, rgb: 0, glow: 0, vig: 0, grain: 0, sharp: 0, post: 0, scan: 0, bars: 0, ht: 0, htS: 12, htCol: 0, flk: 0, flkS: 12, /** halação: força, raio, a partir de que luz e cor */ hal: 0, halS: 24, halT: .7, halH: .35,
+  fTemp: 0, rgb: 0, glow: 0, vig: 0, grain: 0, sharp: 0, post: 0, scan: 0, /** linhas do Scan: a distância entre elas, em pixels do projeto */ scanS: 5, bars: 0, ht: 0, htS: 12, htCol: 0, flk: 0, flkS: 12, /** halação: força, raio, a partir de que luz e cor */ hal: 0, halS: 24, halT: .7, halH: .35,
   /** grão de filme (film.ts): força, formato (35, 16 ou 8), tamanho, cor e balanço do quadro em pixels */ fg: 0, fgK: '35', fgS: 1, fgC: .3, fgW: 0,
-  disp: 0, dispS: 96, dispSp: 1, rip: 0, ripS: 64, ripSp: 2, bulge: 0, swirl: 0, gDisp: 0, gDispS: 12, /** mosaico: lado de cada quadradinho, em pixels do projeto (0 = desligado) */ mos: 0, area: 'rect',
+  disp: 0, dispS: 96, dispSp: 1, rip: 0, ripS: 64, ripSp: 2, bulge: 0, swirl: 0, gDisp: 0, gDispS: 12, /** mosaico: lado de cada quadradinho, em pixels do projeto (0 = desligado) */ mos: 0,
+  /** desfoque só na horizontal e só na vertical, em pixels; mapa de tons e a paleta (tones.ts); contornos; vazamento de luz e a velocidade dele */ blX: 0, blY: 0, gm: 0, gmK: 'sunset', edge: 0, edK: 'neon', leak: 0, leakS: 1, area: 'rect',
 };
 /** parâmetros derivados do halftone (retícula 45° cujo raio dos pontos acompanha a luminância) */
-export function halftoneParams(ht: number, htS: number, htCol: number) {
-  const mix = clamp(+ht || 0, 0, 1), size = clamp(+htS || 12, 4, 64), col = clamp(+htCol || 0, 0, 1);
-  const tile = Math.max(4, Math.round(size * Math.SQRT2));
-  const blur = +(size * .22).toFixed(2);
+export function halftoneParams(ht: number, htS: number, htCol: number, u = 1) {
+  // a conta é feita no tamanho de origem e ampliada: arredondar o ladrilho depois mudaria a grade de pontos
+  const mix = clamp(+ht || 0, 0, 1), size = clamp((+htS || 12) / u, 4, 64), col = clamp(+htCol || 0, 0, 1);
+  const tile = Math.max(4, Math.round(size * Math.SQRT2)) * u;
+  const blur = +(size * .22 * u).toFixed(2);
   const slope = Math.min(48, Math.max(12, +(size * 1.8).toFixed(2)));
   const intercept = +(0.5 - 0.5 * slope).toFixed(3);
-  return { mix, size, col, tile, blur, slope, intercept };
+  return { mix, size: size * u, col, tile, blur, slope, intercept };
 }
 export const BASE: Record<string, any> = {
-  x: 960, y: 540, w: 400, h: 400, rot: 0, scale: 1, op: 1,
+  x: 960, y: 540, w: 400, h: 400, rot: 0, scale: 1, op: 1, /** quanto o quadro cresceu desde que o clipe foi feito (resize.ts): multiplica os tamanhos fixos do código, como as linhas do Scan e o borrão das transições */ u: 1,
   ftype: 'solid', fill: '#ff4d2e', fill2: '#ffd23f', fill3: '#ff7ab8', use3: false, ang: 90, stroke: '#ffffff', sw: 0, rad: 0,
   text: 'Your text', font: 'Inter', size: 96, weight: 800, ls: 0, lh: 1.2, align: 'center',
   /** contador opcional: enquanto num está ligado, o número substitui o texto. nBz só existe com easing bezier */
@@ -460,6 +465,7 @@ const normKf = (kf: any): Record<string, Key[]> => {
 const numOr = (v: any, d: number) => { const n = +v; return isFinite(n) ? n : d };
 /** completa e limita o contador e o tremor. Projetos antigos ganham os padrões e continuam iguais na tela. */
 function normLook(p: any) {
+  p.u = clamp(numOr(p.u, 1), .002, 512); const U = Math.max(1, p.u), D = Math.min(1, p.u); // os limites em pixels acompanham o quadro
   p.num = !!p.num;
   p.n0 = clamp(numOr(p.n0, 0), -1e12, 1e12); p.n1 = clamp(numOr(p.n1, 100), -1e12, 1e12);
   p.nAt = clamp(Math.max(0, numOr(p.nAt, 0)), 0, 36000); p.nDur = clamp(Math.max(0, numOr(p.nDur, 2)), 0, 36000);
@@ -474,7 +480,7 @@ function normLook(p: any) {
   if (ease === 'bezier') { p.nEase = 'bezier'; p.nBz = normBez(p.nBz) || [0.42, 0, 0.58, 1] }
   else { p.nEase = ease && EF[ease] ? ease : 'smooth'; delete p.nBz }
   p.skOn = !!p.skOn;
-  p.skI = clamp(Math.max(0, numOr(p.skI, 0)), 0, 4000); p.skS = clamp(Math.max(0, numOr(p.skS, 8)), 0, 80);
+  p.skI = clamp(Math.max(0, numOr(p.skI, 0)), 0, 4000 * U); p.skS = clamp(Math.max(0, numOr(p.skS, 8)), 0, 80);
   p.skX = clamp(numOr(p.skX, 1), 0, 2); p.skY = clamp(numOr(p.skY, 1), 0, 2); p.skR = clamp(Math.max(0, numOr(p.skR, 0)), 0, 180);
   const seed = Math.round(numOr(p.skSeed, 1)); p.skSeed = seed >= 1 && seed <= 1e9 ? seed : 1;
   p.skSm = clamp(numOr(p.skSm, 0), 0, 1); p.skMb = !!p.skMb; p.skMbA = clamp(numOr(p.skMbA, 2), 0, 4);
@@ -495,13 +501,15 @@ function normLook(p: any) {
   p.wdS = clamp(numOr(p.wdS, 1), .2, 2);
   p.tbg = p.tbg === 'line' || p.tbg === 'box' ? p.tbg : ''; if (typeof p.tbgC !== 'string' || !/^#[0-9a-f]{6}$/i.test(p.tbgC)) p.tbgC = TBG_DEF.tbgC;
   p.tbgA = clamp(numOr(p.tbgA, TBG_DEF.tbgA), 0, 1); p.tbgR = clamp(numOr(p.tbgR, TBG_DEF.tbgR), 0, 1); p.tbgX = clamp(numOr(p.tbgX, TBG_DEF.tbgX), 0, 4); p.tbgY = clamp(numOr(p.tbgY, TBG_DEF.tbgY), -.5, 4);
-  p.thBev = clamp(Math.max(0, numOr(p.thBev, 0)), 0, 30);
+  p.thBev = clamp(Math.max(0, numOr(p.thBev, 0)), 0, 30 * U);
   for (const k of WHEEL_KEYS) p[k] = clamp(numOr(p[k], 0), -1, 1);
   for (const k of PIN_KEYS) p[k] = clamp(numOr(p[k], 0), -200, 200);
-  p.disp = clamp(numOr(p.disp, 0), 0, 200); p.dispS = clamp(numOr(p.dispS, 96), 16, 400); p.dispSp = clamp(numOr(p.dispSp, 1), 0, 10);
-  p.rip = clamp(numOr(p.rip, 0), 0, 120); p.ripS = clamp(numOr(p.ripS, 64), 16, 256); p.ripSp = clamp(numOr(p.ripSp, 2), 0, 15);
+  p.disp = clamp(numOr(p.disp, 0), 0, 200 * U); p.dispS = clamp(numOr(p.dispS, 96), 16 * D, 400 * U); p.dispSp = clamp(numOr(p.dispSp, 1), 0, 10);
+  p.rip = clamp(numOr(p.rip, 0), 0, 120 * U); p.ripS = clamp(numOr(p.ripS, 64), 16 * D, 256 * U); p.ripSp = clamp(numOr(p.ripSp, 2), 0, 15);
+  p.scanS = clamp(numOr(p.scanS, 5), 2 * D, 200 * U);
   p.bulge = clamp(numOr(p.bulge, 0), -1, 1); p.swirl = clamp(numOr(p.swirl, 0), -1, 1);
-  p.gDisp = clamp(numOr(p.gDisp, 0), 0, 200); p.gDispS = clamp(numOr(p.gDispS, 12), 1, 30); p.mos = clamp(numOr(p.mos, 0), 0, 400);
+  p.gDisp = clamp(numOr(p.gDisp, 0), 0, 200 * U); p.gDispS = clamp(numOr(p.gDispS, 12), 1, 30); p.mos = clamp(numOr(p.mos, 0), 0, 400 * U);
+  p.blX = clamp(numOr(p.blX, 0), 0, 400 * U); p.blY = clamp(numOr(p.blY, 0), 0, 400 * U); p.gm = clamp(numOr(p.gm, 0), 0, 1); if (!TONES[p.gmK]) p.gmK = 'sunset'; p.edge = clamp(numOr(p.edge, 0), 0, 1); if (!EDGES[p.edK]) p.edK = 'neon'; p.leak = clamp(numOr(p.leak, 0), 0, 1); p.leakS = clamp(numOr(p.leakS, 1), 0, 10);
   const tmTr = p.tmTrack !== undefined && p.tmTrack !== null && p.tmTrack !== '' ? Math.round(+p.tmTrack) : -1;
   p.tmTrack = Number.isInteger(tmTr) && tmTr >= 0 ? tmTr : -1;
   p.tmMode = p.tmMode in TM_MODES ? p.tmMode : '';
@@ -509,12 +517,12 @@ function normLook(p: any) {
   p.tPathOff = clamp(numOr(p.tPathOff, 0), -200, 200);
   p.tPathBend = clamp(numOr(p.tPathBend, 50), -100, 100);
   p.tPathFlip = !!p.tPathFlip;
-  p.tPathW = clamp(numOr(p.tPathW, 720), 40, 8000);
-  p.tPathH = clamp(numOr(p.tPathH, 320), 40, 8000);
+  p.tPathW = clamp(numOr(p.tPathW, 720), 40 * D, 8000 * U);
+  p.tPathH = clamp(numOr(p.tPathH, 320), 40 * D, 8000 * U);
   if (!Array.isArray(p.tPathData)) p.tPathData = null;
   p.repN = clamp(Math.round(numOr(p.repN, 1)), 1, 40);
-  p.repX = clamp(numOr(p.repX, 0), -4000, 4000);
-  p.repY = clamp(numOr(p.repY, 0), -4000, 4000);
+  p.repX = clamp(numOr(p.repX, 0), -4000 * U, 4000 * U);
+  p.repY = clamp(numOr(p.repY, 0), -4000 * U, 4000 * U);
   p.repRot = clamp(numOr(p.repRot, 0), -360, 360);
   p.repSc = clamp(numOr(p.repSc, 1), 0.1, 3);
   p.repOp = clamp(numOr(p.repOp, 1), 0, 1);
@@ -607,6 +615,7 @@ export function normProject(raw: any): Project {
     ...extras(pr), ...(cams ? { cams } : {}), ...(master ? { master } : {}), ...(bins ? { bins } : {}), ...(typeof pr.brand === 'string' && pr.brand ? { brand: pr.brand } : {}),
   };
   for (const [id, q] of Object.entries<any>(pr.nests || {})) P.nests[id] = { W: q.W || P.W, H: q.H || P.H, tracks: q.tracks || 1, atracks: q.atracks || 1, vt: q.vt || [], at: q.at || [], clips: normClips(q.clips), ...extras(q), ...(normSplit(q.split) ? { split: normSplit(q.split)! } : {}) };
+  if (pr.cover) { const old = P.nests[COVER_ID] ? null : oldCover(pr.cover, P); if (old) P.nests[COVER_ID] = old; if (P.nests[COVER_ID]) P.cover = normCover(pr.cover) }
   if (pr.open?.length) P.open = pr.open;
   for (const S of [P, ...Object.values(P.nests)]) {
     const idSet = new Set(S.clips.map(c => c.id));
@@ -675,7 +684,8 @@ const r10 = (v: number) => Math.round(v * 1e10) / 1e10; // só tira o ruído da 
  * O projeto com os aninhados abertos: cada clipe de dentro vira um clipe comum, no tempo da timeline de fora, com `up` apontando
  * para o aninhado que o contém. Motor, som e exportação só conhecem esta forma. Sem aninhados, devolve o próprio projeto.
  */
-export function flat(P: Project): Project {
+export function flat(P: Project): Project { const v = P.cover?.show && P.nests && coverClip(P); return flatNests(v ? { ...P, cover: undefined, clips: [...P.clips, v] } : P) }
+function flatNests(P: Project): Project {
   if (!P.clips.some(c => c.type === 'nest')) return P; const out: Clip[] = [];
   const add = (L: Clip[], up: Clip | null, Q: Seq | null, seen: string[]) => {
     for (const c of L) {
@@ -799,7 +809,7 @@ export function transAt(P: Project, c: Clip, t: number): TransPose & { on: boole
     const o = transOff(h.outK, clamp((t - (h.outAt - h.post)) / (2 * h.post), 0, 1), false, W, H);
     dx += o.dx; dy += o.dy; s *= o.s; rot += o.rot; op *= o.op; blur += o.blur; bright *= o.bright; sat *= o.sat; hue += o.hue; if (o.clip) clip = o.clip; mb ||= o.mb; on = true;
   }
-  return { dx, dy, s, rot, op, blur, bright, sat, hue, clip, mb, on };
+  return { dx, dy, s, rot, op, blur: blur * (c.p.u || 1), bright, sat, hue, clip, mb, on };
 }
 
 /** janela da fonte que sobra depois do recorte: u0, v0, u1, v1. O que resta tem pelo menos 5% */

@@ -5,6 +5,7 @@ import { clockOn } from '../engine/clock';
 import { expand } from '../engine/split';
 import { Clip, f3, fillTracks, fixedTrack, hasRamp, isA, Key, levels, mk, NEST_MAX, Project, Seq, sliceRamp, srcAt, topOf, TrackMeta, uid, unsolo, used, XF } from '../engine/model';
 
+import { coverClip, COVER_ID, refitCover } from '../engine/cover';
 const SEQ = ['W', 'H', 'tracks', 'atracks', 'vt', 'at', 'clips', 'marks', 'io'] as const, ALL = ['fps', 'bg', 'media', 'fonts', 'css', 'data', 'luts', 'nests', 'bins', 'brand', 'cams', 'master'] as const;
 const pick = (P: any): Seq => Object.fromEntries(SEQ.map(k => [k, P[k]])) as any, clone = <T,>(o: T): T => JSON.parse(JSON.stringify(o));
 const E = 1e-4, r6 = (v: number) => +v.toFixed(6);
@@ -14,7 +15,7 @@ interface Ctx { P(): Project; set(P: Project): void; insertTrack(at: number, au?
 export const bare = (s: string) => s.replace(/,"open":\[[^\]]*\]\}$/, '}');
 export function makeNests(X: Ctx) {
   let top: Project | null = null, path: { c: string; n: string }[] = [];
-  const P = () => X.P(), view = (R: Project, id: string): Project => ({ ...R, marks: undefined, io: undefined, ...R.nests[id] }); // os marcadores de fora não valem dentro
+  const P = () => X.P(), view = (R: Project, id: string): Project => ({ ...R, marks: undefined, io: undefined, cover: undefined, ...R.nests[id] }); // os marcadores e a capa de fora não valem dentro
   /** o projeto inteiro, com o que mudou no aninhado aberto */
   function whole(): Project {
     if (!top) return P(); const p = P() as any, R = { ...top } as any; for (const k of ALL) R[k] = p[k];
@@ -24,18 +25,18 @@ export function makeNests(X: Ctx) {
   const seqs = (): { clips: Clip[] }[] => { const L: any[] = [P()], id = path[path.length - 1]?.n; if (top) L.push(top); for (const k in P().nests) if (k !== id) L.push(P().nests[k]); return L };
   /** põe um projeto inteiro no editor, reabrindo o aninhado marcado nele, se ainda existir */
   function load(R: Project) {
-    path = []; let L = R.clips; for (const o of R.open || []) { if (!R.nests[o.n] || !L.some(c => c.id === o.c && c.nest === o.n)) break; path.push(o); L = R.nests[o.n].clips }
+    path = []; let L = R.clips; for (const o of R.open || []) { if (!R.nests[o.n] || !(o.n === COVER_ID && !path.length ? R.cover : L.some(c => c.id === o.c && c.nest === o.n))) break; path.push(o); L = R.nests[o.n].clips }
     delete R.open; top = path.length ? R : null; X.set(top ? view(R, path[path.length - 1].n) : R);
   }
   /** retrato para o histórico e a sessão: leva também o que está aberto */
   const snap = () => JSON.stringify(path.length ? { ...whole(), open: path } : whole());
   /** tira do projeto os aninhados que não aparecem mais em lugar nenhum */
-  function prune() { const N = P().nests, W = whole(), live = used(W.nests, W.clips); for (const o of path) live.add(o.n); for (const id in N) if (!live.has(id)) delete N[id] }
+  function prune() { const N = P().nests, W = whole(), live = used(W.nests, [...W.clips, ...(W.cover && W.nests[COVER_ID]?.clips || [])]); if (W.cover) live.add(COVER_ID); for (const o of path) live.add(o.n); for (const id in N) if (!live.has(id)) delete N[id] }
   function open(c: Clip) { const R = whole(); if (!c.nest || !R.nests[c.nest] || R.nests[c.nest].split || path.length >= NEST_MAX) return false; /* um Split view se edita na prévia */ top = R; path = [...path, { c: c.id, n: c.nest }]; X.set(view(R, c.nest)); return true }
   /** volta n níveis. Devolve os clipes que estavam abertos, do mais interno para o de fora */
   function close(n = 1): string[] { const out: string[] = []; while (n-- > 0 && path.length) { const R = whole(); out.push(path.pop()!.c); top = path.length ? R : null; X.set(top ? view(R, path[path.length - 1].n) : R) } return out }
   /** onde cada nível aberto está na timeline de fora, do mais externo para o mais interno */
-  const trail = () => { const R = whole(); let L = R.clips; return path.map(o => { const c = L.find(c => c.id === o.c)!; L = R.nests[o.n].clips; return c }) };
+  const trail = () => { const R = whole(); let L = R.clips; return path.map(o => { const c = o.n === COVER_ID ? coverClip(R) || mk('nest', { name: 'Cover', dur: 1 / R.fps }, R.W, R.H) : L.find(c => c.id === o.c)!; L = R.nests[o.n].clips; return c }) };
   /** em que nível está a timeline aberta (0 = projeto). Um aninhado repetido conta pelo lugar mais fundo */
   function level() { const id = path[path.length - 1]?.n, R = whole(); let m = 0; const go = (L: Clip[], d: number) => { if (d < NEST_MAX) for (const c of L) if (c.nest && R.nests[c.nest]) { if (c.nest === id) m = Math.max(m, d + 1); go(R.nests[c.nest].clips, d + 1) } }; if (id) go(R.clips, 0); return m }
   const count = (id: string) => seqs().reduce((n, q) => n + q.clips.filter(c => c.nest === id).length, 0);
@@ -114,5 +115,9 @@ export function makeNests(X: Ctx) {
   const shift = (c: Clip, d: number) => { for (const a of Object.values(c.kf)) for (const q of a as Key[]) q.t = r6(q.t - d) };
   /** duração do conteúdo: até onde dá para esticar o clipe */
   const length = (c: Clip) => { const q = c.nest && P().nests[c.nest]; return q && !q.split ? Math.max(f3(1 / P().fps), ...q.clips.map(k => k.start + k.dur)) : 1e9 };
-  return { whole, seqs, load, snap, prune, open, close, trail, count, nest, unnest, detach, apart, length, room: () => level() + 1 <= NEST_MAX, depth: () => path.length };
+  /** o projeto de fora, onde mora `cover` */
+  const root = () => top || P(), inCover = () => path[0]?.n === COVER_ID;
+  /** abre a composição da capa, a partir da timeline principal */
+  function openCover() { const R = whole(); if (path.length || !R.cover || !R.nests[COVER_ID]) return false; refitCover(R.nests[COVER_ID], R); top = R; path = [{ c: COVER_ID, n: COVER_ID }]; X.set(view(R, COVER_ID)); return true }
+  return { whole, root, inCover, openCover, seqs, load, snap, prune, open, close, trail, count, nest, unnest, detach, apart, length, room: () => level() + 1 <= NEST_MAX, depth: () => path.length, /** qual aninhado está aberto */ openId: () => path[path.length - 1]?.n };
 }

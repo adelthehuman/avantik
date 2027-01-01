@@ -80,7 +80,8 @@ const api = {
   /** tamanho da interface: 1 é o normal */
   setZoom: (f: number) => webFrame.setZoomFactor(f),
   /** captura o retângulo do palco (em pixels CSS, já ajustado pelo zoom) para os escopos de vídeo */
-  captureStage: (r: { x: number; y: number; width: number; height: number }, maxW = 320) => {
+  captureStage: (r: { x: number; y: number; width: number; height: number }, maxW = 320, apart = false) => { // apart: a prévia está na janela dela, que não muda de tamanho de letra
+    if (apart) return ipcRenderer.invoke('captureStage', r, maxW, true) as Promise<{ w: number; h: number; bgra: Uint8Array } | null>;
     const z = webFrame.getZoomFactor() || 1;
     return ipcRenderer.invoke('captureStage', { x: r.x * z, y: r.y * z, width: r.width * z, height: r.height * z }, maxW) as Promise<{ w: number; h: number; bgra: Uint8Array } | null>;
   },
@@ -136,7 +137,7 @@ const api = {
   onStab: (cb: (pct: number) => void) => ipcRenderer.on('stabProgress', (_e, pct) => cb(pct)),
   measureMix: (json: string) => ipcRenderer.invoke('measureMix', json),
   exportVideo: (json: string, out: string, opts: any) => ipcRenderer.invoke('exportVideo', json, out, opts),
-  extractFrame: (json: string, at: number, projFile: string | null) => ipcRenderer.invoke('extractFrame', json, at, projFile),
+  extractFrame: (json: string, at: number, projFile: string | null, name?: string) => ipcRenderer.invoke('extractFrame', json, at, projFile, name),
   cancelExport: () => ipcRenderer.invoke('cancelExport'),
   onProgress: (cb: (f: number, n: number) => void) => { ipcRenderer.removeAllListeners('exportProgress'); ipcRenderer.on('exportProgress', (_e, f, n) => cb(f, n)) },
   pcm: async (p: string, at: number, dur: number, speed: number, vari: boolean) => { const b = await ipcRenderer.invoke('pcm', p, at, dur, speed, vari); if (b.fault) return b; return new Float32Array(b.buffer.slice(b.byteOffset, b.byteOffset + (b.byteLength & ~7))) },
