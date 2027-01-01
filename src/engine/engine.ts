@@ -75,6 +75,8 @@ const G: Record<string, string> = {
 };
 const CSSF: Record<string, string> = { blur: 'blur(calc(var(--blur)*1px))', bright: 'brightness(var(--bri))', flk: 'brightness(var(--flk,1))', contrast: 'contrast(var(--con))', sat: 'saturate(var(--sat))', hue: 'hue-rotate(calc(var(--hue)*1deg))', gray: 'grayscale(var(--gry))', sepia: 'sepia(var(--sep,0))', invert: 'invert(var(--inv,0))' };
 /** efeitos feitos com filtro SVG: peças do filtro e os atributos para cada valor (sempre lineares, para os keyframes) */
+/** duração do trecho de som a cada movimento do cursor, em segundos */
+const SNIP = .08;
 const SVGF: Record<string, { body: string; set: (v: number) => [string, Record<string, any>][] }> = {
   fTemp: { body: '<feColorMatrix class="q0" in="IN" result="OUT"/>', set: v => [['.q0', { values: `${1 + .22 * v} 0 0 0 0 0 1 0 0 0 0 0 ${1 - .3 * v} 0 0 0 0 0 1 0` }]] },
   glow: { body: '<feColorMatrix class="q0" in="IN"/><feGaussianBlur stdDeviation="28" edgeMode="duplicate" result="g1"/><feBlend in="IN" in2="g1" mode="screen" result="OUT"/>', set: v => [['.q0', { values: `${1.5 * v} 0 0 0 ${-.5 * v} 0 ${1.5 * v} 0 0 ${-.5 * v} 0 0 ${1.5 * v} 0 ${-.5 * v} 0 0 0 1 0` }]] },
@@ -1273,7 +1275,14 @@ export class Engine {
       else if (e.media) this.drive(e, e.media, t, playing, false);
     }
   }
-  /** toca áudio no instante t durante o scrub, sem pausar entre quadros de mouse */
+  /** até onde, no arquivo, vai o trecho curto que cada som está tocando no scrub */
+  private snips = new Map<HTMLMediaElement, number>();
+  /** para os trechos do scrub que já tocaram o bastante. Devolve se ainda há algum tocando */
+  trimScrub(): boolean {
+    for (const [m, end] of this.snips) if (m.paused || (!m.seeking && m.currentTime >= end)) { if (!m.paused && !this.playing) m.pause(); this.snips.delete(m) }
+    return this.snips.size > 0;
+  }
+  /** toca um trecho curto (SNIP) a partir do instante t durante o scrub */
   scrubAudio(t: number) {
     for (const e of this.els.values()) {
       const c = e.c, [a, b] = span(c), on = t >= a && t < b;
@@ -1307,18 +1316,19 @@ export class Engine {
       const vol = Math.max(0, gain(c, t) * cfg);
       if (!this.opts.rig?.sync(m, c, vol, true, 1, false)) { m.muted = !vol; m.volume = Math.min(1, vol) }
       if (vol <= 0) { if (!m.paused) m.pause(); continue }
-      // enquanto já toca, só reposiciona se o cursor saltou longe (> 160 ms); assim a fala flui sem picotar a cada movimento
+      // enquanto já toca, só reposiciona se o cursor saltou longe; o trecho acaba pouco depois do cursor, e não segue sozinho
+      this.snips.set(m, target + SNIP * sp);
       if (m.paused) {
         if (Math.abs(m.currentTime - target) > 0.025) m.currentTime = target;
         m.play().catch(err => { if (err.name !== 'AbortError') note(err, 'AUD-004') });
-      } else if (Math.abs(m.currentTime - target) > 0.16) {
+      } else if (Math.abs(m.currentTime - target) > 0.1) {
         m.currentTime = target;
       }
     }
   }
   /** silencia imediatamente o áudio do scrub quando o usuário para de arrastar */
   stopScrubAudio() {
-    if (this.playing) return;
+    this.snips.clear(); if (this.playing) return;
     for (const e of this.els.values()) {
       if (e.snd && !e.snd.paused) e.snd.pause();
       if (e.media && !e.media.paused) e.media.pause();

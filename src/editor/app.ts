@@ -1098,7 +1098,7 @@ function previewAnim(c: Clip, which: 'inA' | 'outA') {
 }
 /** A prévia anda de quadro em quadro do projeto: a 24 quadros/s a imagem muda 24 vezes por segundo, como no arquivo exportado. L durante a reprodução dobra o relógio e o som. */
 function play() {
-  if (playing || nst.inCover()) return; stopScrubAudioNow(true); showPreview(null); if (t >= total(P) - 1e-3) t = 0; playRate = 1; eng.playAt = 1; vhost.clock = 1; playing = true; $('#play').innerHTML = ICON.pause;
+  if (playing || nst.inCover()) return; stopScrubAudioNow(); showPreview(null); if (t >= total(P) - 1e-3) t = 0; playRate = 1; eng.playAt = 1; vhost.clock = 1; playing = true; $('#play').innerHTML = ICON.pause;
   let lastT = 0, shown = -1;
   const step = (now: number) => {
     if (!playing) return; t += lastT ? (now - lastT) / 1000 * playRate : 0; lastT = now; const T = total(P);
@@ -1111,7 +1111,7 @@ function play() {
   };
   requestAnimationFrame(step);
 }
-function pause() { stopScrubAudioNow(true); segPreview = null; if (playing) t = clamp(Math.round(t * P.fps) / P.fps, 0, total(P)); playing = false; playRate = 1; eng.playAt = 1; vhost.clock = 1; $('#play').innerHTML = ICON.play; eng.syncMedia(t, false); updPH(); $('#time').textContent = timeText(t); syncInsp(); reqDraw(); sound.draw(); ramp.draw(); graph.sync() }
+function pause() { stopScrubAudioNow(); segPreview = null; if (playing) t = clamp(Math.round(t * P.fps) / P.fps, 0, total(P)); playing = false; playRate = 1; eng.playAt = 1; vhost.clock = 1; $('#play').innerHTML = ICON.play; eng.syncMedia(t, false); updPH(); $('#time').textContent = timeText(t); syncInsp(); reqDraw(); sound.draw(); ramp.draw(); graph.sync() }
 const stepT = (d: number) => { if (playing) pause(); setTime(clamp(Math.round((t + d) * P.fps) / P.fps, 0, total(P))) };
 
 /* ---------- timeline ---------- */
@@ -1228,18 +1228,14 @@ function renderTL() {
   updPH(); $('#time').textContent = fmt(t) + ' / ' + fmt(total(P));
   drawWaves();
 }
-let scrubAudioT: any = null;
-function stopScrubAudioNow(immediate = true) {
-  clearTimeout(scrubAudioT); scrubAudioT = null;
-  if (immediate) { eng.stopScrubAudio(); return }
-  // ao soltar o cursor, deixa a sílaba atual tocar até o fim para ficar inteligível
-  scrubAudioT = setTimeout(() => { scrubAudioT = null; if (!playing) eng.stopScrubAudio() }, 220);
-}
+let scrubAudioT: any = null, scrubEnd = 0;
+const stopScrubAudioNow = () => { clearTimeout(scrubAudioT); scrubAudioT = null; eng.stopScrubAudio() };
+/** um trecho curto de som por movimento. O motor conta pelo que já tocou, e não pelo relógio: um arquivo lento para abrir ainda se ouve, até 0,3 s de espera */
 function scrubAudioTick() {
   if (!scrubAudioOn() || playing) return;
-  eng.scrubAudio(t);
-  clearTimeout(scrubAudioT);
-  scrubAudioT = setTimeout(() => { scrubAudioT = null; if (!playing) eng.stopScrubAudio() }, 320);
+  eng.scrubAudio(t); scrubEnd = performance.now() + 300; clearTimeout(scrubAudioT);
+  const watch = () => { if (playing) { scrubAudioT = null; return } if (eng.trimScrub() && performance.now() < scrubEnd) scrubAudioT = setTimeout(watch, 10); else stopScrubAudioNow() };
+  scrubAudioT = setTimeout(watch, 10);
 }
 const nearPlayhead = (clientX: number) => Math.abs(clientX - ($('#ticks').getBoundingClientRect().left + t * pps)) <= 14;
 function scrub(e: PointerEvent) {
@@ -1254,7 +1250,7 @@ function scrub(e: PointerEvent) {
     first = false;
   };
   move(e);
-  dragLoop(e, move, () => stopScrubAudioNow(false));
+  dragLoop(e, move, () => {}); // ao soltar, o trecho curto termina sozinho
 }
 $('#ticks').addEventListener('pointerdown', e => { if (marks.press(e) || e.button) return; e.preventDefault(); scrub(e) });
 $('#tl').addEventListener('pointermove', e => {

@@ -16,6 +16,7 @@ export const LAYERS: Record<string, [string, Record<string, any>]> = {
   sepia: ['Sepia', { sepia: .85, contrast: 1.05, vig: .4 }],
   nitidez: ['Sharpen', { sharp: .8, contrast: 1.06 }],
   cyber: ['Cyberpunk', { sat: 1.6, contrast: 1.25, hue: -22, glow: .55, rgb: 8, scan: .3 }],
+  fritura: ['Deepfry', { sat: 2.8, contrast: 1.7, bright: 1.1, fTemp: .6, sharp: 1, post: .35, grain: .45, glow: .15, mos: 4 }],
   poster: ['Posterize', { post: .65, sat: 1.35, contrast: 1.2 }],
   mosaico: ['Mosaic', { mos: 40 }],
   halftone: ['Halftone', { ht: 1, htS: 12, htCol: 0 }],
@@ -73,11 +74,11 @@ export const LAYER_CATS: [string, string[]][] = [
   ['Light', ['brilho', 'halacao', 'vazamento', 'flare', 'sonho', 'nevoa', 'neon', 'cintilar', 'estrobo']],
   ['Duotone', ['duoSunset', 'duoOcean', 'duoBerry', 'duoGold', 'blueprint', 'quartoVermelho']],
   ['Art', ['poster', 'halftone', 'halftoneC', 'quadrinhos', 'contornoNeon', 'nanquim', 'negativo']],
-  ['Glitch and screens', ['rgb', 'rasgo', 'sinalRuim', 'pixel', 'cyber', 'noturna', 'termica', 'cameraSeg']],
+  ['Glitch and screens', ['rgb', 'rasgo', 'sinalRuim', 'pixel', 'fritura', 'cyber', 'noturna', 'termica', 'cameraSeg']],
   ['Distortion', ['calor', 'agua', 'ondas', 'espelhoDagua', 'olhoPeixe', 'beliscao', 'vortice']],
   ['Motion', ['tremor', 'camMao', 'terremoto', 'impacto', 'velocidadeH', 'velocidadeV']],
 ];
 /** as que se mexem: a miniatura toca com o mouse em cima. Nas outras, o mouse mostra a imagem sem o efeito */
-export const MOVING = new Set(['filme8', 'filme16', 'filme35', 'antigo', 'cinema', 'grao', 'tremor', 'cintilar', 'vhs', 'noir', 'calor', 'agua', 'rasgo', 'superOito', 'cinemaMudo', 'polaroid', 'vazamento', 'estrobo', 'noturna', 'cameraSeg', 'sinalRuim', 'ondas', 'espelhoDagua', 'terremoto', 'camMao', 'impacto']);
+export const MOVING = new Set(['filme8', 'filme16', 'filme35', 'antigo', 'cinema', 'grao', 'tremor', 'cintilar', 'vhs', 'noir', 'calor', 'agua', 'rasgo', 'superOito', 'cinemaMudo', 'polaroid', 'vazamento', 'estrobo', 'noturna', 'cameraSeg', 'sinalRuim', 'fritura', 'ondas', 'espelhoDagua', 'terremoto', 'camMao', 'impacto']);
 /** quadros de cada miniatura que se mexe, lado a lado no arquivo */
 export const THUMB_FRAMES = 12;

@@ -241,7 +241,7 @@ export const PT: Record<string, string> = {
   'Blank adjustment': 'Ajuste em branco', 'Black and white': 'Preto e branco', 'Warm': 'Quente', 'Cool': 'Frio', 'Old film': 'Filme antigo', 'Cinematic': 'Cinematográfico', 'Vignette': 'Vinheta',
   'Film grain': 'Granulado de filme', 'Glow': 'Brilho difuso', 'Neon': 'Neon', 'Effect layer': 'Camada de efeito',
   'Mosaic': 'Mosaico', 'Mosaic size': 'Tamanho do mosaico',
-  'VHS / Retro': 'VHS / Retrô', 'Dreamy': 'Sonho', 'Film noir': 'Filme noir', 'Sepia': 'Sépia', 'Sharpen': 'Nitidez', 'Cyberpunk': 'Cyberpunk', 'Posterize': 'Posterizar', 'Halftone': 'Meio-tom', 'Color halftone': 'Meio-tom colorido', 'Flicker': 'Cintilação', 'Negative': 'Negativo', 'Cinema bars': 'Barras de cinema',
+  'VHS / Retro': 'VHS / Retrô', 'Dreamy': 'Sonho', 'Film noir': 'Filme noir', 'Sepia': 'Sépia', 'Sharpen': 'Nitidez', 'Cyberpunk': 'Cyberpunk', 'Deepfry': 'Meme frito', 'Posterize': 'Posterizar', 'Halftone': 'Meio-tom', 'Color halftone': 'Meio-tom colorido', 'Flicker': 'Cintilação', 'Negative': 'Negativo', 'Cinema bars': 'Barras de cinema',
   'Changes everything on the tracks below it. Click to add on top, or drag onto the timeline.': 'Muda tudo nas pistas abaixo dela. Clique para pôr por cima, ou arraste para a timeline.',
   'Click to add, or drag onto the timeline or the preview.': 'Clique para adicionar, ou arraste para a timeline ou a prévia.', 'Draw (P)': 'Desenhar (P)', 'Import SVG…': 'Importar SVG…',
   'Data (CSV)': 'Dados (CSV)', 'Spreadsheet': 'Planilha', 'Import CSV': 'Importar CSV', 'Replace spreadsheet': 'Trocar planilha', 'Fonts': 'Fontes', 'Import font': 'Importar fonte', 'Remove': 'Remover', 'Project CSS': 'CSS do projeto',
