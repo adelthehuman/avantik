@@ -8,6 +8,8 @@ import { normBeats, normIo, normMarks } from './marks';
 import { normCams } from './cams';
 import { Master, normMaster } from './master';
 import { expand, normCell, normSplit, type Cell, type Split } from './split';
+import { Cover, coverClip, COVER_ID, normCover, oldCover } from './cover';
+import { EDGES, TONES } from './tones';
 import { Lock, LOCK_DEF, normLock, normStab, STAB_DEF, type Stab } from './stab';
 
 /** alças de uma Bézier cúbica, no estilo CSS: x entre 0 e 1, y pode passar de 0 e 1 */
@@ -68,6 +70,7 @@ export interface Project {
   /** limitador e volume da mixagem inteira (master.ts) */ master?: Master;
   /** multicâmeras, comuns a todas as timelines do projeto */ cams?: Record<string, Cam>;
   /** kit de marca aplicado: as legendas novas nascem no estilo dele */ brand?: string;
+  /** capa do vídeo (cover.ts), só na raiz do projeto. O conteúdo fica em nests.cover */ cover?: Cover;
 }
 
 export const TYPES: Record<string, string> = {
@@ -86,7 +89,7 @@ export const ANIM = ['x', 'y', 'w', 'h', 'rot', 'scale', 'op', 'fill', 'fill2', 
   'wLr', 'wLg', 'wLb', 'wLy', 'wMr', 'wMg', 'wMb', 'wMy', 'wHr', 'wHg', 'wHb', 'wHy',
   'cpTLx', 'cpTLy', 'cpTRx', 'cpTRy', 'cpBLx', 'cpBLy', 'cpBRx', 'cpBRy',
   'fTemp', 'rgb', 'glow', 'vig', 'grain', 'sharp', 'post', 'scan', 'bars', 'ht', 'htS', 'htCol', 'flk', 'flkS', 'hal', 'halS', 'halT', 'halH', 'fg', 'fgS', 'fgC', 'fgW',
-  'disp', 'dispS', 'dispSp', 'rip', 'ripS', 'ripSp', 'bulge', 'swirl', 'gDisp', 'gDispS', 'mos',
+  'disp', 'dispS', 'dispSp', 'rip', 'ripS', 'ripSp', 'bulge', 'swirl', 'gDisp', 'gDispS', 'mos', 'blX', 'blY', 'gm', 'edge', 'leak', 'leakS',
   'tPathOff', 'tPathBend', 'repX', 'repY', 'repRot', 'repSc', 'repOp',
   'mX', 'mY', 'mW', 'mH', 'mRot', 'mRad', 'mFe', 'pnX', 'pnY', 'pnZ', 'skI', 'skS', 'skX', 'skY', 'skR'];
 /** máscara: posição e tamanho em % do clipe, cantos e borda suave em pixels */
@@ -198,7 +201,8 @@ export const TM_DEF = { tmTrack: -1, tmMode: '' };
 export const LAYER_DEF = {
   fTemp: 0, rgb: 0, glow: 0, vig: 0, grain: 0, sharp: 0, post: 0, scan: 0, bars: 0, ht: 0, htS: 12, htCol: 0, flk: 0, flkS: 12, /** halação: força, raio, a partir de que luz e cor */ hal: 0, halS: 24, halT: .7, halH: .35,
   /** grão de filme (film.ts): força, formato (35, 16 ou 8), tamanho, cor e balanço do quadro em pixels */ fg: 0, fgK: '35', fgS: 1, fgC: .3, fgW: 0,
-  disp: 0, dispS: 96, dispSp: 1, rip: 0, ripS: 64, ripSp: 2, bulge: 0, swirl: 0, gDisp: 0, gDispS: 12, /** mosaico: lado de cada quadradinho, em pixels do projeto (0 = desligado) */ mos: 0, area: 'rect',
+  disp: 0, dispS: 96, dispSp: 1, rip: 0, ripS: 64, ripSp: 2, bulge: 0, swirl: 0, gDisp: 0, gDispS: 12, /** mosaico: lado de cada quadradinho, em pixels do projeto (0 = desligado) */ mos: 0,
+  /** desfoque só na horizontal e só na vertical, em pixels; mapa de tons e a paleta (tones.ts); contornos; vazamento de luz e a velocidade dele */ blX: 0, blY: 0, gm: 0, gmK: 'sunset', edge: 0, edK: 'neon', leak: 0, leakS: 1, area: 'rect',
 };
 /** parâmetros derivados do halftone (retícula 45° cujo raio dos pontos acompanha a luminância) */
 export function halftoneParams(ht: number, htS: number, htCol: number) {
@@ -502,6 +506,7 @@ function normLook(p: any) {
   p.rip = clamp(numOr(p.rip, 0), 0, 120); p.ripS = clamp(numOr(p.ripS, 64), 16, 256); p.ripSp = clamp(numOr(p.ripSp, 2), 0, 15);
   p.bulge = clamp(numOr(p.bulge, 0), -1, 1); p.swirl = clamp(numOr(p.swirl, 0), -1, 1);
   p.gDisp = clamp(numOr(p.gDisp, 0), 0, 200); p.gDispS = clamp(numOr(p.gDispS, 12), 1, 30); p.mos = clamp(numOr(p.mos, 0), 0, 400);
+  p.blX = clamp(numOr(p.blX, 0), 0, 400); p.blY = clamp(numOr(p.blY, 0), 0, 400); p.gm = clamp(numOr(p.gm, 0), 0, 1); if (!TONES[p.gmK]) p.gmK = 'sunset'; p.edge = clamp(numOr(p.edge, 0), 0, 1); if (!EDGES[p.edK]) p.edK = 'neon'; p.leak = clamp(numOr(p.leak, 0), 0, 1); p.leakS = clamp(numOr(p.leakS, 1), 0, 10);
   const tmTr = p.tmTrack !== undefined && p.tmTrack !== null && p.tmTrack !== '' ? Math.round(+p.tmTrack) : -1;
   p.tmTrack = Number.isInteger(tmTr) && tmTr >= 0 ? tmTr : -1;
   p.tmMode = p.tmMode in TM_MODES ? p.tmMode : '';
@@ -607,6 +612,7 @@ export function normProject(raw: any): Project {
     ...extras(pr), ...(cams ? { cams } : {}), ...(master ? { master } : {}), ...(bins ? { bins } : {}), ...(typeof pr.brand === 'string' && pr.brand ? { brand: pr.brand } : {}),
   };
   for (const [id, q] of Object.entries<any>(pr.nests || {})) P.nests[id] = { W: q.W || P.W, H: q.H || P.H, tracks: q.tracks || 1, atracks: q.atracks || 1, vt: q.vt || [], at: q.at || [], clips: normClips(q.clips), ...extras(q), ...(normSplit(q.split) ? { split: normSplit(q.split)! } : {}) };
+  if (pr.cover) { const old = P.nests[COVER_ID] ? null : oldCover(pr.cover, P); if (old) P.nests[COVER_ID] = old; if (P.nests[COVER_ID]) P.cover = normCover(pr.cover) }
   if (pr.open?.length) P.open = pr.open;
   for (const S of [P, ...Object.values(P.nests)]) {
     const idSet = new Set(S.clips.map(c => c.id));
@@ -675,7 +681,8 @@ const r10 = (v: number) => Math.round(v * 1e10) / 1e10; // só tira o ruído da 
  * O projeto com os aninhados abertos: cada clipe de dentro vira um clipe comum, no tempo da timeline de fora, com `up` apontando
  * para o aninhado que o contém. Motor, som e exportação só conhecem esta forma. Sem aninhados, devolve o próprio projeto.
  */
-export function flat(P: Project): Project {
+export function flat(P: Project): Project { const v = P.cover?.show && P.nests && coverClip(P); return flatNests(v ? { ...P, cover: undefined, clips: [...P.clips, v] } : P) }
+function flatNests(P: Project): Project {
   if (!P.clips.some(c => c.type === 'nest')) return P; const out: Clip[] = [];
   const add = (L: Clip[], up: Clip | null, Q: Seq | null, seen: string[]) => {
     for (const c of L) {

@@ -5,7 +5,7 @@ import { CATALOG } from '../errors';
 import { PT, PT_RULES, PT_PARTS, PT_AT, ERR_PT, ptFix } from '../i18n/pt';
 
 let dict: Record<string, string> | null = null;
-const ATTRS = ['title', 'aria-label', 'placeholder'];
+const ATTRS = ['title', 'aria-label', 'placeholder', 'label'];
 /** onde nunca se traduz: a composição e os nomes que a pessoa escreveu */
 const KEEP = '#root, [translate="no"], .nm, .tn, .mn, textarea, [contenteditable], kbd';
 
@@ -63,13 +63,13 @@ function walk(root: Node) {
   for (let n = w.nextNode(); n; n = w.nextNode()) n.nodeType === 3 ? doText(n as Text) : doAttrs(n as Element);
 }
 
-let watch: MutationObserver | null = null;
+let watch: MutationObserver | null = null; const others = new Set<HTMLElement>(), SEE: MutationObserverInit = { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ATTRS };
 /** liga a língua: 'en' desfaz tudo, 'pt-BR' traduz e passa a traduzir o que aparecer depois */
 export function setLanguage(lang: string) {
   dict = lang === 'pt-BR' ? build() : null;
   document.documentElement.lang = lang === 'pt-BR' ? 'pt-BR' : 'en';
   watch?.disconnect(); watch = null;
-  walk(document.body);
+  for (const b of [document.body, ...others]) walk(b);
   if (!dict) return;
   watch = new MutationObserver(list => {
     for (const r of list) {
@@ -78,5 +78,7 @@ export function setLanguage(lang: string) {
       else for (const n of r.addedNodes) walk(n);
     }
   });
-  watch.observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ATTRS });
+  for (const b of [document.body, ...others]) watch.observe(b, SEE);
 }
+/** traduz também o corpo de outra janela (popout.ts). Devolve como parar */
+export function also(b: HTMLElement) { others.add(b); walk(b); watch?.observe(b, SEE); return () => { others.delete(b) } }

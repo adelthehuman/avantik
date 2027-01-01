@@ -1,5 +1,5 @@
 // Processo principal do Electron: janela, menus, diálogos de arquivo e exportação de vídeo.
-import { app, BrowserWindow, Menu, clipboard, dialog, shell, systemPreferences, NativeImage } from 'electron';
+import { app, BrowserWindow, Menu, clipboard, dialog, screen, shell, systemPreferences, NativeImage } from 'electron';
 import { createHash } from 'node:crypto';
 import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -53,6 +53,26 @@ let cancelExport = false;
 /** a janela só fecha de verdade depois que o editor confirma, para poder perguntar pelo projeto não salvo */
 let allowClose = false;
 
+/** a janela da prévia (popout.ts). O conteúdo é da página do editor; aqui ficam o lugar, que é lembrado, e quem está na frente */
+let prev: BrowserWindow | null = null;
+function popWindow(w: BrowserWindow) {
+  const file = path.join(app.getPath('userData'), 'preview-window.json');
+  w.webContents.setWindowOpenHandler(({ frameName, url }) => {
+    if (frameName !== 'preview' || url !== 'about:blank') return { action: 'deny' };
+    let b: Partial<Electron.Rectangle> = { width: 720, height: 560 };
+    // num monitor que foi desligado a janela nasceria fora da tela
+    try { const q = JSON.parse(fs.readFileSync(file, 'utf8')), a = screen.getDisplayMatching(q).workArea; if (q.width >= 240 && q.height >= 200 && q.x < a.x + a.width - 80 && q.x + q.width > a.x + 80 && q.y >= a.y - 8 && q.y < a.y + a.height - 60) b = { x: q.x, y: q.y, width: q.width, height: q.height } } catch { /* primeira vez */ }
+    return { action: 'allow', overrideBrowserWindowOptions: { ...b, minWidth: 240, minHeight: 200, backgroundColor: '#171719', title: NAME, autoHideMenuBar: true, icon: path.join(DIST, 'icon.png'), show: !process.env.EDITOR_TEST, webPreferences: { preload: undefined, contextIsolation: true, sandbox: false, offscreen: false, backgroundThrottling: false } } };
+  });
+  w.webContents.on('did-create-window', (p, { frameName }) => {
+    if (frameName !== 'preview') return; prev = p; let T: NodeJS.Timeout; const keep = () => { clearTimeout(T); T = setTimeout(() => { if (!p.isDestroyed() && !p.isFullScreen() && !p.isMinimized()) try { fs.writeFileSync(file, JSON.stringify(p.getBounds())) } catch (e) { note(e, 'APP-008') } }, 400) };
+    p.on('move', keep); p.on('resize', keep); p.on('closed', () => { clearTimeout(T); if (prev === p) prev = null }); p.webContents.on('will-navigate', e => e.preventDefault()); p.setAlwaysOnTop(true, 'floating');
+  });
+  w.on('closed', () => { if (prev && !prev.isDestroyed()) prev.destroy() });
+}
+// flutua sobre a janela principal, mas não sobre os outros apps
+app.on('browser-window-focus', () => { if (prev && !prev.isDestroyed()) prev.setAlwaysOnTop(true, 'floating') });
+app.on('browser-window-blur', () => setTimeout(() => { if (prev && !prev.isDestroyed() && !BrowserWindow.getFocusedWindow()) prev.setAlwaysOnTop(false) }, 50));
 function createWindow() {
   win = new BrowserWindow({
     width: 1480, height: 920, minWidth: 900, minHeight: 600, backgroundColor: '#171719', title: 'Avantik',
@@ -60,6 +80,7 @@ function createWindow() {
     show: !process.env.EDITOR_TEST, // testes automáticos rodam sem aparecer na tela
     webPreferences: { preload: path.join(DIST, 'preload.js'), contextIsolation: true, sandbox: false, offscreen: !!process.env.EDITOR_TEST },
   });
+  popWindow(win);
   win.loadFile(path.join(DIST, 'editor.html'));
   // a lista de fontes do sistema só é liberada com um gesto do usuário; daqui ela conta como gesto
   win.webContents.on('did-finish-load', () => { win?.webContents.executeJavaScript('window.__fonts && window.__fonts()', true).catch(e => note(e, 'APP-006')) });
@@ -146,7 +167,7 @@ function buildMenu() {
       { label: 'Nest Clips', accelerator: 'Alt+G', click: () => send('nest') },
       { label: 'Unnest', accelerator: 'Alt+Shift+G', click: () => send('unnest') },
     ] },
-    { label: 'View', submenu: [{ label: 'Multicam', click: () => send('camsView') }, { label: 'Motion Path', click: () => send('motionPath') }, { label: 'Captions', accelerator: 'Shift+CmdOrCtrl+T', click: () => send('captions') }, { label: 'Transcript', click: () => send('transcript') }, { label: 'Sound Effects', click: () => send('sfx') }, { label: 'Brand Kits', click: () => send('brand') }, { label: 'Video Scopes', click: () => send('scopes') }, { type: 'separator' }, { role: 'reload' }, { role: 'toggleDevTools' }, { type: 'separator' }, { role: 'togglefullscreen' }] },
+    { label: 'View', submenu: [{ label: 'Multicam', click: () => send('camsView') }, { label: 'Motion Path', click: () => send('motionPath') }, { label: 'Captions', accelerator: 'Shift+CmdOrCtrl+T', click: () => send('captions') }, { label: 'Transcript', click: () => send('transcript') }, { label: 'Sound Effects', click: () => send('sfx') }, { label: 'Brand Kits', click: () => send('brand') }, { label: 'Cover', click: () => send('cover') }, { label: 'Preview in Separate Window', click: () => send('popout') }, { label: 'Video Scopes', click: () => send('scopes') }, { type: 'separator' }, { role: 'reload' }, { role: 'toggleDevTools' }, { type: 'separator' }, { role: 'togglefullscreen' }] },
     mac ? { role: 'windowMenu', submenu: [{ role: 'minimize' }, { role: 'zoom' }, { type: 'separator' }, { role: 'front' }] } : { label: 'Window', submenu: [{ role: 'minimize' }, { role: 'close' }] },
     { role: 'help', label: 'Help', submenu: [...(mac ? [] : [{ label: 'About ' + NAME, click: () => send('about') } as Electron.MenuItemConstructorOptions, { type: 'separator' } as Electron.MenuItemConstructorOptions]), { label: 'Report a Bug…', click: () => send('report') }, { label: 'Show Log Files', click: () => showLogs().catch(e => note(e, 'APP-007')) }] },
   ];
@@ -178,11 +199,11 @@ handle('unpackProject', 'PRJ-015', async (_e, p: string) => {
 });
 handle('trashPackage', 'PRJ-016', async (_e, p: string) => { if (!unpacked.has(p) || !fs.existsSync(p)) throw new AvantikError('PRJ-001'); hide([p]); await shell.trashItem(p); unpacked.delete(p) });
 /** captura o palco já composto (vídeo, LUT, camadas de ajuste e texto) reduzido para os escopos ao vivo */
-handle('captureStage', 'APP-005', async (e, rect: { x: number; y: number; width: number; height: number }, maxW = 320) => {
-  const x = Math.max(0, Math.round(rect?.x || 0)), y = Math.max(0, Math.round(rect?.y || 0));
+handle('captureStage', 'APP-005', async (e, rect: { x: number; y: number; width: number; height: number }, maxW = 320, apart = false) => {
+  const from = apart && prev && !prev.isDestroyed() ? prev.webContents : e.sender, x = Math.max(0, Math.round(rect?.x || 0)), y = Math.max(0, Math.round(rect?.y || 0));
   const w = Math.max(0, Math.round(rect?.width || 0)), h = Math.max(0, Math.round(rect?.height || 0));
   if (w < 8 || h < 8) return null;
-  const img = await e.sender.capturePage({ x, y, width: w, height: h });
+  const img = await from.capturePage({ x, y, width: w, height: h });
   const sz = img.getSize();
   if (sz.width < 2 || sz.height < 2) return null;
   const tw = Math.min(Math.max(64, Math.round(maxW)), sz.width);
@@ -352,7 +373,7 @@ handle('projectThumb', 'EXP-003', (_e, p: string) => {
   const job = thumbLine.then(async () => {
     if (!fs.existsSync(listed(p))) return null; const name = `${thumbKey(p)}-${Math.round(fs.statSync(p).mtimeMs)}.jpg`, out = path.join(thumbDir(), name); if (fs.existsSync(out)) return out;
     if (isAvntk(p) && !avntkReady(p, userDir('Packages'))) return null;
-    const P = normProject(JSON.parse(readProjAny(p)!.text)), im = await stillOf(JSON.stringify(P), Math.min(5, duration(flat(P)) / 4), 480);
+    const P = normProject(JSON.parse(readProjAny(p)!.text)), im = await stillOf(...faceOf(P), 480);
     fs.mkdirSync(thumbDir(), { recursive: true }); fs.writeFileSync(out, im); dropThumbs(p, name); return out;
   });
   thumbLine = job.catch(() => { }); return job; // o erro vai para quem pediu; a fila segue
@@ -462,7 +483,7 @@ handle('versionThumb', 'EXP-003', (_e, file: string, id: string) => {
   const job = thumbLine.then(async () => {
     const out = versionThumb(file, id); if (fs.existsSync(out)) return out; const J = JSON.parse(readVersion(file, id)), Q = J.proj || J;
     for (const m of [...Object.values<any>(Q.media || {}), ...Object.values<any>(Q.luts || {}), ...(Q.fonts || [])]) { const n = m?.path && beside(file, m.path); if (n) { m.path = n; delete m.url } }
-    const P = normProject(J), im = await stillOf(JSON.stringify(P), Math.min(5, duration(flat(P)) / 4), 240); fs.writeFileSync(out, im); return out;
+    const P = normProject(J), im = await stillOf(...faceOf(P), 240); fs.writeFileSync(out, im); return out;
   });
   thumbLine = job.catch(() => { }); return job;
 }, true);
@@ -748,7 +769,7 @@ handle('exportVideo', 'EXP-002', async (e, json: string, out: string, opts: Expo
   return renderVideo(json, out, opts, (f, n) => e.sender.send('exportProgress', f, n));
 });
 handle('measureMix', 'AUD-012', (_e, json: string) => { cancelExport = false; return renderVideo(json, '', { mixOnly: true, jobs: 1 }, () => { }) });
-handle('extractFrame', 'EXP-003', async (_e, json: string, at: number, projFile: string | null) => extractFramePng(json, at, projFile));
+handle('extractFrame', 'EXP-003', async (_e, json: string, at: number, projFile: string | null, name?: string) => extractFramePng(json, at, projFile, name));
 
 // ---------- renderização quadro a quadro ----------
 export interface ExportOpts {
@@ -980,13 +1001,15 @@ export async function renderVideo(json: string, out: string, opts: ExportOpts, p
 }
 
 /** um quadro do projeto, como sairia na exportação, em JPEG */
+/** o quadro que representa o projeto: a capa, se houver, mesmo que ela não apareça na timeline */
+const faceOf = (P: ReturnType<typeof normProject>): [string, number] => P.cover ? [JSON.stringify({ ...P, cover: { ...P.cover, show: true } }), 0] : [JSON.stringify(P), Math.min(5, duration(flat(P)) / 4)];
 async function stillOf(json: string, t: number, side: number): Promise<Buffer> {
   const P = JSON.parse(json), f = P.fps || 30, k = Math.min(1, side / Math.max(P.W, P.H)), at = Math.round(t * f) / f; let out: Buffer | null = null;
   await renderVideo(json, '', { size: Math.max(2, Math.round(Math.min(P.W, P.H) * k)), range: [at, at], jobs: 1, codec: 'h264', hw: true, still: im => { out = im.toJPEG(88) } }, () => { });
   if (!out) throw new AvantikError('EXP-003', 'no still image'); return out;
 }
 /** extrai o quadro atual na resolução do projeto em PNG, sem sobrescrever arquivos existentes */
-async function extractFramePng(json: string, t: number, projFile: string | null): Promise<{ path: string; name: string; w: number; h: number }> {
+async function extractFramePng(json: string, t: number, projFile: string | null, name?: string): Promise<{ path: string; name: string; w: number; h: number }> {
   const P = JSON.parse(json), f = P.fps || 30, at = Math.max(0, Math.round(t * f) / f);
   let png: Buffer | null = null, w = P.W || 1920, h = P.H || 1080;
   await renderVideo(json, '', { range: [at, at], jobs: 1, codec: 'h264', hw: true, still: im => { const s = im.getSize(); w = s.width || w; h = s.height || h; png = im.toPNG() } }, () => { });
@@ -995,7 +1018,7 @@ async function extractFramePng(json: string, t: number, projFile: string | null)
   const dir = near || path.join(app.getPath('userData'), 'Frames');
   fs.mkdirSync(dir, { recursive: true });
   const tot = Math.floor(at), mm = String(Math.floor(tot / 60)).padStart(2, '0'), ss = String(tot % 60).padStart(2, '0'), ff = String(Math.round((at - tot) * f)).padStart(2, '0');
-  const out = freeName(dir, `Frame ${mm}-${ss}-${ff}`, 'png');
+  const out = freeName(dir, cleanName(name || '') || `Frame ${mm}-${ss}-${ff}`, 'png');
   fs.writeFileSync(out, png);
   return { path: out, name: path.basename(out), w, h };
 }

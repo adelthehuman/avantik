@@ -2,6 +2,49 @@
 // Vocabulário de edição: clip → clipe, track → pista, playhead → cursor, nest → aninhado, preview → prévia, keyframe fica keyframe.
 // Nomes de fontes, de formatos e de marcas (ProRes, LUT, CSV, Whisper, Claude) não se traduzem.
 export const PT: Record<string, string> = {
+  // presets de Look e Color, efeitos por categoria, capa e prévia em outra janela
+  'Soft focus': 'Foco suave', 'Teal and orange': 'Azul e laranja', 'Bleach bypass': 'Bleach bypass', 'Pastel': 'Pastel',
+  'Vivid': 'Vívido', 'Day for night': 'Noite americana', 'Golden hour': 'Hora dourada', 'Instant photo': 'Foto instantânea',
+  'Home movie': 'Filme caseiro', 'Silent film': 'Cinema mudo', 'Light leak': 'Vazamento de luz', 'Anamorphic streaks': 'Brilho anamórfico',
+  'Mist': 'Névoa', 'Strobe': 'Estrobo', 'Sunset duotone': 'Duas cores: pôr do sol', 'Ocean duotone': 'Duas cores: oceano',
+  'Berry and mint': 'Amora e menta', 'Black and gold': 'Preto e dourado', 'Blueprint': 'Planta azul', 'Red room': 'Quarto vermelho',
+  'Neon outlines': 'Contornos neon', 'Ink drawing': 'Desenho a nanquim', 'Comic book': 'Quadrinhos', 'Night vision': 'Visão noturna',
+  'Thermal camera': 'Câmera térmica', 'Security camera': 'Câmera de segurança', 'Bad signal': 'Sinal ruim', '8-bit pixels': 'Pixels 8 bits',
+  'CRT TV': 'TV de tubo', 'Waves': 'Ondas', 'Melting': 'Derretendo', 'Pinch': 'Beliscão',
+  'Speed blur, sideways': 'Borrão de velocidade horizontal', 'Speed blur, vertical': 'Borrão de velocidade vertical', 'Earthquake': 'Terremoto', 'Handheld camera': 'Câmera na mão',
+  'Basics': 'Básicos', 'Color and mood': 'Cor e clima', 'Film and retro': 'Filme e retrô', 'Light': 'Luz',
+  'Duotone': 'Duas cores', 'Art': 'Arte', 'Glitch and screens': 'Glitch e telas', 'Motion': 'Movimento',
+  'Everyday': 'Dia a dia', 'Punchy': 'Marcante', 'Bright and airy': 'Claro e leve', 'Natural skin': 'Pele natural',
+  'Fix warm indoor light': 'Corrigir luz amarelada', 'Fix blue shade': 'Corrigir sombra azulada', 'Lift a dark face': 'Clarear um rosto escuro', 'Cinema': 'Cinema',
+  'Blockbuster': 'Blockbuster', 'Cold thriller': 'Suspense frio', 'Desert': 'Deserto', 'Mood': 'Clima',
+  'Moody': 'Sombrio', 'Deep green': 'Verde profundo', 'Winter': 'Inverno', 'Faded film': 'Filme desbotado',
+  'Warm print': 'Cópia quente', 'Slide film': 'Filme de slide', 'Cross process': 'Processo cruzado', 'High contrast': 'Alto contraste',
+  'Soft gray': 'Cinza suave', 'Filters': 'Filtros', 'Soft': 'Suave', 'Matte': 'Fosco',
+  'Dim background': 'Fundo escurecido', 'Blurred background': 'Fundo desfocado', 'Classic': 'Clássicos', 'Old photo': 'Foto antiga',
+  'Creative': 'Criativos', 'X-ray': 'Raio X', 'Alien colors': 'Cores alienígenas', 'Acid': 'Ácido',
+  'Faulty light bulb': 'Lâmpada com defeito', 'Floating': 'Flutuando', 'Hard shadow': 'Sombra dura', 'Neon halo': 'Halo neon',
+  'Sunset': 'Pôr do sol', 'Thermal': 'Térmica', 'Neon lines': 'Linhas neon', 'Ink on paper': 'Nanquim no papel',
+  'Soft shadow': 'Sombra suave', 'Plain': 'Simples',
+ 
+  'Show in timeline': 'Mostrar na timeline', 'Picture': 'Imagem',
+  'Style': 'Estilo', 'Save as image': 'Salvar como imagem', 'Remove cover': 'Remover capa', 'Cover': 'Capa',
+  'Puts the cover on frame 1, in the preview and in the exported video.': 'Põe a capa no quadro 1, na prévia e no vídeo exportado.', 'Cover tools': 'Ferramentas da capa', 'Drag along the video to choose the frame. The preview follows, and it becomes the background when you let go.': 'Arraste pelo vídeo para escolher o quadro. A prévia acompanha, e ele vira o fundo quando você solta.',
+  'Use a photo as the background…': 'Usar uma foto como fundo…', 'Getting the frame…': 'Pegando o quadro…', 'Click a style to add it. Change the words, font and colors on the right.': 'Clique num estilo para colocar. Mude as palavras, a fonte e as cores à direita.',
+  'Import a photo…': 'Importar uma foto…', 'Photos you import into the project show up here. You can also drop photos on the preview.': 'As fotos que você importa para o projeto aparecem aqui. Também dá para soltar fotos na prévia.', 'An effect goes above the pictures and below the text. Change its place in Layers.': 'O efeito entra acima das fotos e abaixo dos textos. Mude o lugar dele em Camadas.',
+  'Layers': 'Camadas', 'Photos': 'Fotos', 'Nothing here yet. Start with a background.': 'Nada aqui ainda. Comece pelo fundo.',
+  'Bring forward': 'Trazer para a frente', 'Send backward': 'Mandar para trás', 'Show': 'Mostrar',
+  'Show the 3:4 profile grid cut': 'Mostrar o corte 3:4 da grade do perfil', 'Back to the timeline': 'Voltar à timeline', 'Only photos go on the cover': 'Na capa só entram fotos',
+  'Select something in the preview or in Layers to change it here. Add text, photos, shapes and effects on the left.': 'Selecione algo na prévia ou em Camadas para mudar aqui. Ponha textos, fotos, formas e efeitos pela esquerda.', 'Big title': 'Título grande', 'Yellow impact': 'Impacto amarelo',
+  'Label': 'Etiqueta', 'Headline strip': 'Tira de manchete', 'Neon sign': 'Letreiro neon',
+  'Magazine': 'Revista', 'Handwritten': 'Manuscrito', 'Subtitle': 'Subtítulo',
+  'Pill': 'Pílula',
+  'Back to main window': 'Voltar à janela principal', 'The preview is in its own window.': 'A prévia está numa janela própria.', 'Bring it back': 'Trazer de volta', 'Show window': 'Mostrar a janela',
+  'Frame for the cover': 'Quadro para a capa',
+  'Preview in a separate window, for a second monitor': 'Prévia em janela separada, para um segundo monitor', 'Cover: the picture that represents the video': 'Capa: a imagem que representa o vídeo', 'Put the preview back in the main window': 'Pôr a prévia de volta na janela principal',
+  'Cover removed': 'Capa removida', 'Drop files in the main window': 'Solte os arquivos na janela principal', 'The preview window could not open': 'A janela da prévia não abriu',
+  'Sideways blur': 'Desfoque horizontal', 'Vertical blur': 'Desfoque vertical', 'Tone colors': 'Cores dos tons', 'Tone map %': 'Mapa de tons %',
+  'Outline style': 'Estilo do contorno', 'Outlines %': 'Contornos %', 'Light leak %': 'Vazamento de luz %', 'Light leak speed': 'Velocidade do vazamento',
+  'Preset removed': 'Preset removido', 'Preview in Separate Window': 'Prévia em janela separada',
   // ---------- barra de cima, ferramentas e janela de mídia ----------
   'Open': 'Abrir', 'Save': 'Salvar', 'Export captions': 'Exportar legendas', 'Generate captions from speech, copy or export them': 'Gerar legendas a partir da fala, copiar ou exportar', 'Export video': 'Exportar vídeo',
   'Recent projects': 'Projetos recentes', 'Search assets': 'Buscar recursos', 'Search assets (⌘K)': 'Buscar recursos (⌘K)',
@@ -811,6 +854,7 @@ export const PT_PARTS: [string, [string, string][]][] = [
 const TRACK: Record<string, string> = { 'Solo track': 'Ouvir só a pista', 'Unsolo track': 'Desligar o solo da pista', 'Hide track': 'Ocultar pista', 'Show track': 'Mostrar pista', 'Lock track': 'Travar pista', 'Unlock track': 'Destravar pista', 'Mute track': 'Silenciar pista', 'Unmute track': 'Ativar som da pista', 'Remove track': 'Remover pista' };
 const VIEW: Record<string, string> = { Both: 'Ambos', Thumbs: 'Quadros', Wave: 'Onda' };
 export const PT_RULES: [RegExp, string | ((...m: string[]) => string)][] = [
+  [/^Cover saved: (.+)$/, 'Capa salva: $1'],
   // Split view
   [/^(\d) columns$/, '$1 colunas'], [/^(\d) rows$/, '$1 linhas'], [/^Grid of (\d)$/, 'Grade de $1'], [/^Large on the (left|right|top|bottom), (\d) in all$/, (_, a, b) => `Uma grande ${({ left: 'à esquerda', right: 'à direita', top: 'em cima', bottom: 'embaixo' } as Record<string, string>)[a]}, ${b} no total`],
   [/^Cell (\d) of (\d)$/, 'Célula $1 de $2'], [/^Starts at (\S+) of (\S+)$/, (_, a, b) => `Começa em ${a.replace('.', ',')} de ${b.replace('.', ',')}`], [/^The video ends ([\d.]+) s into the Split view$/, (_, a) => `O vídeo acaba aos ${a.replace('.', ',')} s do Split view`],

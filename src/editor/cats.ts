@@ -35,7 +35,7 @@ export const secRank = (title: string, c: Clip) => Math.max(0, ORDER.indexOf(tit
 export const oldTab = (v: unknown): Cat | null => CATS.some(k => k[0] === v) ? v as Cat : ({ ctl: 'layout', col: 'color', fx: 'look', au: 'audio' } as Record<string, Cat>)[String(v)] || null;
 
 const off = (c: Clip, L: string[]) => L.some(k => c.p[k] !== BASE[k] || !!c.kf[k]?.length), keyed = (c: Clip, L: string[]) => L.some(k => !!c.kf[k]?.length);
-const LOOKS = ['blend', 'css', 'flk', 'rgb', 'glow', 'vig', 'grain', 'sharp', 'post', 'scan', 'bars', 'ht', 'hal', 'fg', 'disp', 'rip', 'bulge', 'swirl', 'gDisp', 'mos'];
+const LOOKS = ['blend', 'css', 'flk', 'rgb', 'glow', 'vig', 'grain', 'sharp', 'post', 'scan', 'bars', 'ht', 'hal', 'fg', 'disp', 'rip', 'bulge', 'swirl', 'gDisp', 'mos', 'blX', 'blY', 'gm', 'edge', 'leak'];
 /** tem algo mudado nesta categoria? É o ponto verde do ícone */
 export function inUse(c: Clip, k: Cat): boolean {
   const p = c.p;

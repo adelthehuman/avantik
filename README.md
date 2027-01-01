@@ -6,6 +6,8 @@
 
 Avantik is an open-source editor for **Mac, Windows and Linux**, for people who want CapCut's speed with After Effects-style animation, without subscriptions, locked project files or telemetry.
 
+> **Avantik is in beta.** It works, but expect rough edges, and things may still change between versions. Keep a copy of important projects, and [report what breaks](https://github.com/adelthehuman/avantik/issues).
+
 Cut a reel in minutes. Then go deeper: keyframes, parenting, nulls, 3D, masks, motion blur, nested timelines, effect layers, color grading with LUTs. It's all on one timeline, with no round-tripping between apps.
 
 ## Two editors, one timeline
@@ -107,6 +109,10 @@ Hardware encoding (NVIDIA NVENC, VAAPI, Intel QSV) and offline ONNX AI models (p
 - **Fit and blur**: show the whole video or photo over an enlarged, blurred copy of itself, to fill the frame
 - **Mosaic** effect with adjustable, keyframeable squares, to hide a face or a license plate
 - **8 mm, 16 mm and 35 mm film** looks: grain sized to each format that reacts to the picture and changes on every frame, plus adjustable frame wobble and light flicker
+- **70+ effect-layer presets in categories** (color, film, light, duotone, art, glitch, distortion, motion), with tone maps, outlines, light leaks and directional blur
+- **Look and Color presets** on any clip, adjustable afterwards
+- **Cover editor**: a workspace of its own, with the preview as the canvas. Start from a frame or a photo, add text, photos, shapes and effects, save it as an image, and optionally show it on frame 1
+- **Detachable preview** for a second monitor, with handles, masks and shortcuts working there
 - **Halation** effect: the red-orange glow film leaves around bright lights, with strength, size, threshold and warmth
 - Clip settings grouped by task (Text, Layout, Animate, Mask, Look, Color, Speed, Audio) in one column of icons, with a dot on the ones in use
 - Dedicated Color panel with Lift/Gamma/Gain color wheels (videos, photos, and adjustment layers), `.cube` LUTs, HDR footage (HLG/PQ) converted to standard color in real time, and a floating live Video Scopes overlay (Rec.709 Vectorscope, Luma Waveform, RGB Parade, Histogram)

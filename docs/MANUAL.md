@@ -113,6 +113,9 @@ Cada clipe tem giro (Y), inclinação (X), profundidade, distância da câmera, 
 
 ## Painel, prévia e fontes
 
+- **Último painel aberto**: o ícone escolhido no painel do clipe vale para os próximos clipes que também o tenham, e o painel abre rolado na mesma seção. Com **Audio** aberto num vídeo, clicar em outro clipe com som abre o Audio dele no mesmo ponto.
+- **Presets de Look e Color**: a lista **Preset**, no alto desses dois ícones, aplica um visual pronto (Cinema, Mood, Film, Black and white…) que pode ser ajustado depois nos controles de sempre. Mostra **Custom** quando os ajustes são seus, e **None** volta ao normal. O de Color não mexe no LUT, na cartela de cor nem no chroma key. **Shadow** tem a própria lista. Aplicar um preset apaga os keyframes dos controles que ele muda.
+- **Prévia em janela separada**: o botão ao lado do de mover a prévia (ou **View › Preview in Separate Window**) leva a prévia para uma janela que pode ir para outro monitor. Alças, máscaras, caneta e atalhos funcionam lá. Para voltar: **Back to main window** (aparece com o mouse sobre a prévia), **Bring it back** na janela principal, ou feche a janela. O lugar e o tamanho são lembrados, e o app reabre com a prévia separada se ela estava assim. Arquivos se soltam na janela principal.
 - O painel do clipe tem uma coluna de ícones, um por tarefa: **Text**, **Layout**, **Animate**, **Mask**, **Look**, **Color**, **Speed** e **Audio** (só aparecem os que servem para o clipe). O ponto verde marca onde algo já foi mudado. As setas do teclado passam de um ícone a outro. Um clipe só de som não tem ícones: tudo fica numa lista. Cada valor tem slider e campo; o campo aceita valores além do slider, e dois cliques no nome voltam ao padrão.
 - **Safe zones**, na barra da timeline, escurece o que a interface de cada rede cobre num vídeo 9:16: Instagram Reels, Reels ads, TikTok e YouTube Shorts. Um texto que sai da área livre ganha contorno vermelho e um aviso. Nos outros formatos, mostra a margem de títulos (5%). É só da prévia e nunca entra no vídeo. As medidas são aproximadas: as redes mudam a tela, e só as de anúncio têm número publicado.
 - Os painéis mudam de tamanho: arraste a borda da janela de mídias ou de legendas, do inspetor, da timeline ou do gráfico. Dois cliques na borda voltam ao tamanho original. A escolha fica no app, e a prévia nunca some: ela tem um tamanho mínimo.
@@ -137,6 +140,12 @@ Os arquivos gerados ficam na pasta de dados do app (`Generated`), entram nas mí
 Clipes do tipo `fx` (botão **Efeitos**) mudam tudo o que está nas pistas de baixo, dentro da área da camada. Usam `backdrop-filter` com filtros CSS e SVG, animados pelo mesmo motor, e por isso saem iguais na prévia e no vídeo. No ícone **Color** (disponível tanto em camadas de efeito quanto em vídeos e fotos), há **Rodas de cor (Lift / Gamma / Gain)** com controle de cor e luminância para sombras, meios-tons e realces (com suporte a keyframes). O botão **Escopos** (ou `Visualizar › Escopos de vídeo`) abre um painel flutuante, arrastável e redimensionável com **Vectorscope Rec.709** (alvos 75% e linha de tom de pele), **Luma Waveform**, **RGB Parade** e **Histograma** ao vivo. Não aceitam LUT 3D, 3D nem pai.
 
 No menu, cada miniatura é o efeito de verdade, desenhado pelo motor do app. Com o mouse em cima, as que se mexem tocam (Shake, VHS, Heat haze…) e as outras mostram a imagem sem o efeito, para comparar.
+
+Os efeitos ficam em **categorias**: Basics, Color and mood, Film and retro, Light, Duotone, Art, Glitch and screens, Distortion e Motion. Os botões no alto do menu mostram uma só; a lista **Preset** da camada segue a mesma ordem.
+
+Ajustes novos em Layer effects, todos com keyframes menos as listas: **Sideways blur** e **Vertical blur** (desfoque num sentido só), **Tone map %** com **Tone colors** (troca o claro e escuro por uma paleta: pôr do sol, oceano, visão noturna, térmica…), **Outlines %** com **Outline style** (linhas neon ou nanquim no papel) e **Light leak %** com **Light leak speed** (manchas de luz quente que atravessam o quadro; 0 deixa paradas).
+
+**Atenção:** Strobe pisca forte, até 24 vezes por segundo. Pode fazer mal a quem tem epilepsia fotossensível: use em trechos curtos e avise.
 
 **Halation**, no menu de efeitos, imita a halação do filme: a luz forte atravessa a película, volta e expõe de novo a camada vermelha em volta dela. O halo só nasce das altas luzes, é laranja junto da luz e vermelho por fora, e o miolo continua branco. Em Layer effects: **Halation %** é a força, **Halation size** o raio, **Halation from %** a partir de que brilho ele aparece e **Halation warmth %** vai do vermelho ao laranja. Todos aceitam keyframes.
 
@@ -375,6 +384,21 @@ O arquivo sugerido leva o nome do projeto. Se esse nome já existe na pasta, a s
 - Um clipe que entra na pista depois da transcrição é transcrito sozinho, na mesma língua, enquanto o painel está aberto. **Stop** interrompe, e aí fica o botão **Transcribe**. Clipes sem som não pedem transcrição.
 - Entre palavras muito curtas, o corte entra no máximo um quarto da palavra que fica.
 - Com uma pista trancada que tenha algo depois do corte, o app não corta, para nada sair de sincronia.
+
+## Capa (Cover)
+
+O botão **Cover**, na barra da esquerda, abre uma tela só para a capa: a timeline sai, a prévia vira a folha da capa, o painel da esquerda traz as ferramentas e o inspetor da direita muda o que estiver selecionado. Para voltar à timeline, no mesmo instante em que você estava, clique de novo em **Cover**, em **Done**, em qualquer outro botão da barra da esquerda, ou aperte Esc sem nada selecionado.
+
+- Na primeira vez, a capa começa com o quadro em que o cursor estava.
+- **Background**: arraste pela tira do vídeo; a prévia acompanha e, ao soltar, o quadro vira o fundo. Ou use uma foto. Trocar o fundo mantém a cor e os efeitos dele, e tudo o que está por cima.
+- **Text**: textos prontos para colocar com um clique. As palavras, a fonte e as cores mudam no inspetor.
+- **Photos**: as fotos do projeto e a importação de outras. Também dá para soltar fotos na prévia. Vídeos não entram na capa.
+- **Shapes** e **Effects**: as mesmas formas e camadas de efeitos da timeline. O efeito entra acima das fotos e abaixo dos textos.
+- **Layers**: selecionar, mudar a ordem e esconder. Delete apaga, e ⌘Z / Ctrl+Z desfaz, como no resto do app. Máscara, recorte, Look e Color funcionam; animação, velocidade e áudio não aparecem, porque a capa é parada.
+- **Show in timeline** põe a capa no quadro 1, por cima de tudo, na prévia e **também no vídeo exportado**: dura um quadro só. Vem desligado. Um trecho exportado que não começa do início não leva a capa.
+- Em vídeos verticais, as linhas tracejadas mostram o corte 3:4 da grade do perfil. Elas não saem na imagem.
+- **Save as image** grava a capa em PNG, no tamanho do projeto, na pasta dele. **Remove cover** tira a capa; a imagem do fundo continua na pasta.
+- O fundo é uma foto do instante: se você editar o vídeo depois, escolha o quadro de novo. Se mudar o formato do projeto, a capa se ajusta quando você a abre. Ela também vira a miniatura do projeto no painel de abertura.
 
 ## Kits de marca (Brand)
 

@@ -16,6 +16,7 @@ import { audioCrossfades, crossfadeGain, fadeAt, fxOn, gain, gainHold, Rig } fro
 import { hasWheels, isGraded, wheelsFrom, wheelTable } from './grade';
 import { POSE, usesMask, usesBlur, hasTrans, needsPose, blur, makeMask, drawMask, resetMotion, copyGhosts, stopBlur, FXCHAIN } from './motion';
 import { FILM_BODY, filmParams, grainUrl } from './film';
+import { leakCss, toneTables } from './tones';
 import { HL_BODY, halationParams } from './halation';
 import { canShake, clipShake, countText, flickerBright, hasLayerShake, hasShakeBlur, shakeBlurAt } from './count';
 import {
@@ -88,6 +89,14 @@ const SVGF: Record<string, { body: string; set: (v: number) => [string, Record<s
     },
   },
 };
+Object.assign(SVGF, {
+  blX: { body: '<feGaussianBlur class="q0" in="IN" stdDeviation="0 0" edgeMode="duplicate" result="OUT"/>', set: (v: number) => [['.q0', { stdDeviation: `${Math.max(0, v)} 0` }]] },
+  blY: { body: '<feGaussianBlur class="q0" in="IN" stdDeviation="0 0" edgeMode="duplicate" result="OUT"/>', set: (v: number) => [['.q0', { stdDeviation: `0 ${Math.max(0, v)}` }]] },
+  // contorno: a diferença entre a imagem e ela mesma borrada, e não uma convolução, que mudaria com a resolução da tela
+  edge: { body: '<feGaussianBlur in="IN" stdDeviation="2.2" edgeMode="duplicate" result="e1"/><feBlend in="IN" in2="e1" mode="difference" result="e2"/><feColorMatrix in="e2" values="EDGE" result="e3"/><feComposite class="q0" in="e3" in2="IN" operator="arithmetic" k1="0" k2="0" k3="1" k4="0" result="OUT"/>', set: (v: number) => [['.q0', { k2: v, k3: 1 - v }]] },
+  gm: { body: '<feColorMatrix in="IN" values=".2126 .7152 .0722 0 0 .2126 .7152 .0722 0 0 .2126 .7152 .0722 0 0 0 0 0 1 0" result="m1"/><feComponentTransfer in="m1" result="m2"><feFuncR type="table" tableValues="TONE_R"/><feFuncG type="table" tableValues="TONE_G"/><feFuncB type="table" tableValues="TONE_B"/></feComponentTransfer><feComposite class="q0" in="m2" in2="IN" operator="arithmetic" k1="0" k2="0" k3="1" k4="0" result="OUT"/>', set: (v: number) => [['.q0', { k2: v, k3: 1 - v }]] },
+} as typeof SVGF);
+const EDGE_MAT: Record<string, string> = { neon: '7 0 0 0 -.12 0 7 0 0 -.12 0 0 7 0 -.12 0 0 0 1 0', ink: '-3 -4.5 -1.5 0 1.12 -3 -4.5 -1.5 0 1.11 -3 -4.5 -1.5 0 1.06 0 0 0 1 0' };
 /** ruído fixo: o mesmo na prévia e na exportação */
 let noiseUrl = '';
 function noise() {
@@ -145,7 +154,7 @@ export interface EngineOpts { mediaUrl: (id: string) => string | null; row?: num
   /** som com a voz separada (só a voz, ou sem ela), quando o arquivo já está pronto */ voiceUrl?: (c: Clip) => string | null;
   /** na exportação o vídeo é um canvas que recebe os quadros do arquivo original */ canvas?: boolean }
 
-function googleFontsHref(families: string[]) {
+export function googleFontsHref(families: string[]) {
   const g = [...new Set(families)].filter(f => FONTS_GOOGLE.includes(f));
   return g.length ? `https://fonts.googleapis.com/css2?${g.map(f => 'family=' + f.replace(/ /g, '+') + ':wght@' + (FONTQ[f] || '400;700')).join('&')}&display=swap` : '';
 }
@@ -497,6 +506,8 @@ export class Engine {
       const dpOn = on('disp'), rpOn = on('rip'), bgOn = on('bulge'), swOn = on('swirl'), gdOn = on('gDisp'), mzOn = on('mos'), hlOn = on('hal'), fgOn = on('fg') || on('fgW');
       const anySvg = S.length > 0 || htOn || whOn || dpOn || rpOn || bgOn || swOn || gdOn || mzOn || hlOn || fgOn;
       let n = 0, prev = 'SourceGraphic', body = ''; for (const k of S) { const out = 'o' + n++; body += SVGF[k].body.replace(/class="q/g, `data-f="${k}" class="q`).replace(/"IN"/g, `"${prev}"`).replace(/"OUT"/g, `"${out}"`); prev = out }
+      if (S.includes('gm')) { const T = toneTables(p.gmK); body = body.replace('TONE_R', T[0]).replace('TONE_G', T[1]).replace('TONE_B', T[2]) }
+      if (S.includes('edge')) body = body.replace('EDGE', EDGE_MAT[p.edK] || EDGE_MAT.neon);
       if (whOn) { const out = 'o' + n++; body += WH_BODY.replace(/"IN"/g, `"${prev}"`).replace(/"OUT"/g, `"${out}"`); prev = out }
       if (hlOn) { const out = 'o' + n++; body += HL_BODY.replace(/"IN"/g, `"${prev}"`).replace(/"OUT"/g, `"${out}"`); prev = out }
       if (dpOn) { const out = 'o' + n++; body += DP_BODY.replace(/"IN"/g, `"${prev}"`).replace(/"OUT"/g, `"${out}"`); prev = out }
@@ -507,7 +518,7 @@ export class Engine {
       if (mzOn) { const out = 'o' + n++; body += MZ_BODY.replace(/"IN"/g, `"${prev}"`).replace(/"OUT"/g, `"${out}"`); prev = out }
       if (htOn) { const out = 'o' + n++; body += HT_BODY.replace(/"IN"/g, `"${prev}"`).replace(/"OUT"/g, `"${out}"`); prev = out }
       if (fgOn) { const out = 'o' + n++; body += FILM_BODY.replace(/"IN"/g, `"${prev}"`).replace(/"OUT"/g, `"${out}"`); prev = out }
-      V.innerHTML = (anySvg ? `<svg width="0" height="0" style="position:absolute"><filter id="fx_${c.id}" x="0" y="0" width="1" height="1" color-interpolation-filters="sRGB">${body}</filter></svg>` : '') + (on('vig') ? '<i class="lay vig"></i>' : '') + (on('grain') ? '<i class="lay grn"></i>' : '') + (on('scan') ? '<i class="lay scn"></i>' : '') + (on('bars') ? '<i class="lay bar"></i>' : '');
+      V.innerHTML = (anySvg ? `<svg width="0" height="0" style="position:absolute"><filter id="fx_${c.id}" x="0" y="0" width="1" height="1" color-interpolation-filters="sRGB">${body}</filter></svg>` : '') + (on('leak') ? '<i class="lay lek"></i>' : '') + (on('vig') ? '<i class="lay vig"></i>' : '') + (on('grain') ? '<i class="lay grn"></i>' : '') + (on('scan') ? '<i class="lay scn"></i>' : '') + (on('bars') ? '<i class="lay bar"></i>' : '');
       const gr = V.querySelector<HTMLElement>('.grn'); if (gr) gr.style.backgroundImage = `url(${noise()})`;
       V.style.backdropFilter = [...Object.keys(CSSF).filter(k => on(k) || k === 'blur' && (c.inA.k === 'blurIn' || c.outA.k === 'blurIn')).map(k => CSSF[k]), ...(anySvg ? [`url(#fx_${c.id})`] : [])].join(' ') || 'none';
       V.style.borderRadius = p.area === 'ellipse' ? '50%' : 'calc(var(--rad,0)*1px)'; V.style.overflow = 'hidden';
@@ -633,6 +644,8 @@ export class Engine {
         };
         applyFilm(c.start); R.step(aL - 1e-4, bL + 1e-4, applyFilm);
       }
+      const lek = V.querySelector<HTMLElement>('.lek');
+      if (lek) { const applyLeak = (t: number) => { const lt = clamp(t - c.start, 0, c.dur); lek.style.background = leakCss(+kv(c, 'leak', lt) || 0, +kv(c, 'leakS', lt) || 0, lt) }; applyLeak(c.start); R.step(aL - 1e-4, bL + 1e-4, applyLeak) }
       // mapas de deslocamento gerados: turbulência, ondas, lente fisheye, vórtice e glitch em faixas
       const dpI = V.querySelector('.dpI'), dpM = V.querySelector('.dpM');
       const rpI = V.querySelector('.rpI'), rpM = V.querySelector('.rpM');

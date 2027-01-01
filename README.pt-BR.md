@@ -6,6 +6,8 @@
 
 O Avantik é um editor de código aberto para **Mac, Windows e Linux**, para quem quer a rapidez do CapCut com animação no estilo do After Effects, sem assinatura, sem arquivos de projeto trancados e sem telemetria.
 
+> **O Avantik está em beta.** Ele funciona, mas ainda tem arestas, e algumas coisas podem mudar entre as versões. Guarde uma cópia dos projetos importantes e [conte o que der errado](https://github.com/adelthehuman/avantik/issues).
+
 Corte um reel em minutos. Depois vá mais fundo: keyframes, vínculos (parenting), nulos, 3D, máscaras, motion blur, timelines aninhadas, camadas de efeitos, cor com LUTs. Tudo numa timeline só, sem ficar indo e voltando entre programas.
 
 ## Dois editores, uma timeline
@@ -107,6 +109,10 @@ A codificação por placa de vídeo (NVIDIA NVENC, VAAPI, Intel QSV) e os modelo
 - **Ajustar com fundo desfocado**: mostra o vídeo ou a foto inteira sobre uma cópia ampliada e desfocada, para preencher o quadro
 - Efeito **Mosaico**, com quadradinhos de tamanho ajustável e com keyframes, para esconder um rosto ou uma placa
 - Visuais de **filme 8 mm, 16 mm e 35 mm**: grão no tamanho de cada formato, que reage à imagem e muda a cada quadro, com balanço do quadro e cintilação da luz ajustáveis
+- **Mais de 70 presets de camada de efeito, em categorias** (cor, filme, luz, duas cores, arte, glitch, distorção, movimento), com mapa de tons, contornos, vazamento de luz e desfoque num sentido só
+- **Presets de Look e Color** em qualquer clipe, ajustáveis depois
+- **Editor de capa**: uma tela só para isso, com a prévia como folha. Comece de um quadro ou de uma foto, ponha textos, fotos, formas e efeitos, salve como imagem e, se quiser, mostre no quadro 1
+- **Prévia em janela separada** para um segundo monitor, com alças, máscaras e atalhos funcionando lá
 - Efeito **Halação**: o brilho vermelho-alaranjado que o filme deixa em volta das luzes fortes, com força, tamanho, limiar e calor
 - Ajustes do clipe agrupados por tarefa (Texto, Posição, Animar, Máscara, Visual, Cor, Velocidade, Áudio) numa coluna de ícones, com um ponto nos que estão em uso
 - Painel Cor dedicado com rodas Lift/Gamma/Gain (vídeos, fotos e camadas de ajuste), LUTs `.cube`, vídeo HDR (HLG/PQ) convertido para cor padrão em tempo real e painel flutuante de Escopos de vídeo ao vivo (Vectorscope Rec.709, Luma Waveform, RGB Parade e Histograma)

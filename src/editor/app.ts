@@ -1,7 +1,7 @@
 // Interface do editor: palco, timeline, inspetor, arquivos e exportação.
 import { Engine } from '../engine/engine';
 import {
-  Clip, Project, Key, ANIM, BASE, FX_DEF, GRADE_DEF, WHEELS_DEF, WHEEL_KEYS, PIN_DEF, PIN_KEYS, TM_MODES, TPATH_MODES, TPATH_DEF, REP_DEF, CHROMA_DEF, LAYER_DEF, TEXT_ANIM_DEF, TBG_DEF, TYPES, PRESETS, EASES, SHAPES,
+  Clip, Project, Key, fillTracks, ANIM, BASE, FX_DEF, GRADE_DEF, WHEELS_DEF, WHEEL_KEYS, PIN_DEF, PIN_KEYS, TM_MODES, TPATH_MODES, TPATH_DEF, REP_DEF, CHROMA_DEF, LAYER_DEF, TEXT_ANIM_DEF, TBG_DEF, TYPES, PRESETS, EASES, SHAPES,
   isA, trackMeta, TrackMeta, mk, normProject, kv, raw, total, nextTimelineEvent, byId, isDesc, isMedia, flipClip, isVisual, topOf, flat, span, NEST_MAX, homAp, homInv, homMul, compose, inv, clamp, f3, r2, uid, parseCSV, align, onFrame, rate, SPEED, srcAt, srcSpan, hasRamp, heldT, rampIntegral, rampRange, sliceRamp, TRANS,
   COLOR, setEase, cleanName, CutQ, capsUp, findCaps, transHold, marked, unsolo, ltAtSrc,
   dropEmptyTracks, fixedTrack, moveMattes,
@@ -38,7 +38,12 @@ import { applyLook } from './theme';
 import { Gauge, GAUGES, gaugeOf } from '../engine/film';
 import { makeGenerate } from './generate';
 import { CLOCK_FMT, clockOn, clockText, isClock, parseClock } from '../engine/clock';
-import { LAYERS, MOVING, THUMB_FRAMES } from './layers';
+import { LAYERS, LAYER_CATS, MOVING, THUMB_FRAMES } from './layers';
+import { makeCover } from './cover';
+import { COVER_ID, coverSeq } from '../engine/cover';
+import { makePopout } from './popout';
+import { applyPreset, nameOf, presetHTML, type Where } from './looks';
+import { EDGES, TONES } from '../engine/tones';
 import type { Heard } from '../engine/speech';
 import { makeSfxPanel } from './sfx';
 import { parseCube, Cube } from '../engine/grade';
@@ -57,7 +62,7 @@ import { AvantikError, note } from '../errors';
 import { makeMcp } from './mcp';
 import { bare, makeNests } from './nest';
 import { cutPieces, isCover } from './cut';
-import { applyV1Moves, followersIn, followersOf, isV1, packedTargets, relieve, rippleTargets, v1HasMedia, type Place } from './link';
+import { applyV1Moves, followersIn, followersOf, isV1 as isV1_, packedTargets, relieve, rippleTargets, v1HasMedia, type Place } from './link';
 import { canSpeed, setRamp, setSpeed } from './speed';
 import { makeRamp, rampHTML } from './ramp';
 import { makeClipboard } from './clipboard';
@@ -69,8 +74,10 @@ import { makeWheels, wheelsHTML } from './wheels';
 import { makeSplitView, splitMenu, type SplitView } from './splitview';
 import { makeScopes, type ScopePref } from './scopes';
 
-const $ = <T extends HTMLElement = HTMLElement>(s: string) => document.querySelector(s) as T;
-const $$ = (s: string) => [...document.querySelectorAll(s)] as HTMLElement[];
+/** a prévia pode estar em outra janela (popout.ts): a procura segue lá */
+let popout: ReturnType<typeof makePopout> | null = null; const popDoc = () => popout?.win()?.document;
+const $ = <T extends HTMLElement = HTMLElement>(s: string) => (document.querySelector(s) || popDoc()?.querySelector(s) || null) as T;
+const $$ = (s: string) => [...document.querySelectorAll(s), ...(popDoc()?.querySelectorAll(s) || [])] as HTMLElement[];
 const esc = (s: any) => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' } as any)[c]);
 const KEY = 'editor-animacao-v1';
 const FORMATS: Record<string, [number, number]> = { '16:9 · 1920×1080': [1920, 1080], '9:16 · 1080×1920': [1080, 1920], '1:1 · 1080×1080': [1080, 1080], '4:5 · 1080×1350': [1080, 1350], '4K · 3840×2160': [3840, 2160] };
@@ -88,6 +95,8 @@ let projectEpoch = 0;
 let multi = new Set<string>();
 /** aninhados: P é sempre a timeline aberta, que pode ser a de dentro de um deles. O projeto inteiro é nst.whole() */
 const nst = makeNests({ P: () => P, set: p => { P = p }, insertTrack, cutTrack, overlap, freeTrack, topTrack, locked: c => locked(c) });
+/** a capa não tem pista principal: nada segue nem empurra ninguém nela */
+const isV1 = (c: Clip) => !nst.inCover() && isV1_(c);
 const isSel = (id: string) => id === sel || (!!sel && multi.has(sel) && multi.has(id));
 const picks = () => P.clips.filter(c => isSel(c.id));
 const peaks: Record<string, number[]> = {};
@@ -459,10 +468,14 @@ function fit() {
   const s = Math.min((r.width - 32) / P.W, (r.height - 32 - (parseFloat(getComputedStyle($('#wrap')).paddingBottom) || 0)) / P.H);
   const w = Math.max(10, P.W * s), h = Math.max(10, P.H * s), st = $('#stage');
   st.style.width = w + 'px'; st.style.height = h + 'px'; ks = w / P.W;
-  root.style.transform = `scale(${ks})`; vhost.view = ks * (devicePixelRatio || 1);
+  root.style.transform = `scale(${ks})`; vhost.view = ks * (popout?.win()?.devicePixelRatio || devicePixelRatio || 1);
   updOverlay();
 }
-function draw() { eng.render(t); updOverlay(); scopes?.bump() }
+let cover: ReturnType<typeof makeCover> | null = null;
+/** escolhendo o fundo da capa: a prévia mostra o vídeo neste instante, e não a capa */
+let liveAt: number | null = null;
+function live(at: number | null) { if (at === null) { if (liveAt === null) return; liveAt = null; document.body.classList.remove('coverlive'); eng.build(P); draw(); return } if (liveAt === null) { document.body.classList.add('coverlive'); eng.build({ ...nst.whole(), cover: undefined }) } liveAt = at; eng.syncMedia(at, false); draw() }
+function draw() { eng.render(liveAt ?? t); updOverlay(); scopes?.bump() }
 let rq = 0, rqInsp = false;
 const reqDraw = (withInsp = false) => {
   if (withInsp) rqInsp = true;
@@ -761,7 +774,7 @@ $('#ov').addEventListener('pointermove', e => {
 $('#ov').addEventListener('dblclick', e => {
   const Pp = pt(e as PointerEvent); if (shapes.dbl(Pp) || sv.dbl(Pp)) return;
   const c = hit(Pp[0], Pp[1]); if (!c) return;
-  if (c.type === 'nest') openNest(c); else if (c.type === 'path') shapes.editNodes(c); else if (c.type === 'text') { if (tab !== 'text' || !openSecs.has('Text')) { tab = 'text'; openSecs.add('Text'); renderInsp() } const a = $('#i_text') as HTMLTextAreaElement; a?.focus(); a?.select() }
+  if (c.type === 'nest') openNest(c); else if (c.type === 'path') shapes.editNodes(c); else if (c.type === 'text') { if (tab !== 'text' || !openSecs.has('Text')) { tab = 'text'; openSecs.add('Text'); renderInsp() } const a = $('#i_text') as HTMLTextAreaElement; if (popout?.on()) window.focus(); a?.focus(); a?.select() }
 });
 const shapes = makeShapes({ fail: showError,
   P: () => P, t: () => t, ks: () => ks, world, maskWorld, toLocal, toWorld, toast,
@@ -970,7 +983,7 @@ function swap(at: number, id: string | null = null) { sel = id; multi = new Set(
 const leave = () => { if (playing) pause(); shapes.stop(); commit() };
 function openNest(c: Clip) { if (sv.is(c)) { if (t < c.start || t >= c.start + c.dur) setTime(c.start); sv.enter(c, 0); return } leave(); const at = t - c.start + (c.srcIn || 0); if (!nst.open(c)) { toast(`Nests can go ${NEST_MAX} levels deep at most`); return } swap(at) }
 /** volta n níveis, com a playhead no mesmo instante do vídeo */
-function closeNest(n = 1) { n = Math.min(n, nst.depth()); if (!n) return; leave(); let at = t; for (const c of nst.trail().reverse().slice(0, n)) at = clamp(at + c.start - (c.srcIn || 0), c.start, c.start + c.dur - fr()); const L = nst.close(n); swap(at, L[L.length - 1]) }
+function closeNest(n = 1) { n = Math.min(n, nst.depth()); if (!n) return; if (nst.inCover() && n === nst.depth()) return closeCover(); leave(); let at = t; for (const c of nst.trail().reverse().slice(0, n)) at = clamp(at + c.start - (c.srcIn || 0), c.start, c.start + c.dur - fr()); const L = nst.close(n); swap(at, L[L.length - 1]) }
 function nestSel(name = '') {
   const S = picks(); if (!S.length) { toast('Select the clips to nest'); return null } const fx = S.some(c => c.type === 'fx') && P.clips.length > S.length;
   if (playing) pause(); shapes.stop(); const c = nst.nest(S, name); if (typeof c === 'string') { toast(c); return c }
@@ -989,7 +1002,7 @@ function crumbs() {
 }
 $('#crumbs').onclick = e => { const b = (e.target as HTMLElement).closest('[data-up]') as HTMLElement | null; if (b) closeNest(+b.dataset.up!) };
 function dup(mode: 'forward' | 'layer' = 'forward') {
-  const L = picks(); if (!L.length) return; const main = L.findIndex(c => c.id === sel);
+  if (nst.inCover()) mode = 'layer'; const L = picks(); if (!L.length) return; const main = L.findIndex(c => c.id === sel);
   const len = Math.max(...L.map(c => c.start + c.dur)) - Math.min(...L.map(c => c.start)), ids: Record<string, string> = {};
   const N = L.map(c => { const b: Clip = clone(c); b.id = ids[c.id] = uid(); if (mode === 'forward') b.start = ft(c.start + len); return b });
   for (const b of N) if (b.parent && ids[b.parent]) b.parent = ids[b.parent];
@@ -1048,7 +1061,7 @@ function toggleSel(c: Clip) { const L = picks().map(o => o.id); if (L.includes(c
 /* ---------- tempo ---------- */
 const fmt = (v: number) => { const f = Math.floor(v * P.fps + 1e-6), s = Math.floor(f / P.fps), m = Math.floor(s / 60); return `${String(m).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}.${String(f % P.fps).padStart(2, '0')}` };
 const timeText = (v: number) => fmt(v) + ' / ' + fmt(total(P)) + (playRate !== 1 ? ` · ${playRate}×` : '');
-function setTime(v: number, scrubbing = false) { t = v; updPH(); $('#time').textContent = timeText(t); if (!playing && !(scrubbing && scrubAudioOn())) eng.syncMedia(t, false); reqDraw(true) }
+function setTime(v: number, scrubbing = false) { if (nst.inCover()) v = 0; t = v; updPH(); $('#time').textContent = timeText(t); if (!playing && !(scrubbing && scrubAudioOn())) eng.syncMedia(t, false); reqDraw(true) }
 function updPH() { $('#ph').style.left = LAB + t * pps + 'px'; $('#phm').style.left = t * pps + 'px'; caps.sync(); script.sync() }
 function follow() { const S = $('#tl'), x = LAB + t * pps; if (x > S.scrollLeft + S.clientWidth - 40 || x < S.scrollLeft + LAB) S.scrollLeft = Math.max(0, x - LAB - 40) }
 /** prévia automática de trecho ao escolher animação ou transição: toca e volta ao ponto em que o cursor estava */
@@ -1085,7 +1098,7 @@ function previewAnim(c: Clip, which: 'inA' | 'outA') {
 }
 /** A prévia anda de quadro em quadro do projeto: a 24 quadros/s a imagem muda 24 vezes por segundo, como no arquivo exportado. L durante a reprodução dobra o relógio e o som. */
 function play() {
-  if (playing) return; stopScrubAudioNow(true); showPreview(null); if (t >= total(P) - 1e-3) t = 0; playRate = 1; eng.playAt = 1; vhost.clock = 1; playing = true; $('#play').innerHTML = ICON.pause;
+  if (playing || nst.inCover()) return; stopScrubAudioNow(true); showPreview(null); if (t >= total(P) - 1e-3) t = 0; playRate = 1; eng.playAt = 1; vhost.clock = 1; playing = true; $('#play').innerHTML = ICON.pause;
   let lastT = 0, shown = -1;
   const step = (now: number) => {
     if (!playing) return; t += lastT ? (now - lastT) / 1000 * playRate : 0; lastT = now; const T = total(P);
@@ -1557,11 +1570,11 @@ function dragNew(e: PointerEvent, label: string, dur: number, drop: (to: At | nu
   dragLoop(e, ev => {
     if (!moved && Math.hypot(ev.clientX - e.clientX, ev.clientY - e.clientY) < 6) return;
     if (!moved) { moved = true; lift?.(); pop.hidden = popfx.hidden = $('#popgen').hidden = $('#popsv').hidden = true; g.textContent = label; g.hidden = false; document.body.classList.add('grab') }
-    g.style.left = ev.clientX + 12 + 'px'; g.style.top = ev.clientY + 10 + 'px'; to = null; if (overTL(ev)) to = aim(ev.clientX, ev.clientY, au, dur, ev.altKey); else mark(null); if (cells) sv.hover(ev.clientX, ev.clientY);
+    g.style.left = ev.clientX + 12 + 'px'; g.style.top = ev.clientY + 10 + 'px'; to = null; if (overTL(ev)) to = aim(ev.clientX, ev.clientY, au, dur, ev.altKey); else mark(null); if (cells && !popout?.on()) sv.hover(ev.clientX, ev.clientY);
   }, ev => {
     mark(null); sv.cool(); g.hidden = true; document.body.classList.remove('grab'); if (!moved) return;
     const no = (q: Event) => { q.stopPropagation(); q.preventDefault() }; addEventListener('click', no, { capture: true, once: true }); setTimeout(() => removeEventListener('click', no, true), 50); // soltar em cima do botão não conta como clique
-    if (ev.type === 'pointercancel') return; const r = $('#stage').getBoundingClientRect(), on = ev.clientX > r.left && ev.clientX < r.right && ev.clientY > r.top && ev.clientY < r.bottom;
+    if (ev.type === 'pointercancel') return; const r = $('#stage').getBoundingClientRect(), on = !popout?.on() && ev.clientX > r.left && ev.clientX < r.right && ev.clientY > r.top && ev.clientY < r.bottom;
     const bin = bins && (document.elementFromPoint(ev.clientX, ev.clientY) as HTMLElement | null)?.closest('[data-bin]');
     if (bin) drop(null, null, ev); else if (to || on) drop(to, on ? pt(ev).map(Math.round) : null, ev);
   });
@@ -1623,7 +1636,7 @@ const RANGE: Record<string, (c: Clip) => [number, number]> = {
   stab: () => [1, 100], stabZ: () => [100, 160], lkZ: () => [100, 400],
   crL: () => [0, 90], crT: () => [0, 90], crR: () => [0, 90], crB: () => [0, 90],
   fTemp: () => [-100, 100], rgb: () => [0, 60], glow: () => [0, 100], hal: () => [0, 100], halS: () => [2, 100], halT: () => [0, 98], halH: () => [0, 100], fg: () => [0, 100], fgS: () => [25, 300], fgC: () => [0, 100], fgW: () => [0, 12], vig: () => [0, 100], grain: () => [0, 100], sharp: () => [0, 200], post: () => [0, 100], scan: () => [0, 100], bars: () => [0, 100], ht: () => [0, 100], htS: () => [4, 64], htCol: () => [0, 100], flk: () => [0, 100], flkS: () => [0, 60],
-  disp: () => [0, 120], dispS: () => [24, 300], dispSp: () => [0, 6], rip: () => [0, 80], ripS: () => [24, 200], ripSp: () => [0, 10], bulge: () => [-100, 100], swirl: () => [-100, 100], gDisp: () => [0, 140], gDispS: () => [1, 30], mos: () => [0, 200],
+  disp: () => [0, 120], dispS: () => [24, 300], dispSp: () => [0, 6], rip: () => [0, 80], ripS: () => [24, 200], ripSp: () => [0, 10], bulge: () => [-100, 100], swirl: () => [-100, 100], gDisp: () => [0, 140], gDispS: () => [1, 30], mos: () => [0, 200], blX: () => [0, 120], blY: () => [0, 120], gm: () => [0, 100], edge: () => [0, 100], leak: () => [0, 100], leakS: () => [0, 5],
   cpTLx: () => [-100, 100], cpTLy: () => [-100, 100], cpTRx: () => [-100, 100], cpTRy: () => [-100, 100], cpBLx: () => [-100, 100], cpBLy: () => [-100, 100], cpBRx: () => [-100, 100], cpBRy: () => [-100, 100],
   tPathOff: () => [-100, 100], tPathBend: () => [-100, 100], tPathW: () => [80, 2400], tPathH: () => [80, 1600],
   repN: () => [1, 30], repX: () => [-500, 500], repY: () => [-500, 500], repRot: () => [-180, 180], repSc: () => [20, 200], repOp: () => [0, 100],
@@ -1743,9 +1756,20 @@ function textAnimBody(c: Clip, pres: Record<string, string>) {
     + (wd ? `<p class="hint">${c.words?.length ? 'Synced to Whisper word timings.' : 'Timed across the clip duration, word by word. Generated captions sync to exact speech.'}</p>` : '')
     + `<div class="acts sm"><button type="button" id="txazero">Reset</button>${mates ? '<button type="button" id="txaall">Apply to whole track</button>' : ''}</div>`;
 }
+/** onde o painel estava rolado em cada categoria: a seção no topo e quanto dela já tinha passado. O próximo clipe abre ali */
+const spots: Partial<Record<Cat, { sec: string; off: number; top: number }>> = {};
+function keepSpot(I: HTMLElement) {
+  const k = I.dataset.cat as Cat | undefined; if (!I.dataset.at || !k) return; const y = I.getBoundingClientRect().top; let sec = '', off = 0;
+  if (I.scrollTop > 0) for (const d of I.querySelectorAll<HTMLElement>('details.sec')) { const v = y - d.getBoundingClientRect().top; if (v < -1) break; sec = d.dataset.sec!; off = v }
+  spots[k] = { sec, off, top: I.scrollTop };
+}
+function goSpot(I: HTMLElement, k: Cat) {
+  const s = spots[k]; I.scrollTop = 0; if (!s?.top) return; const d = [...I.querySelectorAll<HTMLElement>('details.sec')].find(q => q.dataset.sec === s.sec);
+  I.scrollTop = d ? d.getBoundingClientRect().top - I.getBoundingClientRect().top + Math.min(s.off, d.offsetHeight) : s.top;
+}
 function renderInsp() {
-  const I = $('#insp'), c = cur(); updMB();
-  if (!c) { renderProject(); return }
+  const I = $('#insp'), c = cur(); keepSpot(I); updMB();
+  cover?.render(); if (!c) { I.dataset.at = ''; if (nst.inCover()) I.innerHTML = '<h3>Cover</h3><p class="hint">Select something in the preview or in Layers to change it here. Add text, photos, shapes and effects on the left.</p>'; else renderProject(); return }
   if (picks().length === 1 && sv.editing(c)) { I.dataset.at = ''; I.innerHTML = sv.html2(); sv.sync(); return }
   const many = picks().length; if (many > 1) { I.dataset.at = ''; I.innerHTML = `<h3>${many} clips selected</h3><p class="hint">Drag any of them to move them all, on the timeline or on the preview. ⇧ click adds or removes a clip.</p>${picks().some(canSpeed) ? speedHTML(picks().filter(canSpeed)) : ''}${flipLead() ? flipRow(flipLead()!) : ''}${sv.usable(picks()).length > 1 ? '<div class="acts"><button id="isv" class="pri">Create Split view</button></div>' : ''}<div class="acts"><button id="idup">Duplicate forward</button><button id="idupl">Duplicate to layer</button><button id="idel">Delete</button></div>`; return }
   const tx = c.type === 'text', md = isMedia(c), au = c.type === 'audio', nu = c.type === 'null', shp = SHAPES.has(c.type), ne = c.type === 'nest', same = ne ? nst.count(c.nest!) : 0;
@@ -1817,7 +1841,7 @@ function renderInsp() {
       + num('repX', 'Offset X') + num('repY', 'Offset Y') + num('repRot', 'Rotation (°)', .5) + num('repSc', 'Scale %', 1, 100) + num('repOp', 'End opacity %', 1, 100)
       + '<div class="acts sm"><button type="button" id="repzero">Reset</button></div>' : '')
     + '<p class="hint">Clones the shape with cumulative offset, rotation, scale, and opacity falloff — great for rings, spirals, and grids.</p>', openSecs.has('Repeater'));
-  if (!au && !lay && !nu) h += sec('Shadow', `<label class="f w"><span>On</span><input type="checkbox" id="shon"${c.p.shA > 0 ? ' checked' : ''}></label>` + (c.p.shA > 0 ? num('shA', 'Opacity %', 1, 100, false) + num('shX', 'Offset X', 1, 1, false) + num('shY', 'Offset Y', 1, 1, false) + num('shB', 'Blur', 1, 1, false) + num('shN', 'Density', 1, 1, false) + col('shC', 'Color', false) : ''), openSecs.has('Shadow'));
+  if (!au && !lay && !nu) h += sec('Shadow', presetHTML(c, 'shadow', esc) + `<label class="f w"><span>On</span><input type="checkbox" id="shon"${c.p.shA > 0 ? ' checked' : ''}></label>` + (c.p.shA > 0 ? num('shA', 'Opacity %', 1, 100, false) + num('shX', 'Offset X', 1, 1, false) + num('shY', 'Offset Y', 1, 1, false) + num('shB', 'Blur', 1, 1, false) + num('shN', 'Density', 1, 1, false) + col('shC', 'Color', false) : ''), openSecs.has('Shadow'));
   if (md) h += sec('Media', sel_('fit', 'Fit', { cover: 'Fill (crops)', contain: 'Fit inside', fill: 'Stretch' }, c.p.fit)
     + num('rad', 'Corners')
     + `<div class="f w"><label for="i_stroke">Outline</label><input id="i_stroke" type="color" data-p="stroke"></div>` + num('sw', 'Thickness', 1, 1, false)
@@ -1901,12 +1925,13 @@ function renderInsp() {
       + '<p class="hint">Drive at 0, or mix at 0, leaves the sound unchanged. The wet path is limited so it does not get louder than the dry sound.</p><div class="acts sm"><button id="fxall">Apply the sound effects to the whole track</button></div>', openSecs.has('Distortion'));
   }
   if (lay) {
-    to('look', `<div class="f w"><label for="lpre">Preset</label><select id="lpre" data-lpre>${opt({ '': 'Choose…', ...Object.fromEntries(Object.entries(LAYERS).map(([k, v]) => [k, v[0]])) }, '')}</select></div>`);
-    h += sec('Layer effects', num('op', 'Intensity %', 1, 100) + num('blur', 'Blur') + num('mos', 'Mosaic size') + num('sharp', 'Sharpen %', 1, 100) + num('glow', 'Glow %', 1, 100) + num('hal', 'Halation %', 1, 100) + num('halS', 'Halation size') + num('halT', 'Halation from %', 1, 100) + num('halH', 'Halation warmth %', 1, 100) + num('rgb', 'RGB split') + num('ht', 'Halftone %', 1, 100) + num('htS', 'Dot size', 1, 1) + num('htCol', 'Halftone color %', 1, 100)
+    to('look', `<div class="f w"><label for="lpre">Preset</label><select id="lpre" data-lpre>${layerOf(c) === null ? '<option value="" selected disabled>Custom</option>' : ''}${LAYER_CATS.map(([g, L]) => `<optgroup label="${g}">${opt(Object.fromEntries(L.map(k => [k, LAYERS[k][0]])), layerOf(c))}</optgroup>`).join('')}</select></div>`);
+    h += sec('Layer effects', num('op', 'Intensity %', 1, 100) + num('blur', 'Blur') + num('blX', 'Sideways blur') + num('blY', 'Vertical blur') + num('mos', 'Mosaic size') + num('sharp', 'Sharpen %', 1, 100) + num('glow', 'Glow %', 1, 100) + num('hal', 'Halation %', 1, 100) + num('halS', 'Halation size') + num('halT', 'Halation from %', 1, 100) + num('halH', 'Halation warmth %', 1, 100) + num('rgb', 'RGB split') + num('ht', 'Halftone %', 1, 100) + num('htS', 'Dot size', 1, 1) + num('htCol', 'Halftone color %', 1, 100)
         + num('disp', 'Turbulent displace') + num('dispS', 'Displace size') + num('dispSp', 'Displace speed', .1)
         + num('rip', 'Ripple') + num('ripS', 'Ripple size') + num('ripSp', 'Ripple speed', .2)
         + num('bulge', 'Bulge / Fisheye %', 1, 100) + num('swirl', 'Swirl / Vortex %', 1, 100)
         + num('gDisp', 'Glitch displace') + num('gDispS', 'Glitch speed', 1)
+        + sel_('gmK', 'Tone colors', Object.fromEntries(Object.entries(TONES).map(([k, v]) => [k, v[0]])), c.p.gmK) + num('gm', 'Tone map %', 1, 100) + sel_('edK', 'Outline style', EDGES, c.p.edK) + num('edge', 'Outlines %', 1, 100) + num('leak', 'Light leak %', 1, 100) + num('leakS', 'Light leak speed', .1)
         + num('post', 'Posterize %', 1, 100) + num('vig', 'Vignette %', 1, 100) + num('grain', 'Grain %', 1, 100) + num('scan', 'Scanlines %', 1, 100) + num('bars', 'Cinema bars %', 1, 100)
         + num('bright', 'Brightness %', 1, 100) + num('contrast', 'Contrast %', 1, 100) + num('sat', 'Saturation %', 1, 100) + num('fTemp', 'Temperature', 1, 100) + num('hue', 'Hue (°)') + num('gray', 'Grayscale %', 1, 100) + num('sepia', 'Sepia %', 1, 100) + num('invert', 'Invert %', 1, 100) + '<div class="acts sm"><button id="lzero">Reset effects</button></div>', openSecs.has('Layer effects'))
       + sec('Film', sel_('fgK', 'Film format', Object.fromEntries(['8', '16', '35'].map(k => [k, GAUGES[k as Gauge].name])), c.p.fgK) + num('fg', 'Film grain %', 1, 100) + num('fgS', 'Grain size %', 1, 100) + num('fgC', 'Grain color %', 1, 100) + num('fgW', 'Frame wobble', .1) + num('flk', 'Light flicker %', 1, 100) + num('flkS', 'Flicker speed', .5) + '<p class="hint">The smaller the film, the bigger its grain. It changes on every frame of the project and is stronger in the midtones.</p>', openSecs.has('Film'))
@@ -1915,6 +1940,8 @@ function renderInsp() {
     h += sec('Effects and filters', num('blur', 'Blur') + num('bright', 'Brightness %', 1, 100) + num('contrast', 'Contrast %', 1, 100) + num('sat', 'Saturation %', 1, 100) + num('hue', 'Hue (°)') + num('gray', 'Grayscale %', 1, 100) + num('sepia', 'Sepia %', 1, 100) + num('invert', 'Invert %', 1, 100) + num('flk', 'Flicker %', 1, 100) + num('flkS', 'Flicker speed', .5)
       + sel_('blend', 'Blend mode', BLENDS, c.p.blend), openSecs.has('Effects and filters'));
   }
+  if (!au && !nu && !lay) to('look', presetHTML(c, 'look', esc));
+  if (md || lay) to('color', presetHTML(c, 'color', esc));
   const trSec = !au ? sec('Transition', `<div class="f w"><label for="tr_k">Type</label><div class="two"><select id="tr_k" data-tr>${opt({ '': 'None', ...TRANS }, c.trans?.k || '')}</select><input type="number" step="0.1" min="0.05" max="4" data-trd value="${c.trans?.d ?? .45}" aria-label="Transition duration"></div></div><p class="hint">Plays across the cut with the clip before this one on the same track. The sound cuts at the edit.</p>`, openSecs.has('Transition')) : '';
   if (!au && !nu) {
     if (!tx) h += sec('In and out animation', `<div class="f w"><label for="a_in">In</label><div class="two"><select id="a_in" data-a="inA">${opt(pres, c.inA.k)}</select><input type="number" step="0.1" min="0.05" data-ad="inA" value="${c.inA.d}" aria-label="In duration"></div></div>
@@ -1922,17 +1949,18 @@ function renderInsp() {
     h += trSec + d3;
     if (!lay) h += sec('Extra CSS', `<textarea class="code" id="i_css" data-p="css" placeholder="e.g. border-radius: 40px; outline: 4px solid white;"></textarea><p class="hint">CSS declarations applied to the element. Anything Chrome can draw works.</p>`, openSecs.has('Extra CSS'));
   }
+  if (nst.inCover()) { delete T.anim; delete T.speed; delete T.audio } // uma imagem parada
   const tabs = CATS.filter(([k]) => T[k]), on = T[tab] ? tab : tabs[0][0];
   const html = T[on]!.sort((a, b) => a[0] - b[0]).map(x => x[1]).join('');
   const only = T[on]!.filter(x => x[0] >= 0).length === 1 ? html.replace('<details class="sec"', '<details open class="sec"') : html; // seção sozinha na categoria já vem aberta
   const body = `<div class="body" id="tabp" role="tabpanel">${only}</div>`;
   const main = head + body + `<div id="kfsec"></div><div class="acts"><button id="idup">Duplicate forward</button><button id="idupl">Duplicate to layer</button><button id="idel">Delete</button></div>`;
   I.innerHTML = tabs.length > 1 ? `<div class="cats"><div class="rail" role="tablist" aria-orientation="vertical">${tabs.map(([k, l, ic]) => `<button role="tab" id="tab_${k}" data-tab="${k}" title="${l}" aria-selected="${k === on}" aria-controls="tabp"${k === on ? '' : ' tabindex="-1"'}>${ic}<span>${l}</span></button>`).join('')}</div><div>${main}</div></div>` : main;
-  const at = c.id + on; if (I.dataset.at !== at) { I.dataset.at = at; I.scrollTop = 0 }
+  const at = c.id + on, fresh = I.dataset.at !== at; I.dataset.at = at; I.dataset.cat = on;
   const tb = $('#tbon') as HTMLInputElement | null; if (tb) tb.onchange = () => { if (tb.checked) c.p.tbg = tbgLast; else { tbgLast = c.p.tbg || tbgLast; c.p.tbg = '' } eng.touch(c); commit(); renderInsp(); draw() };
   const sh = $('#shon') as HTMLInputElement | null; if (sh) sh.onchange = () => { c.p.shA = sh.checked ? .7 : 0; eng.touch(c); commit(); renderInsp(); draw() };
   if (cutRun?.id === c.id) { const b = $('#cutgo'); if (b) b.textContent = `Making mask… ${cutRun.pct}%` }
-  armCut(c); syncInsp(); sound.draw(); ramp.draw(); wheels.draw(); voiceHint();
+  armCut(c); syncInsp(); sound.draw(); ramp.draw(); wheels.draw(); voiceHint(); if (fresh) goSpot(I, on); // por último, com a altura das seções já certa
 }
 /** liga o checkbox só quando a máscara desta qualidade já existe */
 function armCut(c: Clip) {
@@ -2101,11 +2129,16 @@ const sound = makeSound({ cur, rig, media: c => { const e = eng.els.get(c.id); r
 const ramp = makeRamp({ cur, t: () => t, fps: () => P?.fps || 30, locked, toast, setTime, apply: rampTo });
 const FXK = Object.keys(FX_DEF);
 const LAYK = ['blur', 'bright', 'contrast', 'sat', 'hue', 'gray', 'sepia', 'invert', ...Object.keys(LAYER_DEF).filter(k => k !== 'area')];
+/** o preset que a camada tem agora, ou null se os ajustes são próprios */
+function layerOf(c: Clip): string | null {
+  const K = [...LAYK, ...WHEEL_KEYS, 'skOn', ...(c.p.skOn ? ['skI', 'skS', 'skR', 'skSm'] : [])]; if (K.some(k => c.kf[k]?.length)) return null;
+  return Object.keys(LAYERS).find(n => K.every(k => (LAYERS[n][1][k] ?? BASE[k]) === c.p[k])) || null;
+}
 function setLayer(c: Clip, k: string) {
   for (const q of LAYK) { delete c.kf[q]; c.p[q] = BASE[q] }
   for (const q of ['skI', 'skS', 'skX', 'skY', 'skR', ...WHEEL_KEYS]) delete c.kf[q];
   for (const q of WHEEL_KEYS) c.p[q] = (WHEELS_DEF as any)[q];
-  c.p.skOn = false; c.p.skI = BASE.skI; c.p.skS = BASE.skS; c.p.skX = BASE.skX; c.p.skY = BASE.skY; c.p.skR = BASE.skR; c.p.skMb = BASE.skMb; c.p.skMbA = BASE.skMbA;
+  c.p.skOn = false; c.p.skSm = BASE.skSm; c.p.skI = BASE.skI; c.p.skS = BASE.skS; c.p.skX = BASE.skX; c.p.skY = BASE.skY; c.p.skR = BASE.skR; c.p.skMb = BASE.skMb; c.p.skMbA = BASE.skMbA;
   Object.assign(c.p, LAYERS[k][1]);
 }
 function preset3D(c: Clip, k: string) {
@@ -2343,6 +2376,10 @@ $('#insp').addEventListener('change', e => {
   if (el.dataset.p === 'lut' || el.dataset.p === 'area' || el.dataset.p === 'tbg') renderInsp();
   if (el.hasAttribute('data-lpre')) { if (LAYERS[el.value]) { const was = Object.values(LAYERS).some(l => l[0] === c.name) || c.name === TYPES.fx; setLayer(c, el.value); if (was) c.name = LAYERS[el.value][0]; if (c.p.skOn) { openSecs.add('Shake'); tab = 'anim' } eng.touch(c); commit(); renderAll() } return }
   if (el.dataset.p === 'ftype' || el.dataset.p === 'use3' || el.hasAttribute('data-closed')) renderInsp();
+  if (el.dataset.preset) {
+    const w = el.dataset.preset as Where; if (lockMsg(c) || !applyPreset(c, w, el.value)) { renderInsp(); return }
+    eng.touch(c); commit(); if (isMedia(c)) vhost.repaint(); renderTL(); renderInsp(); draw(); graph.sync(); toast(el.value ? 'Preset applied: ' + nameOf(w, el.value) : 'Preset removed'); return;
+  }
   if (el.hasAttribute('data-mkt')) return setMask(c, el.value);
   if (el.hasAttribute('data-fxp')) { const f = FX_PRESETS[el.value]; if (f) { Object.assign(c.p, f[1]); eng.syncMedia(t, playing); commit(); renderInsp(); toast('Preset applied: ' + f[0]) } return }
   if (el.hasAttribute('data-cpp')) { const f = COMP_PRESETS[el.value]; if (f) { Object.assign(c.p, f[1]); eng.syncMedia(t, playing); commit(); renderInsp(); toast('Preset applied: ' + f[0]) } return }
@@ -2424,7 +2461,7 @@ $('#insp').addEventListener('click', e => {
   if (tg.dataset.rmfont) { P.fonts.splice(+tg.dataset.rmfont, 1); eng.build(P); commit(); renderInsp(); return }
   const tr = tg.closest('tr[data-row]') as HTMLElement | null;
   if (tr && P.data) { P.data.row = +tr.dataset.row!; eng.build(P); commit(); renderInsp(); return }
-  const tb = tg.closest('[data-tab]') as HTMLElement | null; if (tb) { tab = tb.dataset.tab as Cat; savePrefs(); renderInsp(); $('#tab_' + tab)?.focus(); return }
+  const tb = tg.closest('[data-tab]') as HTMLElement | null; if (tb) { tab = tb.dataset.tab as Cat; savePrefs(); renderInsp(); $('#tab_' + tab)?.focus({ preventScroll: true }); return }
   const fb = tg.closest('.fontb') as HTMLElement | null;
   if (fb && c) { fonts.open(fb, c.p.font, [...P.fonts.map(f => f.family), ...P.clips.filter(o => o.type === 'text').map(o => o.p.font)], f => { const W = Object.keys(fonts.weights(f, c.p.weight)).map(Number), ok = fonts.system.get(f)?.w || W; c.p.font = f; if (!ok.includes(c.p.weight)) c.p.weight = ok.reduce((a, b) => Math.abs(b - c.p.weight) < Math.abs(a - c.p.weight) ? b : a); eng.applyFonts(); eng.touch(c); commit(); renderInsp(); updOverlay(); document.fonts.ready.then(() => updOverlay()) }); return }
   if (!c) return;
@@ -3340,6 +3377,7 @@ $('#poolnew').onclick = () => { void newFolder() };
 const overPool = (e: { clientX: number; clientY: number }) => { if (!poolOn) return false; const r = $('#pool').getBoundingClientRect(); return e.clientX >= r.left && e.clientX < r.right && e.clientY >= r.top && e.clientY < r.bottom };
 
 async function addMediaFiles(list: { path: string; name: string; kind: string }[], to: At | null = null) {
+  if (nst.inCover()) { const L = list.filter(f => (f as any).fault_ || ['image', 'font', 'project'].includes(f.kind)); if (L.length < list.length) toast('Only photos go on the cover'); list = L }
   const epoch = projectEpoch, target = P;
   for (const f of list as (typeof list[0] & { fault_?: any })[]) {
     if (epoch !== projectEpoch || P !== target) return;
@@ -3384,7 +3422,7 @@ async function importFont() {
 (window as any).__fonts = () => fonts.load().then(() => { if (cur()?.type === 'text') renderInsp(); return fonts.system.size });
 $('#bmedia').onclick = () => showPool();
 $('#bcaps').onclick = () => showCaps(); $('#capc').onclick = () => showCaps(false);
-$('#bscript').onclick = () => flipSide('script'); $('#scrc').onclick = () => flipSide('script', false); $('#bbrand').onclick = () => flipSide('brand'); $('#brc').onclick = () => flipSide('brand', false);
+$('#bscript').onclick = () => flipSide('script'); $('#scrc').onclick = () => flipSide('script', false); $('#bbrand').onclick = () => flipSide('brand'); $('#brc').onclick = () => flipSide('brand', false); $('#bcover').onclick = () => nst.inCover() ? closeCover() : openCover();
 $('#bsfx').onclick = () => showSfx(); $('#sfxc').onclick = () => showSfx(false);
 /** atualiza dicas de atalho dos botões da barra com base nos atalhos atuais */
 function updShortcutTips() {
@@ -3510,10 +3548,10 @@ async function starNow(): Promise<boolean> {
 }
 const showVersions = () => openVersions({ star: starNow, open: openPath, file: () => file, esc, ago, size: mb, toast, mmss, dialog, closeDlg, restore: restoreVersion });
 const dragAu = (e: DragEvent) => { const L = [...(e.dataTransfer?.items || [])].filter(i => i.kind === 'file'); return !!L.length && L.every(i => i.type.startsWith('audio/')) };
-addEventListener('dragover', e => { e.preventDefault(); const on = overTL(e), op = overPool(e); $('#pool').classList.toggle('over', op); $('#drop').hidden = on || op || (!dragAu(e) && sv.hover(e.clientX, e.clientY)); if (on) aim(e.clientX, e.clientY, dragAu(e), 3); else mark(null) });
+addEventListener('dragover', e => { e.preventDefault(); const on = overTL(e), op = overPool(e); $('#pool').classList.toggle('over', op); $('#drop').hidden = on || op || !!popout?.on() || (!dragAu(e) && sv.hover(e.clientX, e.clientY)); if (on) aim(e.clientX, e.clientY, dragAu(e), 3); else mark(null) });
 addEventListener('dragleave', e => { if (!e.relatedTarget) { sv.cool(); $('#drop').hidden = true; mark(null) } });
 addEventListener('drop', async e => {
-  e.preventDefault(); $('#drop').hidden = true; $('#pool').classList.remove('over'); const cell = sv.under(e.clientX, e.clientY); sv.cool(); const op = overPool(e), to = overTL(e) ? aim(e.clientX, e.clientY, dragAu(e), 1 / P.fps) : null; mark(null);
+  e.preventDefault(); $('#drop').hidden = true; $('#pool').classList.remove('over'); const cell = popout?.on() ? null : sv.under(e.clientX, e.clientY); sv.cool(); const op = overPool(e), to = overTL(e) ? aim(e.clientX, e.clientY, dragAu(e), 1 / P.fps) : null; mark(null);
   const epoch = projectEpoch, target = P;
   const paths = [...(e.dataTransfer?.files || [])].map(f => api.pathOf(f)).filter(Boolean);
   if (paths.length) {
@@ -3865,7 +3903,7 @@ async function createProject() {
 /** legendas em texto (.txt, uma por linha) ou com os tempos (.srt) */
 async function aboutDialog() {
   const v = await api.appVersion().catch((e: unknown) => { note(e, 'APP-004'); return '' }), box = document.createElement('div'); box.className = 'about';
-  box.innerHTML = `<img src="logo.svg" alt="" width="72" height="72"><h2 translate="no">Avantik</h2><small translate="no">${esc(v)}</small><p translate="no">Made out of despite of CapCut, with lots of coffee and tokens to create a new reality</p><div class="sign" translate="no">AdelTheHuman</div>`;
+  box.innerHTML = `<img src="logo.svg" alt="" width="72" height="72"><h2 translate="no">Avantik</h2><small translate="no">${esc(v)}</small><p translate="no">Made in spite of CapCut, with lots of coffee and tokens to create a new reality</p><div class="sign" translate="no">AdelTheHuman</div>`;
   dialog('About Avantik', [box], [['Close', closeDlg, true]]);
 }
 /** parte de baixo da janela: as legendas que já existem, para copiar ou salvar */
@@ -4149,10 +4187,12 @@ sv = makeSplitView({
   b.onpointerdown = e => dragNew(e, tr('Split view'), 5, to => sv.create('', to));
   addEventListener('pointerdown', e => { if (!box.hidden && !(e.target as HTMLElement).closest('#popsv,#bsv')) box.hidden = true }, true);
 }
-const popfx = $('#popfx');
-popfx.innerHTML = `<h4>Effect layer</h4><p class="hint">Changes everything on the tracks below it. Click to add on top, or drag onto the timeline.</p><div class="fxs" style="--n:${THUMB_FRAMES}">${Object.entries(LAYERS).map(([k, [n]]) => `<button data-lay="${k}"${MOVING.has(k) ? ' class="mv"' : ''}><i style="--th:url(fx/${k}.jpg)${k === 'tremor' ? ';--th0:url(fx/tremor-0.jpg)' : ''}"></i>${esc(n)}</button>`).join('')}</div>`;
-$('#bfx').onclick = () => { popfx.hidden = !popfx.hidden; popfx.style.top = Math.min($('#bfx').getBoundingClientRect().top, innerHeight - popfx.offsetHeight - 12) + 'px' };
-popfx.onclick = e => { const b = (e.target as HTMLElement).closest('[data-lay]') as HTMLElement | null; if (!b) return; popfx.hidden = true; addLayer(b.dataset.lay!) };
+const popfx = $('#popfx'), fxHTML = `<div class="fxk" role="group" aria-label="Category"><button type="button" data-fxc="" aria-pressed="true">All</button>${LAYER_CATS.map(([g], i) => `<button type="button" data-fxc="${i}" aria-pressed="false">${g}</button>`).join('')}</div>${LAYER_CATS.map(([g, L], i) => `<section data-fxg="${i}"><h5>${g}</h5><div class="fxs" style="--n:${THUMB_FRAMES}">${L.map(k => `<button data-lay="${k}"${MOVING.has(k) ? ' class="mv"' : ''}><i style="--th:url(fx/${k}.jpg)${k === 'tremor' ? ';--th0:url(fx/tremor-0.jpg)' : ''}"></i><span>${esc(LAYERS[k][0])}</span></button>`).join('')}</div></section>`).join('')}`;
+popfx.innerHTML = `<h4>Effect layer</h4><p class="hint">Changes everything on the tracks below it. Click to add on top, or drag onto the timeline.</p>` + fxHTML;
+const placeFx = () => { popfx.style.top = Math.max(12, Math.min($('#bfx').getBoundingClientRect().top, innerHeight - popfx.offsetHeight - 12)) + 'px' };
+function fxCat(k: string) { for (const b of popfx.querySelectorAll<HTMLElement>('[data-fxc]')) b.setAttribute('aria-pressed', String(b.dataset.fxc === k)); for (const s of popfx.querySelectorAll<HTMLElement>('[data-fxg]')) s.hidden = !!k && s.dataset.fxg !== k; popfx.scrollTop = 0; placeFx() }
+$('#bfx').onclick = () => { popfx.hidden = !popfx.hidden; if (!popfx.hidden) placeFx() };
+popfx.onclick = e => { const k = (e.target as HTMLElement).closest<HTMLElement>('[data-fxc]'); if (k) return fxCat(k.dataset.fxc!); const b = (e.target as HTMLElement).closest('[data-lay]') as HTMLElement | null; if (!b) return; popfx.hidden = true; addLayer(b.dataset.lay!) };
 const addLayer = (k: string, to: At | null = null) => { const c = mk('fx', { name: LAYERS[k][0], dur: 4 }, P.W, P.H); setLayer(c, k); tab = c.p.skOn ? 'anim' : 'look'; if (c.p.skOn) openSecs.add('Shake'); addClip(c, to) };
 popfx.onpointerdown = e => { const b = (e.target as HTMLElement).closest('[data-lay]') as HTMLElement | null; if (b) dragNew(e, b.textContent!, 4, to => addLayer(b.dataset.lay!, to)) };
 addEventListener('pointerdown', e => { if (!popfx.hidden && !(e.target as HTMLElement).closest('#popfx,#bfx')) popfx.hidden = true }, true);
@@ -4201,10 +4241,11 @@ function layout() {
   const r = resolveLayout(lay, layTall, P.W, P.H);
   layTall = r.tall;
   if (r.changedPref) { lay = r.pref; savePrefs() }
-  const side = r.side, B = document.body, b = $('#blay'); B.classList.toggle('side', side); b.setAttribute('aria-pressed', String(side));
+  const inC = nst.inCover(), side = r.side && !inC, B = document.body, b = $('#blay'); B.classList.toggle('covermode', inC); $('#bcover').setAttribute('aria-pressed', String(inC)); if (!inC) live(null);
+  $('#bmedia').setAttribute('aria-pressed', String(poolOn && !inC)); for (const [q, [, btn]] of Object.entries(SIDES)) $(btn).setAttribute('aria-pressed', String(q === sideOn && !inC)); B.classList.toggle('side', side); b.setAttribute('aria-pressed', String(side));
   b.title = side ? 'Move the preview above the timeline' : 'Move the preview to the side, at full window height'; b.setAttribute('aria-label', b.title);
   sizePanels(side);
-  if (side) { const h = innerHeight - $('#top').offsetHeight - 32, w = pvw || Math.round(h * P.W / P.H) + 32; B.style.setProperty('--pvw', clamp(w, 220, Math.max(240, innerWidth - (leftOpen() ? 556 + (panels.left ? parseFloat(B.style.getPropertyValue('--plw')) : 284) : 560))) + 'px') }
+  if (side && popout?.on()) B.style.setProperty('--pvw', '180px'); else if (side) { const h = innerHeight - $('#top').offsetHeight - 32, w = pvw || Math.round(h * P.W / P.H) + 32; B.style.setProperty('--pvw', clamp(w, 220, Math.max(240, innerWidth - (leftOpen() ? 556 + (panels.left ? parseFloat(B.style.getPropertyValue('--plw')) : 284) : 560))) + 'px') }
   placeBars();
 }
 $('#blay').onclick = () => { lay = toggleLayout(document.body.classList.contains('side'), P.W, P.H); layout(); savePrefs(); fit(); renderTL() };
@@ -4218,6 +4259,35 @@ $('#bshapes').onclick = e => { e.stopPropagation(); pop.hidden = !pop.hidden; po
 /** clipe novo de um botão de forma, texto ou nulo */
 const fresh_ = (b: HTMLElement) => b.dataset.lib ? shapes.libClip(+b.dataset.lib) : mk(b.dataset.add!, {}, P.W, P.H);
 pop.onclick = e => { const b = (e.target as HTMLElement).closest('button'); if (!b) return; pop.hidden = true; if (b.id === 'ppen') shapes.startPen(); else if (b.id === 'psvg') importSVG(); else addClip(fresh_(b)) };
+cover = makeCover({
+  P: () => P, root: nst.root, whole: nst.whole, on: nst.inCover, file: () => file, epoch: () => projectEpoch, busy: () => extractBusy || job?.state === 'running' ? 'Wait for the export to finish' : '',
+  film: id => films[id], pic: id => pics[id], addMedia: f => { const id = uid(); P.media[id] = { kind: 'image', name: f.name, path: f.path, w: f.w, h: f.h, added: Date.now() } as any; loadMedia(id); return id },
+  photo: async () => { const L = (await api.importMedia() || []).filter((f: any) => f.kind === 'image'); return (await registerAll(L.slice(0, 1)))[0] || null }, useMedia: id => useMedia(id),
+  used: id => nst.seqs().some(q => q.clips.some(c => c.media === id)), add: c => { tab = 'text'; openSecs.add('Text'); addClip(c) }, effect: k => { addLayer(k); return cur() }, insertBottom: () => insertTrack(0),
+  shape: b => { if (b.dataset.shape === 'pen') shapes.startPen(); else if (b.dataset.shape === 'svg') void importSVG(); else { tab = 'layout'; addClip(fresh_(b)) } },
+  select: id => select(id), sel: isSel, live, done: () => { const S = picks().map(c => c.id); eng.build(P); commit(); if (S.length) selectMany(S.filter(id => byId(P, id))); renderAll() }, close: () => closeCover(), remove: removeCover, toast, esc,
+  shapesHTML: pop.querySelector('.lib')!.outerHTML + '<div class="acts sm"><button type="button" data-shape="pen">Draw (P)</button><button type="button" data-shape="svg">Import SVG…</button></div>', effectsHTML: fxHTML,
+});
+cover.where(() => popDoc() || null);
+/** instante da timeline em que a pessoa estava ao abrir a capa */
+let coverFrom = 0;
+/** abre a tela da capa: a prévia passa a ser a folha dela e a timeline sai. Sem capa ainda, começa com o quadro do cursor */
+function openCover() {
+  if (nst.inCover() || noProject()) { if (!nst.inCover()) toast('Create or open a project first'); return } if (nst.depth()) closeNest(99); leave(); showPreview(null); pop.hidden = popfx.hidden = true; coverFrom = t; const fresh = !P.cover || !P.nests[COVER_ID];
+  if (fresh) { P.cover = {}; P.nests[COVER_ID] = coverSeq(P.W, P.H, []); fillTracks(P.nests[COVER_ID]) }
+  if (tool !== 'select') setTool('select'); if (!nst.openCover()) return; swap(0); cover!.opened(fresh, coverFrom);
+}
+/** volta à timeline, no mesmo instante. Uma capa vazia não fica no projeto */
+function closeCover() {
+  if (!nst.inCover()) return; cover!.stop(); leave(); nst.close(99); if (!P.nests[COVER_ID]?.clips.length) { delete P.cover; delete P.nests[COVER_ID] } swap(coverFrom);
+}
+function removeCover() { closeCover(); if (P.cover) { delete P.cover; delete P.nests[COVER_ID]; eng.build(P); commit(); renderAll(); toast('Cover removed') } }
+// qualquer outro botão da barra da esquerda sai da capa e faz o que sempre faz
+$('#tools').addEventListener('pointerdown', e => { if (nst.inCover()) e.stopPropagation() }, true);
+$('#tools').addEventListener('click', e => {
+  const b = (e.target as HTMLElement).closest<HTMLElement>('.tool'); if (!b || b.id === 'bcover' || !nst.inCover()) return; closeCover();
+  if (b.id === 'bmedia' ? poolOn : sideOn && SIDES[sideOn][1] === '#' + b.id) e.stopPropagation(); // o painel dele já estava aberto por baixo: o clique o fecharia
+}, true);
 for (const b of $$('#tools [data-add]')) b.onclick = () => addClip(fresh_(b));
 for (const box of [pop, $('#tools')]) box.addEventListener('pointerdown', e => {
   const b = (e.target as HTMLElement).closest('[data-add],[data-lib],#bmedia') as HTMLElement | null; if (!b) return;
@@ -4248,7 +4318,7 @@ rec.onkeydown = e => {
 };
 addEventListener('pointerdown', e => { if (!rec.hidden && !(e.target as HTMLElement).closest('#recents,#brec')) showRec(false) }, true);
 $('#bopen').onclick = open; $('#bsave').onclick = () => save(); $('#bstar').onclick = () => void starNow(); $('#bname').onclick = () => promptName('Rename project'); $('#bvid').onclick = exportVideo;
-$('#bwhis').onclick = () => captionsDialog(); $('#bhome').onclick = () => home.show(); $('#bcams').onclick = () => cams.show(!cams.isOpen());
+$('#bwhis').onclick = () => { closeCover(); captionsDialog() }; $('#bhome').onclick = () => home.show(); $('#bcams').onclick = () => cams.show(!cams.isOpen());
 /** controle em que não se digita: seletor, chave, cor, barra. Escolhido com o mouse, não prende o teclado; alcançado com Tab, sim */
 const picker = (a: Element | null) => !!a && (a.tagName === 'SELECT' || (a.tagName === 'INPUT' && /^(checkbox|radio|color|range|button|file)$/.test((a as HTMLInputElement).type)));
 const SLIDE = /^(Arrow|Home|End|Page)/; // teclas que ajustam uma barra em foco
@@ -4310,6 +4380,7 @@ api.onMenu(async (cmd: string) => {
     ]);
     return;
   }
+  if (nst.inCover() && !COVER_CMD.has(cmd)) { if (TIME_CMD.has(cmd)) return; closeCover() }
   if (cmd === 'undo') return inField() ? document.execCommand('undo') : undo();
   if (cmd === 'redo') return inField() ? document.execCommand('redo') : redo();
   if (cmd === 'new') return createProject();
@@ -4328,7 +4399,7 @@ api.onMenu(async (cmd: string) => {
   if (cmd === 'report') return reportBug();
   if (cmd === 'captions') return showCaps();
   if (cmd === 'transcript') return flipSide('script');
-  if (cmd === 'brand') return flipSide('brand');
+  if (cmd === 'brand') return flipSide('brand'); if (cmd === 'cover') return nst.inCover() ? closeCover() : openCover(); if (cmd === 'popout') return popout?.flip();
   if (cmd === 'versions') return void showVersions();
   if (cmd === 'sfx') return showSfx();
   if (cmd === 'scopes') { scopes.toggle(); return }
@@ -4379,7 +4450,11 @@ function easeHere(k: string) {
   let n = 0; for (const c of under()) { const lt = t - c.start; for (const p in c.kf) { const i = keyIdx(c, p, lt); if (i >= 0) { setEase(c.kf[p][i], k); n++ } } eng.touch(c) }
   if (!n) { toast('Put the playhead on a keyframe of the selected clip'); return } commit(); renderTL(); renderInsp(); draw(); graph.sync(); toast(`${EASES[k]} from this keyframe to the next one`);
 }
-function fullPreview() { (document.fullscreenElement ? document.exitFullscreen() : $('#wrap').requestFullscreen()).catch(e => note(e, 'APP-001')) }
+/** atalhos que fazem sentido numa imagem parada; os outros são da timeline */
+const IN_COVER = new Set(['toolSelect', 'del', 'rippleDel', 'fullPreview', 'pen']);
+/** comandos de menu que não saem da capa; os de edição no tempo são ignorados e o resto volta à timeline antes */
+const COVER_CMD = new Set(['quit', 'clearCache', 'undo', 'redo', 'new', 'home', 'rename', 'open', 'save', 'saveAs', 'star', 'packageAvntk', 'relinkMedia', 'report', 'cover', 'popout', 'versions', 'scopes', 'settings', 'mcp', 'svg', 'font', 'exportVideo', 'about', 'dup', 'dupLayer', 'copyAttrs', 'pasteAttrs', 'selectAll', 'demo']), TIME_CMD = new Set(['nest', 'unnest', 'addMarker', 'scenes', 'cutBeat', 'motionPath']);
+function fullPreview() { const W = $('#wrap'), d = W.ownerDocument; (d.fullscreenElement ? d.exitFullscreen() : W.requestFullscreen()).catch(e => note(e, 'APP-001')) }
 const board = makeClipboard({
   P: () => P, t: () => t, picks, cur, locked, del: () => del(false), overlap, freeTrack, nTracks, lockedTrack: (i, au) => !!metas(au)[i]?.lock, fitV1: c => { if (!v1Open()) return false; placeOnV1(c); return true }, open: () => nst.depth() ? nst.trail().map(c => c.nest!) : [], loadMedia, toast,
   done: ids => { eng.build(P); sel = ids[ids.length - 1] || null; multi = new Set(ids); commit(); renderAll() }, idle: () => !inField() && !errorOpen() && !$('#dlg').classList.contains('on') && !getSelection()?.toString(),
@@ -4659,6 +4734,7 @@ addEventListener('keydown', e => {
     return;
   }
   if (cams.key(e)) { e.preventDefault(); return }
+  if (nst.inCover() && hit && !IN_COVER.has(hit)) return;
   switch (hit) {
     case 'toolSlip': shapes.stop(); setTool('slip'); break;
     case 'toolSlide': shapes.stop(); setTool('slide'); break;
@@ -4673,7 +4749,7 @@ addEventListener('keydown', e => {
     case 'trimStart': if (!e.repeat) trimTo('q'); break;
     case 'trimEnd': if (!e.repeat) trimTo('w'); break;
     case 'del': e.preventDefault(); del(false); break;
-    case 'rippleDel': e.preventDefault(); del(true); break;
+    case 'rippleDel': e.preventDefault(); del(!nst.inCover()); break;
     case 'selectAfter': selectSide(false); break;
     case 'selectBefore': selectSide(true); break;
     case 'detachAudio': { const c = cur(); if (c?.type !== 'video') toast('Select a video to detach or restore its audio'); else if (!lockMsg(c)) { if (c.p.mute) restoreAudio(c); else detachAudio(c) } break }
@@ -4705,6 +4781,10 @@ addEventListener('keydown', e => {
   }
 });
 new ResizeObserver(() => { if (P) fit() }).observe($('#wrap'));
+popout = makePopout({
+  moved: () => { if (!P) return; if (playing) pause(); eng.build(P); fit(); eng.syncMedia(t, false); draw(); renderTL(); scopes?.bump() }, resized: () => { if (P) { fit(); draw() } },
+  save: () => localStorage.setItem('popout', popout?.on() ? '1' : '0'), toast,
+});
 new ResizeObserver(() => { if (P) renderTL() }).observe($('#tl'));
 { const ro = new ResizeObserver(() => { if (P) placeBars() }); for (const q of ['#pool', '#caps', '#sfx', '#script', '#brand', '#insp', '#graph', '#tl', '#main']) ro.observe($(q)) }
 
@@ -4753,7 +4833,7 @@ const graph = makeGraph({
 });
 const scopes = makeScopes({
   stage: () => $('#stage'),
-  capture: (r, maxW) => api.captureStage(r, maxW),
+  capture: (r, maxW) => api.captureStage(r, maxW, !!popout?.on()), apart: () => !!popout?.on(),
   isPlaying: () => playing,
   onToggle: () => wheels?.draw(),
   save: savePrefs,
@@ -4826,6 +4906,7 @@ applyLook(); applySize(); setLang(uiLang()); updShortcutTips();
     if (wantTab && wantTab !== 'project') lib.setTab(wantTab);
   } finally {
     prefsOn = true; syncModes(); showPool(poolOn); if (P) { graph.sync(); layout() }
+    if (P && localStorage.getItem('popout') === '1') popout?.open();
   }
   await openPending(); if (noProject()) home.show(); // o Finder ou uma recuperação pode já ter aberto um
   $('#play').innerHTML = ICON.play;

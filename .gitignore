@@ -2,6 +2,8 @@
 node_modules/
 dist/
 out/
+# cópias do último commit e da última compilação (npm run backup)
+backups/
 ffmpeg/bin/
 whisper/bin/
 *.app/

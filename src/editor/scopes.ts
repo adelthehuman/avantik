@@ -7,6 +7,7 @@ export interface ScopePref { on: boolean; mode: ScopeMode; x?: number; y?: numbe
 
 export interface ScopeCtx {
   stage(): HTMLElement | null;
+  /** a prévia está em outra janela, e o painel não a cobre */ apart?(): boolean;
   capture(rect: { x: number; y: number; width: number; height: number }, maxW?: number): Promise<{ w: number; h: number; bgra: Uint8Array } | null>;
   isPlaying(): boolean;
   onToggle?: (on: boolean) => void;
@@ -429,7 +430,7 @@ export function makeScopes(X: ScopeCtx) {
     if (!warn) return;
     const r = root.getBoundingClientRect();
     const over = r.left < stRect.right && r.right > stRect.left && r.top < stRect.bottom && r.bottom > stRect.top;
-    warn.hidden = !over;
+    warn.hidden = !over || !!X.apart?.();
   }
 
   async function sampleNow() {
